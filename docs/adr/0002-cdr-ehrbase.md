@@ -24,6 +24,40 @@ with EHRbase's own `createdb.sql` (schema `ext`, extension `uuid-ossp`).
   the init script.
 - EHRbase accepts only OPT 1.4 templates; the ADL2 endpoints return 501.
 
+## Pins
+Pins checked 2026-12-13 against Docker Hub (tag and digest of the multi-platform
+image index, linux/amd64 and linux/arm64) and written into `compose.yaml`:
+
+- `ehrbase/ehrbase:2.40.0@sha256:d2c1452b3456a3f3c8bb99db5b6b2c203388246a9b6667376033b9ed365ca732`,
+  pushed 2026-12-08. 187 MB compressed, 543 MB on disk (amd64).
+- `postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a`,
+  pushed 2026-11-26. PostgreSQL 16.16 was the newest 16.x tag on the check
+  date; the Debian release is named in the tag so that a rebuild of the image
+  cannot change it silently. 166 MB compressed, 667 MB on disk (amd64).
+- `createdb.sql` is copied from the EHRbase repository at tag v2.40.0 (commit
+  `98e5737633b947405eee54264fe44798dd7fc0df`) to
+  `docker/ehrbase-db/01-createdb.sql`, unmodified apart from a provenance
+  header, and recorded in `NOTICE`.
+
+Configuration read from the v2.40.0 sources, not guessed:
+
+- The image starts with the Spring profile `docker`
+  (`docker-entrypoint.sh`); `application-docker.yml` takes the database
+  connection from `DB_URL`, `DB_USER`, `DB_PASS`, `DB_USER_ADMIN` and
+  `DB_PASS_ADMIN`, and sets `security.authType` to `NONE`. The Compose stack
+  keeps `NONE` and binds the published port to 127.0.0.1; it is a development
+  stack for synthetic data only.
+- The health check is `GET /ehrbase/rest/status` (`StatusController`), which
+  answers 200 without authentication. It returns XML unless the request asks
+  for `application/json`. The Spring actuator health endpoint is off by
+  default (`management.endpoint.health.access: none`), so it is not used.
+- `createdb.sql` hard-codes the passwords of the roles `ehrbase` and
+  `ehrbase_restricted`. A second init script sets them to the values Compose
+  passes to both containers, so the upstream file stays unmodified.
+- `ehrbase.rest.experimental.tags.enabled` is the property on
+  `ItemTagController`; it is set through the environment variable
+  `EHRBASE_REST_EXPERIMENTAL_TAGS_ENABLED`.
+
 ## Risks
 A release five days old. Mitigation: the integration suite runs against it on
 every pull request; a fallback to 2.39.x is a one-line change.

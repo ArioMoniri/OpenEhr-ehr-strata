@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test format
+.PHONY: help setup lint typecheck test format up down test-int
 
 # Tests that need the running compose stack are excluded from `make test`.
 UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
@@ -20,6 +20,15 @@ typecheck: ## Type-check the package in strict mode
 
 test: ## Run unit, contract and property tests (no services)
 	uv run --frozen pytest -m "$(UNIT_MARKERS)" --cov --cov-report=term-missing
+
+up: ## Start the compose stack and wait until every service is healthy
+	docker compose up -d --wait
+
+down: ## Stop the compose stack and remove its volumes
+	docker compose down -v
+
+test-int: ## Run integration and golden tests against the running stack
+	uv run --frozen pytest -m "integration or golden"
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .

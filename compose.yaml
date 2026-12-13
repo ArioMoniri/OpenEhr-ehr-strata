@@ -1,0 +1,100 @@
+# ehr-strata development stack: EHRbase, its database, and the index database.
+#
+#   make up      docker compose up -d --wait   (returns when all three are healthy)
+#   make down    docker compose down -v        (also removes the data volumes)
+#
+# Every image is pinned by tag and digest. The reasons and the date the pins
+# were checked are in docs/adr/0002-cdr-ehrbase.md and
+# docs/adr/0003-index-store.md; tests/integration/test_stack.py fails if an
+# image here is not pinned or is not the one recorded there.
+#
+# LOCAL DEVELOPMENT ONLY. The default passwords below are placeholders, not
+# secrets, and EHRbase runs without authentication. Published ports are bound
+# to 127.0.0.1. Never put real patient data in this stack. Variables can be
+# overridden in the environment or in a .env file; see .env.example.
+
+name: ehr-strata
+
+services:
+  # The clinical data repository: the single source of truth. Everything else
+  # reads it through the openEHR REST API and AQL.
+  ehrbase:
+    image: ehrbase/ehrbase:2.40.0@sha256:d2c1452b3456a3f3c8bb99db5b6b2c203388246a9b6667376033b9ed365ca732
+    depends_on:
+      ehrbase-db:
+        condition: service_healthy
+    environment:
+      # The image starts with the Spring profile "docker", whose
+      # application-docker.yml reads exactly these five variables.
+      DB_URL: jdbc:postgresql://ehrbase-db:5432/ehrbase
+      DB_USER: ehrbase_restricted
+      DB_PASS: ${EHRBASE_DB_PASSWORD:-local-dev-only}
+      DB_USER_ADMIN: ehrbase
+      DB_PASS_ADMIN: ${EHRBASE_DB_ADMIN_PASSWORD:-local-dev-only}
+      # The "docker" profile already sets security.authType to NONE; stated here
+      # so that it is visible. Local development only.
+      SECURITY_AUTHTYPE: NONE
+      # System ID that EHRbase writes into every version UID.
+      SERVER_NODENAME: ${EHRBASE_NODENAME:-local.ehrbase.org}
+      # ehrbase.rest.experimental.tags.enabled: the ITEM_TAG endpoints under
+      # /rest/experimental/tags, off by default (ADR-0002).
+      EHRBASE_REST_EXPERIMENTAL_TAGS_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${EHRBASE_PORT:-8080}:8080"
+    healthcheck:
+      # GET /ehrbase/rest/status answers 200 once the application is up and
+      # Flyway has migrated the schema. wget is the one in the image (BusyBox).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ehrbase/rest/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+      start_interval: 2s
+
+  # PostgreSQL for EHRbase, initialised with EHRbase's own createdb.sql. Its
+  # port is not published: nothing but EHRbase talks to this database.
+  ehrbase-db:
+    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${EHRBASE_DB_SUPERUSER_PASSWORD:-local-dev-only}
+      # Read by docker/ehrbase-db/02-set-role-passwords.sh on first start.
+      EHRBASE_DB_PASSWORD: ${EHRBASE_DB_PASSWORD:-local-dev-only}
+      EHRBASE_DB_ADMIN_PASSWORD: ${EHRBASE_DB_ADMIN_PASSWORD:-local-dev-only}
+    volumes:
+      - ./docker/ehrbase-db:/docker-entrypoint-initdb.d:ro
+      - ehrbase-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP on purpose: while the init scripts run, the server listens on
+      # its Unix socket only, so this turns healthy after initialisation.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=ehrbase", "--dbname=ehrbase"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+
+  # The derived index: PostgreSQL 18 with pgvector. Holds nothing that cannot
+  # be rebuilt from EHRbase.
+  index-db:
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${INDEX_DB_PASSWORD:-local-dev-only}
+    volumes:
+      - ./docker/index-db:/docker-entrypoint-initdb.d:ro
+      # PostgreSQL 18 images keep their data below /var/lib/postgresql/18.
+      - index-db-data:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:${INDEX_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=postgres", "--dbname=strata_index"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+      start_interval: 1s
+
+volumes:
+  ehrbase-db-data:
+  index-db-data:

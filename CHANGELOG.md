@@ -16,3 +16,7 @@ Keep a Changelog; the project has not made a release yet.
   a README (#1).
 - `scripts/check_skips.py`, run by `make lint`: fails on a `skip`, `skipif` or
   `xfail` whose reason does not name an issue (#1).
+- Compose stack (`compose.yaml`, `make up`, `make down`, `make test-int`):
+  EHRbase 2.40.0 on PostgreSQL 16.16 and an index database on PostgreSQL 18
+  with pgvector 1.0.0, all pinned by tag and digest, all with health checks;
+  integration tests for the stack; `httpx2` and `asyncpg` pinned (#3).
