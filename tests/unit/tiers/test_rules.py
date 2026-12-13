@@ -108,6 +108,10 @@ FIRES: dict[str, list[Case]] = {
     ],
     "T2-FAMILY-HISTORY": [
         case(archetype=FAMILY_HISTORY),
+        # Any version: a family history entry must not fall through to the
+        # unknown-archetype rule, and so into Tier 0, because of its version.
+        case(archetype="openEHR-EHR-EVALUATION.family_history.v1"),
+        case(archetype="openEHR-EHR-EVALUATION.family_history.v3", age_days=900),
         case(archetype=FAMILY_HISTORY, composition_category="persistent", age_days=5000),
     ],
     "T2-GENOMIC-VARIANT": [
@@ -204,7 +208,8 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
     ],
     "T2-FAMILY-HISTORY": [
         case(),
-        case(archetype="openEHR-EHR-EVALUATION.family_history.v1"),
+        case(archetype="openEHR-EHR-EVALUATION.family_history_summary.v2"),
+        case(archetype="openEHR-EHR-OBSERVATION.family_history.v2"),
     ],
     "T2-GENOMIC-VARIANT": [
         case(archetype=LAB_RESULT),
@@ -372,6 +377,12 @@ def test_recent_long_term_medication_order_is_in_0_and_1(rules: RuleSet) -> None
     [
         {"archetype": FAMILY_HISTORY},
         {"archetype": FAMILY_HISTORY, "composition_category": "persistent", "age_days": 900},
+        {"archetype": "openEHR-EHR-EVALUATION.family_history.v1"},
+        {"archetype": "openEHR-EHR-EVALUATION.family_history.v3", "age_days": 900},
+        {
+            "archetype": "openEHR-EHR-EVALUATION.family_history.v0",
+            "composition_category": "persistent",
+        },
         {"archetype": LAB_RESULT, "qualifiers": {CONTAINS_VARIANT: "true"}},
         {"archetype": LAB_RESULT, "qualifiers": {CONTAINS_VARIANT: "true"}, "age_days": 4000},
         {"subject_is_relative": True},
@@ -405,6 +416,9 @@ def test_every_archetype_the_rules_name_is_listed_in_the_spec_or_adr_0005(
     for pattern in rules.known_archetypes:
         assert pattern.startswith("openEHR-EHR-"), pattern
         rm_type, concept, version = pattern.removeprefix("openEHR-EHR-").split(".")
+        assert "*" not in rm_type + concept, f"{pattern}: only the version may be a wildcard"
+        # "v*" is any version of a documented archetype.
+        version = version.removesuffix("*")
         assert f"{rm_type}.{concept}.{version}" in documented or (
             # ADR-0005 lists the vital signs by concept and version only.
             rm_type == "OBSERVATION" and f"`{concept}.{version}`" in documented
