@@ -41,6 +41,10 @@ Keep a Changelog; the project has not made a release yet.
   CLINVAR=<file> GENCC=<file>` checks the committed files against the
   downloaded sources (new pytest marker `source_data`, excluded from
   `make test`) (#11).
+- Licence decisions recorded: pathspec approved as a development-only
+  MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
+  notice, and NCBI's general data-usage policy verified; the ClinVar-specific
+  page could not be read (ADR-0012) (#67).
 - Index store contract in `ehr_strata.contracts` (`IndexStore`, `Edge`,
   `StructuredFilter`, `QuantityPredicate`, `TierQuery`, `Hit`, `EdgeHit`) and
   the index schema as numbered SQL migrations in

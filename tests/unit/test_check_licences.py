@@ -382,13 +382,16 @@ def test_exceptions_are_exactly_those_in_the_adr(allowlist: dict[str, Any]) -> N
 
 
 def test_unconfirmed_exception_is_marked_as_pending(allowlist: dict[str, Any]) -> None:
-    # hypothesis was approved on a recorded date. pathspec has no approval yet,
-    # and neither the ADR nor the allow-list may read as if it had.
+    # An exception counts as approved only when the ADR table has a row for it
+    # with an approval date; any other exception must say that it is pending.
     adr_lines = ADR.read_text(encoding="utf-8").splitlines()
     approved = {
         entry["name"]
         for entry in allowlist["development_exception"]
-        if any(entry["name"] in line and "xception approved 20" in line for line in adr_lines)
+        if any(
+            line.startswith(f"| {entry['name']} |") and "xception approved 20" in line
+            for line in adr_lines
+        )
     }
     assert "hypothesis" in approved
     for entry in allowlist["development_exception"]:

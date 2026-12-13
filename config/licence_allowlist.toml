@@ -47,8 +47,7 @@ spdx = [
 "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)" = "MPL-2.0"
 
 # Development-only exceptions. Each one names a distribution, the licence the
-# exception is for and the reason, and is recorded in ADR-0010. The pathspec
-# entry is pending the fellow's confirmation and is not yet approved. An
+# exception is for and the reason, and is recorded in ADR-0010. An
 # exception never applies to a distribution in the runtime closure of
 # `project.dependencies`, nor to the same distribution under another licence.
 # There is no runtime exception table, and the script rejects unknown tables.
@@ -61,4 +60,4 @@ reason = "Test-only dependency, never imported by the package or shipped with it
 [[development_exception]]
 name = "pathspec"
 licence = "MPL-2.0"
-reason = "Pulled in by mypy, a development tool we invoke; never imported by the package or shipped with it. Recorded in ADR-0010 pending the fellow's confirmation, not yet approved."
+reason = "Pulled in by mypy, a development tool we invoke; never imported by the package or shipped with it. Approved 2026-12-13 (ADR-0010)."
