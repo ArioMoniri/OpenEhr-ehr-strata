@@ -19,7 +19,8 @@
 #
 # Every archetype ID and at-code below is listed in SPEC section 6 or ADR-0005
 # and was read from the ADL files of the openEHR CKM mirror at commit 1801d13
-# (2026-12-10). None is invented. The at-codes are those of
+# (2026-12-10). None is invented. The one wildcard, "family_history.v*",
+# stands for any version of an archetype the project uses in v2. The at-codes are those of
 # CLUSTER.problem_qualifier.v2 (revision 2.1.1):
 #   course label   at0077: Acute at0081, Acute-on-chronic at0094, Chronic at0079
 #   active         at0003: Active at0026, Inactive at0027
@@ -27,8 +28,8 @@
 #
 # For clinical review (the values are proposals, not findings): the two
 # windows under "settings"; that an active or acute-on-chronic problem stays
-# "current" however long ago it was recorded, until it has a date of resolution or is
-# Inactive; and that hereditary entries are in Tier 2 only.
+# "current" however long ago it was recorded, until it has a date of
+# resolution or is Inactive; and that hereditary entries are in Tier 2 only.
 
 version: "0.1"
 
@@ -76,7 +77,7 @@ rules:
           not:
             any:
               - subject_is_relative: true
-              - archetype: openEHR-EHR-EVALUATION.family_history.v2
+              - archetype: openEHR-EHR-EVALUATION.family_history.v*
               - qualifier:
                   name: "contains:openEHR-EHR-CLUSTER.genomic_variant_result.v1"
                   in: ["true"]
@@ -196,10 +197,13 @@ rules:
   # that one of these rules matches is in no other tier.
 
   - id: T2-FAMILY-HISTORY
-    description: Family history entry (EVALUATION.family_history.v2).
+    description: >-
+      Family history entry: EVALUATION.family_history in any version. The
+      project uses v2; the wildcard keeps an entry of another version out of
+      the unknown-archetype rule and so out of Tier 0.
     assign: [2]
     when:
-      archetype: openEHR-EHR-EVALUATION.family_history.v2
+      archetype: openEHR-EHR-EVALUATION.family_history.v*
 
   - id: T2-GENOMIC-VARIANT
     description: >-
