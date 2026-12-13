@@ -7,7 +7,9 @@ in the order a clinician reads a record. It is a fellowship project for openEHR
 International.
 
 **Status: early development.** This repository currently holds the planning
-documents and the package skeleton. Nothing here is ready for use.
+documents, the package skeleton and a Compose stack that starts EHRbase and an
+empty index database. There is no ingestion or retrieval yet. Nothing here is
+ready for use.
 
 ## Scope and non-goals
 
@@ -44,6 +46,27 @@ formatting and safe lint fixes.
 Every dependency is pinned to an exact version in `pyproject.toml` and locked
 in `uv.lock`. A skipped or expected-to-fail test must name an issue (`#123`) in
 its reason; `scripts/check_skips.py` enforces this as part of `make lint`.
+
+## Running the stack
+
+Requirements: Docker with the Compose plugin, in addition to the above.
+
+```bash
+make up         # docker compose up -d --wait: returns when all services are healthy
+make test-int   # integration tests against the running stack
+make down       # docker compose down -v: stops the stack and deletes its volumes
+```
+
+The stack is EHRbase 2.40.0 with its PostgreSQL 16 database, and a
+PostgreSQL 18 database with pgvector for the index. EHRbase is published on
+`127.0.0.1:8080` (context path `/ehrbase`) and the index database on
+`127.0.0.1:5433`. To change ports or the development passwords, copy
+`.env.example` to `.env`; `make up` and `make test-int` both read it, and a
+variable set in the shell wins over the file. `make test-int` fails, rather
+than skips, when the stack is not running.
+
+The stack runs EHRbase without authentication and with placeholder passwords.
+It is for local development with synthetic data only.
 
 ## Licence
 

@@ -7,11 +7,19 @@ Third-party material is recorded here as it is added. Material under other
 licences is kept in third_party/ with its own licence file and is not covered
 by the Apache-2.0 grant.
 
+docker/ehrbase-db/01-createdb.sql
+  EHRbase createdb.sql, copied from https://github.com/ehrbase/ehrbase at tag
+  v2.40.0 (commit 98e5737633b947405eee54264fe44798dd7fc0df), file
+  createdb.sql. Copyright (c) vitasystems GmbH and contributors. Licensed
+  under the Apache License, Version 2.0. Modification: a provenance header
+  was added; the SQL is unchanged.
+  From the EHRbase NOTICE file: "EHRbase was developed in a collaborative
+  effort between Vitasystems GmbH and Hannover Medical School."
+
 Planned entries (added by the issue that introduces each):
 - openEHR CKM archetypes and templates, CC BY-SA 4.0, (c) openEHR Foundation.
 - International Patient Summary OPT files from FHIRconnect-mapping-lib
   (repository Apache-2.0; embedded archetype content CC BY-SA 4.0).
-- EHRbase createdb.sql, Apache-2.0, (c) vitasystems GmbH and contributors.
 - LOINC codes, (c) Regenstrief Institute, used under the LOINC licence.
 - SNOMED CT IPS Terminology content, (c) SNOMED International, CC BY 4.0.
 

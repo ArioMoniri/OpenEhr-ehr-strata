@@ -144,8 +144,10 @@ def test_expected_dependencies_are_declared(pyproject: dict[str, Any]) -> None:
         return {re.split(r"[\[=\s]", spec, maxsplit=1)[0] for spec in specifiers.get(table, [])}
 
     assert specifiers["build-system.requires"], "the build backend must be declared and pinned"
-    assert names("project.dependencies") == {"jsonschema", "pydantic"}
+    assert names("project.dependencies") == {"asyncpg", "httpx2", "jsonschema", "pydantic"}
     assert names("dependency-groups.dev") == {
+        "anyio",
+        "pyyaml",
         "pytest",
         "pytest-cov",
         "hypothesis",
