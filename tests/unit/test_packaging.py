@@ -145,6 +145,8 @@ def test_expected_dependencies_are_declared(pyproject: dict[str, Any]) -> None:
 
     assert specifiers["build-system.requires"], "the build backend must be declared and pinned"
     assert names("project.dependencies") == {"jsonschema", "pydantic"}
+    # Model libraries are extras, so that the core package stays light.
+    assert names("project.optional-dependencies.model2vec") == {"model2vec", "huggingface-hub"}
     assert names("dependency-groups.dev") == {
         "pytest",
         "pytest-cov",
