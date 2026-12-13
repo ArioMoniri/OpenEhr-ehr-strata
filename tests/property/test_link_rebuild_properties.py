@@ -62,7 +62,8 @@ EHR_B = UUID("bbbbbbbb-0000-4000-8000-0000000000b2")
 EHRS = (EHR_A, EHR_B)
 T0 = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
-OVERLAP = timedelta(minutes=5)
+OVERLAP = timedelta(seconds=30)
+"""Shorter than the minute between commits: a cycle re-reads only the newest."""
 CODES: tuple[tuple[str, str] | None, ...] = (None, (SNOMED, "38341003"), (TEST_TERMINOLOGY, "T-2"))
 RULES: RuleSet = load_rules()
 BOUND = 3
@@ -189,17 +190,20 @@ class World:
             self.live.append((uid, [s.name for s in specs]))
             if filed:
                 self.directories.filed.setdefault(ehr_id, []).append(_object_id(uid))
-        elif kind == "update" and self.live:
+        elif kind == "update" and len(self.live) > 1:
             _, index, plans = operation
-            position = index % len(self.live)
+            position = 1 + index % (len(self.live) - 1)
             uid, _ = self.live[position]
             ehr_id = self.ehr_of[_object_id(uid)]
             specs = self.specs(ehr_id, uid, plans)
             new_uid = self.cdr.update(uid, build(unit_base(), specs), self.tick())
             self.place(new_uid, specs, plans)
             self.live[position] = (new_uid, [s.name for s in specs])
-        elif kind == "delete" and self.live:
-            uid, _ = self.live.pop(operation[1] % len(self.live))
+        elif kind == "delete" and len(self.live) > 1:
+            # The first composition holds the entry the relative link names:
+            # it stays, so the link's edges change only with the mother's
+            # records, which is what makes the builder recompute the proband.
+            uid, _ = self.live.pop(1 + operation[1] % (len(self.live) - 1))
             self.cdr.delete(uid, self.tick())
 
     def builder(self, first: tuple[str, list[str]] | None) -> LinkBuilder:

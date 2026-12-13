@@ -946,6 +946,37 @@ async def test_a_group_that_grows_past_the_bound_and_back_equals_a_rebuild_each_
     assert await step(overrides) == Counter({"same_folder": 6, "shared_code": 4})
 
 
+async def test_a_crash_after_a_deletion_that_brings_a_group_under_the_bound_is_repaired(
+    rules: RuleSet, embedder: HashingEmbedder
+) -> None:
+    # A deletion can give edges: the group shrinks under the bound. A deleted
+    # composition is in no later change window, so the worker removes it only
+    # after the edges are written; a crash in between leaves it in the index,
+    # and the next cycle removes it again and writes the edges (EdgeHook).
+    fam = family()
+    uids, placed = grow_c(fam, 4)
+    file_c(fam, uids)
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    builder = bounded(fam, 3)
+    store = new_store(embedder)
+    await cycle(fam, store, builder, rules, embedder, overrides)
+    assert c_sources(store) == Counter()
+
+    fam.cdr.delete(uids[0], later(40))
+    store.fail_edges_after = 1
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(fam, store, builder, rules, embedder, overrides)
+    assert "C-0" in {s.record.name for s in store.records_of(EHR_C).values()}
+
+    report = await cycle(fam, store, builder, rules, embedder, overrides)
+    assert EHR_C in report.links.replaced
+    assert "C-0" not in {s.record.name for s in store.records_of(EHR_C).values()}
+    assert c_sources(store) == Counter({"same_folder": 6, "shared_code": 4})
+    fresh = new_store(embedder)
+    await cycle(fam, fresh, builder, rules, embedder, overrides)
+    assert await store.fingerprint() == await fresh.fingerprint()
+
+
 def test_the_bound_is_configured_as_a_positive_int_and_defaults_to_64() -> None:
     assert LinkConfig().max_group_size == DEFAULT_MAX_GROUP_SIZE == 64
     assert LinkConfig.model_validate({"max_group_size": 3}).max_group_size == 3
@@ -1203,9 +1234,9 @@ async def test_the_edges_are_written_before_the_watermark(
     builder = builder_for(fam)
     original_update = builder.update
 
-    async def watched(target: Any, ehrs: Any) -> Any:
+    async def watched(target: Any, ehrs: Any, *rest: Any) -> Any:
         order.append(f"edges:{(await store.meta()).ingestion_watermark}")
-        return await original_update(target, ehrs)
+        return await original_update(target, ehrs, *rest)
 
     builder.update = watched  # type: ignore[method-assign]
     report = await cycle(fam, store, builder, rules, embedder)
