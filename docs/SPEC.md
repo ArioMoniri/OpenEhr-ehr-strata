@@ -286,7 +286,7 @@ class TierQuery(BaseModel, frozen=True):          # ADR-0017
     text: str | None = None                       # lexical
     filters: tuple[StructuredFilter, ...] = ()    # all must match
     k: int
-    include_past: bool = False                    # Tier 0: also the "past" band
+    include_past: bool = False                    # Tier 0: also the "past" band; never with vector
 
 class Hit(BaseModel, frozen=True):                # ADR-0017
     record_id: str
@@ -401,14 +401,18 @@ failure mode for agents over health records (EHR-MCP, 2025).
 ## 8. Index schema (summary; ADR-0003, ADR-0017)
 
 The schema is the numbered SQL files in `src/ehr_strata/index/migrations/`,
-applied by `init(connection, model_id=, dim=)` and removed by `drop_all`.
+applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
+`drop_all`.
 
 - Schemas `tier0`, `tier1`, `tier2`, each with a `records` table of the same
   shape: `record_id`, `ehr_id`, provenance columns (all `NOT NULL`),
   `versioned_object_id` (generated from `composition_uid`), `entry_time`,
-  `band`, `text`, `embedding vector(D)`, `fts tsvector` (generated from
+  `band`, `text`, `record jsonb` (the whole `CanonicalRecord`, checked
+  against the columns, so that retier and the link sources work from the
+  index alone), `embedding vector(D)`, `fts tsvector` (generated from
   `text`), `rules_fired`, `as_of`. A record in several tiers has one row in
-  each. `band` is `current` or `past` in `tier0` and null elsewhere.
+  each. `band` is `current` or `past` in `tier0` and null elsewhere. If the
+  record is also in Tier 2, `rules_fired` is empty in its lower-tier rows.
 - One HNSW index (cosine) per tier; the one in `tier0` covers only the
   `current` band (ADR-0013).
 - Child tables per tier: `codes(record_id, ordinal, terminology, code,
@@ -417,16 +421,21 @@ applied by `init(connection, model_id=, dim=)` and removed by `drop_all`.
   for filtering. `ordinal` keeps the order of the tuples in the record.
 - `public.edges(ehr_id, src_record_id, dst_record_id, src_tier, dst_tier,
   edge_type, source, evidence jsonb, weight)`. Edges with either end in Tier 2
-  live in `tier2.edges`; check constraints enforce both halves.
+  live in `tier2.edges`; check constraints enforce both halves. An edge is
+  identified by everything but its weight. A trigger removes the edges of a
+  row that leaves its tier.
 - `public.meta` (one row): embedding model ID, dimension and column type,
-  rules version, `as_of`, ingestion watermark. One index holds one model and
-  one dimension `D` (`vector` up to 2,000, `halfvec` up to 4,000); another
-  model means drop and rebuild. `public.schema_migrations` records the
+  text search configuration, rules version, `as_of`, ingestion watermark. One
+  index holds one model, one dimension `D` (`vector` up to 2,000, `halfvec`
+  up to 4,000) and one text search configuration; another means drop and
+  rebuild. `public.schema_migrations` records the
   applied migrations.
 - Roles, all groups without login: `strata_writer` (ingestion),
   `strata_reader` (schemas `tier0`, `tier1`, `public`), `strata_reader_t2`
   (adds `tier2`). `strata_reader` gets "permission denied" on every object in
-  `tier2`. The flat vector mode queries each tier index and merges the
+  `tier2`. `init` refuses roles that already exist with a login, special
+  attributes or other memberships. New functions are not executable by
+  `PUBLIC`. The flat vector mode queries each tier index and merges the
   results, so Tier 2 is never copied into a shared index. A config flag
   `index.merge_tier2` exists and is off.
 

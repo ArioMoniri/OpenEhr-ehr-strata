@@ -20,7 +20,10 @@ build on them.
   Order: cosine distance ascending; lexical rank descending; otherwise
   `entry_time` newest first with undated records last; ties by `record_id`.
   `filters` combine with AND. In Tier 0 a search sees only the `current` band
-  unless `include_past` is set (ADR-0013).
+  unless `include_past` is set, and `include_past` is refused together with
+  `vector`: ADR-0013 says past records are never entry points for semantic
+  search. They are reached through edges (`neighbours` into Tier 0 returns
+  both bands) or by a text or filter query.
 - **`Hit`.** What `ContextItem` needs from one tier: `record_id`, `tier`,
   `band`, `text`, `codes`, `quantities`, `entry_time`, `rules_fired`, `as_of`,
   `provenance` (required), `distance`, `rank`. It names the tier searched, not
@@ -65,6 +68,18 @@ again.
   Nothing joins across tier schemas, and Tier 2 shares no table with the
   others. `band` is `current` or `past` in `tier0` and must be null in the
   other two; a check constraint in each says so.
+- **Each row holds the whole record.** `record jsonb NOT NULL` is the
+  `CanonicalRecord` as JSON. ADR-0013 has retier recompute membership without
+  re-reading the CDR, and `assign()` reads fields no column holds (`rm_type`,
+  `composition_category`, `subject_is_relative`, `qualifiers`,
+  `composition_start`); the link sources read `links`, `folder_paths` and
+  `relationship`. A check constraint requires the JSON to name the same
+  `record_id`, `composition_uid` and `entry_path` as the columns. Numbers in
+  it are JSON numbers; the filterable copy remains the `quantities` table.
+  The JSON has the shape of the contract at the time it was written: a
+  change to `CanonicalRecord` (pull request 69 adds a required
+  `contained_archetypes`) makes older rows unreadable as records, and the
+  answer is a rebuild, which is always possible because the index is derived.
 - **One model and one dimension per index.** `init(connection, model_id=,
   dim=)` creates the embedding column as `vector(dim)`, so the database
   refuses a vector of another length, and writes both values to
@@ -98,9 +113,36 @@ again.
   `public.edges` accepts only tiers 0 and 1, `tier2.edges` requires a 2.
   Both tables have an `ehr_id` column, which `replace_edges(ehr_id, ...)`
   needs.
-- **Full-text search** is a generated `tsvector` column with the `english`
-  configuration and a GIN index. Changing the configuration is a new
-  migration and a rebuild.
+- **Full-text search** is a generated `tsvector` column and a GIN index.
+  The text search configuration is an argument of `init` (default
+  `english`), is recorded in `meta.fts_config` and is fixed like the
+  dimension: `init` with another one raises `IndexConfigMismatchError`.
+  Queries must use the configuration in `meta`.
+- **An edge is everything but its weight.** The primary key of both edge
+  tables includes `evidence` (jsonb compares by value, so key order and
+  spacing do not matter). Two records that share two codes have two edges.
+  `replace_edges` refuses the same edge twice in one call.
+- **One edge row per pair of tiers.** A source in tiers {0, 1} with a
+  destination in {1} gives rows (0, 1) and (1, 1). `neighbours` returns one
+  `EdgeHit` per edge and destination row, however many tiers the source is
+  in; a destination in two tiers is reached in each.
+- **No dangling edges.** `replace_edges` refuses an edge with an end that is
+  stored in no tier, and changes nothing. The schema cannot express this as
+  a foreign key, because the referenced table depends on the tier column.
+  What it does enforce: a trigger on each `records` table deletes the edge
+  rows stored for a row at that tier when the row is deleted. So a record
+  that moves from Tier 1 to Tier 2 leaves no ID and no evidence behind in
+  `public.edges`, whatever the store does. The edges return at the new tiers
+  with the next `replace_edges`. The two ends of an edge may be in different
+  EHRs (families are separate EHRs, ADR-0012).
+- **Rule names do not cross into lower tiers.** `rules_fired` lists every
+  rule that fired, including the one that assigned Tier 2. If a record is in
+  Tier 2, its rows in Tier 0 and Tier 1 are stored with an empty
+  `rules_fired`; the Tier 2 row keeps the whole trace. This is an obligation
+  of the store, tested by the conformance suite; the schema does not enforce
+  it, because a row cannot see another schema's rows without a trigger that
+  would itself cross the boundary. With the rule file as merged a record that
+  matches a Tier 2 rule is in Tier 2 only, so the case does not arise today.
 - **Roles are groups without login.** The migrations create `strata_writer`,
   `strata_reader` and `strata_reader_t2` as `NOLOGIN`; a deployment creates
   login roles with passwords from its environment and makes each a member of
@@ -108,7 +150,22 @@ again.
   `strata_reader_t2` is a member of `strata_reader`. Privileges are granted
   table by table, with no default privileges, so a table added later is
   closed until its migration grants it. The writer has row privileges in
-  every tier and no DDL.
+  every tier and no DDL. In `meta` it may update only `rules_version`,
+  `as_of` and `ingestion_watermark`.
+- **Existing roles are checked, not trusted.** Roles outlive a database. A
+  `strata_reader` that someone gave a login, a special attribute or a
+  membership (`strata_reader_t2`, `strata_writer`, `pg_read_all_data`) would
+  read Tier 2 whatever this database grants. `0002_roles.sql` leaves an
+  existing role as it is, and `check_roles.sql`, run at every `init`, raises
+  `MigrationError` unless all three are plain groups whose only membership is
+  `strata_reader_t2` in `strata_reader`.
+- **New functions are closed.** `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON
+  FUNCTIONS FROM PUBLIC`, and the same for the trigger functions. A
+  `SECURITY DEFINER` function added later cannot be called by a reader until
+  a migration grants it. The default applies to functions created by the
+  role that ran `init`, which is the role that runs migrations. pgvector's
+  own functions stay public: search needs them and they read no table.
+  `drop_all` restores the default.
 - **Migrations.** Numbered files, each applied once, with its sha256 recorded
   in `public.schema_migrations`. `init` runs every pending migration in one
   transaction under an advisory lock, refuses an applied file that was edited
@@ -122,6 +179,35 @@ pgvector's text form (`'[1,2,3]'`) and cast to the column type; #22 may
 register an asyncpg codec for it. asyncpg ships no type information, so its
 import carries a `type: ignore` and a connection is typed `Any`.
 
+### Limits of the isolation
+- **Existence is not hidden.** Tier 2 lives in the same database, so a
+  reader can see that schema `tier2` and its tables exist, and catalogue
+  statistics (`pg_class.reltuples`, `pg_stat_user_tables`, relation sizes)
+  tell it roughly how many rows they hold. It cannot read a row, a record ID
+  or a rule name. Hiding existence would take a separate database for Tier 2,
+  at the cost of the single transaction ADR-0003 chose PostgreSQL for.
+  Invariant I4 asks for physical separation and a read scope, not for hiding
+  that hereditary data exists; this is recorded as a limitation.
+- **The writer reads everything.** Nothing in the database stops a service
+  from using the writer's DSN for reads. Giving the API only reader DSNs is
+  deployment configuration (one DSN per role, SPEC section 9).
+- **The checks run at `init`.** A role altered afterwards is caught at the
+  next `init`, not at once.
+
+### Left to later issues
+`IndexStore` has the six methods of the spec and no more. Three things the
+schema supports have no method yet:
+
+- writing `meta.rules_version`, `as_of` and `ingestion_watermark` (#22, used
+  by ingestion #23 and retier #25);
+- reading a record by `record_id`, with the tiers it is in as far as the
+  caller's scope shows them, for `GET /v1/provenance/{record_id}` and
+  `ContextItem.tiers` (#22; needed by #44 and #37);
+- enumerating the stored records of an EHR, or of the whole index, for
+  retier (#22; needed by #25).
+
+Each is an addition to the contract and needs this ADR amended.
+
 ## Alternatives
 - **One table per (tier, model).** Would let two models share a database.
   Rejected: ADR-0003 fixes one model per index build, the bake-off (#39) can
@@ -134,6 +220,18 @@ import carries a `type: ignore` and a connection is typed `Any`.
   password would have to be in a file or pass through SQL text.
 - **`ALTER DEFAULT PRIVILEGES` for the readers.** Rejected for Tier 2 safety:
   an explicit grant per table means a mistake leaves a table closed, not open.
+- **A hash of the evidence as a key column.** `jsonb::text` is not immutable,
+  so it cannot feed a generated column, and a 64-bit `jsonb_hash_extended`
+  can collide. The value itself in the key is exact.
+- **Merging the evidence of parallel edges into one row.** Rejected:
+  `evidence` is a flat string map, and two edges that both say `code` would
+  need a second shape.
+- **Storing dangling edges, or dropping them silently.** Rejected: an edge to
+  nothing cannot be followed, and dropping it without a word hides a bug in
+  a link source.
+- **Per-tier `rules_fired` from the rule file.** The assignment does not say
+  which rule assigned which tier, so the store cannot split the list.
+  Emptying it below Tier 2 needs no knowledge of the rules.
 - **Edge types in a lookup table.** Rejected: the set is a contract
   (`EdgeType`); a unit test keeps the check constraint and the type in step.
 - **A code reference type without `path` for filters.** Would be cleaner than
@@ -164,7 +262,15 @@ of these on every run, so a pgvector upgrade that changes them fails a test.
 ## Consequences
 - #22 implements `IndexStore` on this schema and runs the conformance suite
   in `tests/support/index_store_suite.py` by subclassing it; the suite
-  already passes against the in-memory reference store beside it.
+  already passes against the in-memory reference store beside it. Three
+  things it must know:
+  - a membership that is kept is updated in place (`INSERT ... ON CONFLICT DO
+    UPDATE`), never deleted and inserted again, or the trigger removes its
+    edges;
+  - the Tier 0 HNSW index is partial, and the planner uses it only if the
+    query says `band = 'current'` as a literal in the SQL text, not as a
+    bound parameter;
+  - `hnsw.iterative_scan` is unknown to a session until pgvector is loaded.
 - #27 and #32 import `Edge`, `EdgeType`, `StructuredFilter` and
   `QuantityPredicate` from `ehr_strata.contracts`.
 - #33 translates filters to SQL and checks the translation against

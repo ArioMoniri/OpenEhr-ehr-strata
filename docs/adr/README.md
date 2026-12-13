@@ -23,4 +23,4 @@ by the issue that pins the version.
 | 0013 | Time-dependent tiering: materialised `as_of` and Tier 0 bands | Accepted by the fellow 2026-12-13; to be shown to the supervisor |
 | 0014 | GPU use: optional, Lambda `gpu_1x_a10` | Proposed |
 | 0015 | Record and rule contracts: `RmLink`, `OverrideRef`, model invariants, rule file vocabulary, `jsonschema` 4.26.0 | Proposed |
-| 0017 | Index store contract and schema: `TierQuery`, `Hit`, `EdgeHit`, filter semantics, one model per index, Tier 2 edges, group roles | Proposed |
+| 0017 | Index store contract and schema: `TierQuery`, `Hit`, `EdgeHit`, filter semantics, one model per index, the record in every row, Tier 2 edges, checked group roles | Proposed |

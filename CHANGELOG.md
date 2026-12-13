@@ -49,7 +49,8 @@ Keep a Changelog; the project has not made a release yet.
   `StructuredFilter`, `QuantityPredicate`, `TierQuery`, `Hit`, `EdgeHit`) and
   the index schema as numbered SQL migrations in
   `ehr_strata.index.migrations` with `init` and `drop_all`: one schema and
-  one HNSW index per tier, numeric quantities, provenance `NOT NULL`, and the
+  one HNSW index per tier, the whole record in every row, numeric
+  quantities, provenance `NOT NULL`, and the
   roles `strata_writer`, `strata_reader` and `strata_reader_t2`, of which only
   the last can read `tier2`. A conformance suite for `IndexStore`
   implementations is in `tests/support`. Decisions are in ADR-0017 (#20).
