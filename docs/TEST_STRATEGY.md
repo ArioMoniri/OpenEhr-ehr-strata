@@ -23,7 +23,9 @@
 
 ## What runs against a real EHRbase
 Everything that touches the CDR: the openEHR client, template upload, the
-composition builders (their output is validated by EHRbase), the loader,
+composition builders (their output is checked against the web template and
+then committed to EHRbase; the commit alone is not sufficient, because
+EHRbase 2.40.0 stores some wrong data value types, see ADR-0004), the loader,
 ingestion and change detection, the flat AQL mode, provenance resolution, and
 the golden tests. The stack is started once per test session by the Compose
 file used for the product, so tests and the shipped stack cannot drift apart.

@@ -7,6 +7,19 @@ only with an ADR.
 from __future__ import annotations
 
 from ehr_strata.contracts.embedding import Embedder
+from ehr_strata.contracts.index import (
+    Edge,
+    EdgeHit,
+    EdgeType,
+    Hit,
+    IndexDimensionError,
+    IndexStore,
+    QuantityOperator,
+    QuantityPredicate,
+    StructuredFilter,
+    TierAccessError,
+    TierQuery,
+)
 from ehr_strata.contracts.records import CanonicalRecord, Coded, Provenance, Quantity, RmLink
 from ehr_strata.contracts.tiers import (
     Band,
@@ -23,14 +36,25 @@ __all__ = [
     "Band",
     "CanonicalRecord",
     "Coded",
+    "Edge",
+    "EdgeHit",
+    "EdgeType",
     "Embedder",
+    "Hit",
+    "IndexDimensionError",
+    "IndexStore",
     "OverrideRef",
     "Provenance",
     "Quantity",
+    "QuantityOperator",
+    "QuantityPredicate",
     "RmLink",
     "RuleDocumentError",
+    "StructuredFilter",
     "Tier",
+    "TierAccessError",
     "TierAssignment",
+    "TierQuery",
     "combine_bands",
     "load_rule_schema",
     "validate_rule_document",

@@ -45,6 +45,64 @@ Keep a Changelog; the project has not made a release yet.
   MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
   notice, and NCBI's general data-usage policy verified; the ClinVar-specific
   page could not be read (ADR-0012) (#67).
+- Rules engine in `ehr_strata.tiers`: `load_rules` reads a YAML rule file into
+  an immutable `RuleSet`, and `assign` maps a record, a rule set and `as_of`
+  to a `TierAssignment` without reading a clock. `rules/tier_model.yaml`
+  version 0.1 implements SPEC section 6. Overrides are not applied yet. Adds
+  `pyyaml` 6.0.4 as a runtime dependency. Predicate semantics and the
+  qualifier keys the flattener must emit are in ADR-0016. A rule file with a
+  duplicate key or a recursive alias is refused. SPEC section 6 now says that
+  hereditary entries are in Tier 2 only and that the Tier 0 windows are
+  settings of the rule file; section 9 no longer lists them as configuration
+  (#17).
+- Index store contract in `ehr_strata.contracts` (`IndexStore`, `Edge`,
+  `StructuredFilter`, `QuantityPredicate`, `TierQuery`, `Hit`, `EdgeHit`) and
+  the index schema as numbered SQL migrations in
+  `ehr_strata.index.migrations` with `init` and `drop_all`: one schema and
+  one HNSW index per tier, the whole record in every row, numeric
+  quantities, provenance `NOT NULL`, and the
+  roles `strata_writer`, `strata_reader` and `strata_reader_t2`, of which only
+  the last can read `tier2`. A conformance suite for `IndexStore`
+  implementations is in `tests/support`. Decisions are in ADR-0017 (#20).
+- `CanonicalRecord.contained_archetypes`: the archetype IDs of the archetyped
+  nodes inside an entry, sorted and distinct. The rule vocabulary gains the
+  `contains_archetype` predicate and a top-level `known_archetypes` list, the
+  one list that `unknown_archetype` and the composition rules read; the
+  `contains:` qualifier convention is withdrawn. Loading a rule file now
+  refuses an archetype pattern the list does not cover, a Tier 2 rule that
+  assigns another tier, and a Tier 0 or 1 rule that does not exclude every
+  Tier 2 condition, so a record a Tier 2 rule matches is in Tier 2 only for
+  any rule file that loads. `rules/tier_model.yaml` is now version 0.2: it
+  uses the new list and predicate and covers every version and
+  specialisation of the family history archetype and the variant result
+  cluster. A property test checks the implication and exclusion behind the
+  Tier 2 check against what the conditions mean, over records whose
+  archetype IDs sit on the edges of the patterns. Amendments to ADR-0015 and
+  ADR-0016; SPEC sections 6 and 7 updated (#69).
+- openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
+  for EHR, template, composition (canonical JSON and FLAT), revision history,
+  single versions with their commit audit, contributions, AQL with paging,
+  directory and, behind `item_tags_enabled`, the experimental composition
+  tags; typed errors whose text is the method, the path template and the
+  status, with the URL and EHRbase's message as attributes only; a timeout on
+  every request; bounded retries for reads only; request logging without
+  payloads. Tested against the EHRbase of the Compose stack. What EHRbase
+  2.40.0 really answers is recorded in `docs/openehr-client.md`. Adds
+  EHRbase's test template `minimal_observation` under
+  `third_party/ehrbase/test-templates/`. ADR-0002 (feature notes), ADR-0004
+  (validation), ADR-0008 (query, overlap, keyset paging, reconciliation), SPEC
+  sections 4 and 7 and `docs/TEST_STRATEGY.md` are amended with what the
+  client's tests found (#4).
+- Integration workflow (`.github/workflows/integration.yml`, check
+  `Integration tests`): on every pull request and push to `main` it starts
+  the stack with `make up`, runs `make test-int`, prints the container state
+  and logs on failure and uploads them as the artefact `compose-logs-<n>`
+  (7 days), and always runs `make down`. No secret, read-only token, actions
+  pinned by commit; `actions/upload-artifact` v7.0.2 is new. The runner is
+  switched to Docker's containerd image store
+  (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
+  pulls every image by digest from Docker Hub, three attempts, then from
+  `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
 - `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
   `HashingEmbedder` (`hashing-v1-256`), the `Model2VecEmbedder` for
   `minishlab/potion-base-8M` at a pinned commit, and `get_embedder`; the

@@ -23,3 +23,6 @@ by the issue that pins the version.
 | 0013 | Time-dependent tiering: materialised `as_of` and Tier 0 bands | Accepted by the fellow 2026-12-13; to be shown to the supervisor |
 | 0014 | GPU use: optional, Lambda `gpu_1x_a10` | Proposed |
 | 0015 | Record and rule contracts: `RmLink`, `OverrideRef`, model invariants, rule file vocabulary, `jsonschema` 4.26.0 | Proposed |
+| 0016 | Rule predicate semantics, qualifier keys for the flattener, v0.1 rule file decisions, `pyyaml` 6.0.4 | Accepted 2026-12-13 |
+| 0017 | Index store contract and schema: `TierQuery`, `Hit`, `EdgeHit`, filter semantics, one model per index, the record in every row, Tier 2 edges, checked group roles | Proposed |
+| 0018 | CI integration job: image pulls without an account (Docker Hub, then `mirror.gcr.io` by digest), containerd image store on the runner, no image cache, `actions/upload-artifact` v7.0.2 | Proposed |

@@ -31,6 +31,10 @@ EHR_ID = UUID("7d44b88c-4199-4bad-97dc-d78268e01398")
 COMPOSITION_UID = "8849182c-82ad-4088-a07f-48ead4180515::local.ehrbase.org::1"
 ENTRY_PATH = "/content[openEHR-EHR-EVALUATION.problem_diagnosis.v1]"
 COMMITTED = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+# Cluster archetypes of the CKM mirror (commit 1801d13) that sit inside entries.
+QUALIFIER_CLUSTER = "openEHR-EHR-CLUSTER.problem_qualifier.v2"
+ANALYTE_CLUSTER = "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1"
+VARIANT_CLUSTER = "openEHR-EHR-CLUSTER.genomic_variant_result.v1"
 
 # The expected annotations are written out here on purpose: they are the text
 # of docs/SPEC.md section 7, so any drift in the models fails these tests.
@@ -75,6 +79,7 @@ EXPECTED_FIELDS: dict[type[BaseModel], dict[str, Any]] = {
         "quantities": tuple[Quantity, ...],
         "text_items": tuple[tuple[str, str], ...],
         "qualifiers": Mapping[str, str],
+        "contained_archetypes": tuple[str, ...],
         "links": tuple[RmLink, ...],
         "folder_paths": tuple[str, ...],
     },
@@ -129,6 +134,7 @@ def record_kwargs(**changes: Any) -> dict[str, Any]:
         "quantities": (Quantity(**quantity_kwargs()),),
         "text_items": (("Comment", "synthetic"),),
         "qualifiers": {"course_label": "at0094", "active": "at0026"},
+        "contained_archetypes": (QUALIFIER_CLUSTER,),
         "links": (
             RmLink(
                 meaning="problem",
@@ -442,6 +448,70 @@ def test_relationship_requires_a_relative_subject() -> None:
     assert record.relationship == relationship
 
 
+# --- contained_archetypes (ADR-0015, amendment of 2026-12-13) ---------------
+
+
+def test_contained_archetypes_is_required_and_may_be_empty() -> None:
+    kwargs = record_kwargs()
+    del kwargs["contained_archetypes"]
+    with pytest.raises(ValidationError, match="contained_archetypes"):
+        CanonicalRecord(**kwargs)
+    assert CanonicalRecord(**record_kwargs(contained_archetypes=())).contained_archetypes == ()
+
+
+def test_contained_archetypes_are_sorted_and_distinct() -> None:
+    # The field is a set written as a tuple: the order in which the flattener
+    # walks an entry, and how often an archetype occurs in it, are not data.
+    record = CanonicalRecord(
+        **record_kwargs(
+            contained_archetypes=(
+                VARIANT_CLUSTER,
+                ANALYTE_CLUSTER,
+                VARIANT_CLUSTER,
+                ANALYTE_CLUSTER,
+            )
+        )
+    )
+    # In code-point order: "genomic..." before "laboratory...".
+    assert record.contained_archetypes == (VARIANT_CLUSTER, ANALYTE_CLUSTER)
+    assert isinstance(record.contained_archetypes, tuple)
+
+
+def test_records_are_equal_whatever_the_order_of_contained_archetypes() -> None:
+    one = CanonicalRecord(**record_kwargs(contained_archetypes=(ANALYTE_CLUSTER, VARIANT_CLUSTER)))
+    two = CanonicalRecord(**record_kwargs(contained_archetypes=[VARIANT_CLUSTER, ANALYTE_CLUSTER]))
+    assert one == two
+    assert hash(one) == hash(two)
+    assert one.model_dump_json() == two.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, VARIANT_CLUSTER, ("",), (VARIANT_CLUSTER, ""), (7,), ((VARIANT_CLUSTER,),), {"a": "b"}],
+    ids=repr,
+)
+def test_contained_archetypes_rejects_what_is_not_a_sequence_of_ids(value: object) -> None:
+    # A bare string in particular: it must not be read as its characters.
+    with pytest.raises(ValidationError, match="contained_archetypes"):
+        CanonicalRecord(**record_kwargs(contained_archetypes=value))
+
+
+def test_contained_archetypes_cannot_be_changed_after_construction() -> None:
+    record = CanonicalRecord(**record_kwargs())
+    with pytest.raises(ValidationError):
+        record.contained_archetypes = ()  # type: ignore[misc]
+    assert record.contained_archetypes == (QUALIFIER_CLUSTER,)
+
+
+@pytest.mark.property
+@given(st.lists(st.text(min_size=1, max_size=20), max_size=6))
+def test_contained_archetypes_normalisation_is_idempotent(ids: list[str]) -> None:
+    record = CanonicalRecord(**record_kwargs(contained_archetypes=ids))
+    assert record.contained_archetypes == tuple(sorted(set(ids)))
+    again = CanonicalRecord(**record_kwargs(contained_archetypes=record.contained_archetypes))
+    assert again == record
+
+
 def test_record_carries_provenance_with_uid_and_path() -> None:
     record = CanonicalRecord(**record_kwargs())
     assert record.provenance.composition_uid == COMPOSITION_UID
@@ -523,6 +593,7 @@ def record_strategy(draw: st.DrawFn) -> CanonicalRecord:
         quantities=tuple(draw(st.lists(quantity_strategy, max_size=3))),
         text_items=tuple(draw(st.lists(st.tuples(TEXT, TEXT), max_size=3))),
         qualifiers=draw(st.dictionaries(NAME, TEXT, max_size=3)),
+        contained_archetypes=tuple(draw(st.lists(NAME, max_size=4))),
         links=tuple(draw(st.lists(link_strategy, max_size=2))),
         folder_paths=tuple(draw(st.lists(NAME, max_size=2))),
     )
@@ -579,6 +650,7 @@ def test_round_trip_restores_declared_container_types() -> None:
     restored = CanonicalRecord.model_validate_json(record.model_dump_json())
     assert restored == record
     assert isinstance(restored.codes, tuple)
+    assert isinstance(restored.contained_archetypes, tuple)
     assert isinstance(restored.text_items, tuple)
     assert all(isinstance(item, tuple) for item in restored.text_items)
     assert isinstance(restored.provenance.ehr_id, UUID)

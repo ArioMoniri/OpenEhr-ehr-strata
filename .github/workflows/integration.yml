@@ -1,0 +1,93 @@
+# Integration tests against the Compose stack: EHRbase, its database and the
+# index database, started from the product's own compose.yaml with `make up`,
+# which returns when every health check passes. The job then runs
+# `make test-int` (the `integration` and `golden` markers). The `source_data`
+# marker and anything that needs a downloaded model are not run here: they
+# need large downloads and have their own make targets.
+#
+# Images. compose.yaml pins every image by tag and digest. Docker Hub limits
+# anonymous pulls per IP address and hosted runners share addresses, and this
+# workflow uses no account and no secret, so that it also runs on a pull
+# request from a fork. scripts/pull_images.py therefore tries Docker Hub a
+# bounded number of times and then pulls the same digest from mirror.gcr.io,
+# Google's pull-through cache of Docker Hub. Because the pull is by digest,
+# Docker verifies the content whichever registry serves it; the mirror cannot
+# substitute an image. The runner is first switched to Docker's containerd
+# image store: in the classic store that the runner's Docker Engine uses, a
+# mirror image tagged with its Docker Hub name does not resolve as
+# name:tag@digest and `make up` would pull from Docker Hub again. The images
+# are not cached between runs. ADR-0018 records the measurements and reasons.
+#
+# On failure the state of the containers and their logs are printed and the
+# logs are uploaded as an artefact, kept for 7 days. The stack holds synthetic
+# data only. Volumes are never uploaded.
+#
+# Pins (CLAUDE.md rule 8) are recorded in ADR-0018; checkout, setup-uv and uv
+# are the versions ci.yml uses. tests/unit/test_integration_workflow.py and the
+# rules for every workflow in tests/unit/test_ci_workflow.py read this file,
+# which is written in the same YAML subset as ci.yml (no block scalars).
+name: Integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+# A newer commit on the same pull request supersedes the run in progress.
+# Runs on main are never cancelled, so every merged commit gets a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.14"
+          enable-cache: true
+      - run: make setup
+      # The runner's Docker Engine uses the classic image store, in which an
+      # image pulled from the mirror and tagged with its Docker Hub name does
+      # not resolve as name:tag@digest. The containerd image store does.
+      - name: Use the containerd image store
+        run: sudo python3 scripts/use_containerd_image_store.py /etc/docker/daemon.json && sudo systemctl restart docker
+      - name: Docker and Compose versions
+        run: docker version && docker compose version && docker info --format 'storage driver {{.Driver}} {{.DriverStatus}}'
+      - name: Check that the containerd image store is in use
+        run: docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
+      - name: Pull the images (Docker Hub, then the mirror, by digest)
+        run: uv run --frozen python scripts/pull_images.py
+      - run: make up
+      - run: make test-int
+      - name: Container state
+        if: failure()
+        run: docker compose ps --all
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps
+      - name: Write the service logs to a file
+        if: failure()
+        run: mkdir -p compose-logs && docker compose logs --no-color --timestamps > compose-logs/services.log 2>&1
+      - name: Upload the service logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compose-logs-${{ github.run_attempt }}
+          path: compose-logs/
+          if-no-files-found: error
+          retention-days: 7
+      # Removes the containers and their volumes.
+      - if: always()
+        run: make down

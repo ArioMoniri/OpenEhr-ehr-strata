@@ -109,7 +109,7 @@ Components and their package paths:
    compositions into per-episode FOLDERs through the directory API, and writes
    a manifest mapping generator IDs to the composition UIDs EHRbase assigned.
 2. **Detect.** The worker polls AQL over `VERSION` for compositions whose
-   `commit_audit/time_committed` is later than its watermark (ADR-0008). A
+   `commit_audit/time_committed` is `>= watermark − overlap` (ADR-0008). A
    reconciliation pass compares live composition UIDs with indexed ones to
    find deletions.
 3. **Flatten.** Each changed composition is fetched as canonical JSON and
@@ -128,7 +128,8 @@ Components and their package paths:
 
 ## 6. Tier model
 
-Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
+Version 0.2 of the rules is in `rules/tier_model.yaml` (issues T3 and #69).
+Summary:
 
 - **Tier 0:** entries in `event` compositions inside the current episode
   window; problem/diagnosis entries that are active and not on the persistent
@@ -136,10 +137,23 @@ Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
 - **Tier 1:** entries in `persistent` compositions (problem list, medication
   list, adverse reaction risk, care plan); problem/diagnosis entries marked
   chronic or ongoing; long-term medication orders.
-- **Tier 2:** family history entries; genomic variant results; any entry whose
-  subject is a relative (`PARTY_RELATED`).
+- **Tier 2:** family history entries; entries that contain a genomic variant
+  result; any entry whose subject is a relative (`PARTY_RELATED`). The
+  archetype rules cover every version and every specialisation of the two
+  archetypes.
 - Membership is a set. An acute flare of a chronic disease is in {0, 1}.
-- Unknown archetype: Tier 0 if recent, otherwise unassigned and reported.
+  An entry matched by a Tier 2 rule is in Tier 2 only; the Tier 0, Tier 1 and
+  unknown-archetype rules do not apply to it (I4, ADR-0016). Loading a rule
+  file checks this from the form of its rules.
+- Known archetypes are the entry archetypes listed under `known_archetypes`
+  in the rule file, and no others. Unknown archetype: Tier 0 if recent,
+  otherwise unassigned and reported.
+- Compositions of category `episodic` have no tier rule in v0.2: an entry
+  there gets a tier only from a rule that reads the entry itself, and is
+  otherwise unassigned and reported.
+- The two windows live in the rule file's `settings` and nowhere else:
+  `recent_days` is 30 and `episode_window_days` is 14 (accepted by the fellow
+  on 2026-12-13, subject to clinical review with the supervisor).
 
 openEHR signals the rules read (archetype IDs and at-codes verified against the
 CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
@@ -152,7 +166,8 @@ CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
 | Episodicity | `CLUSTER.problem_qualifier.v2` `at0001`: New `at0034`, Ongoing `at0035` |
 | Resolution | `EVALUATION.problem_diagnosis.v1` `at0030` Date/time of resolution |
 | Entry subject | `ENTRY.subject` is `PARTY_RELATED` |
-| Archetype | e.g. `EVALUATION.family_history.v2`, `CLUSTER.genomic_variant_result.v1` |
+| Archetype | e.g. `EVALUATION.family_history.v2` (the entry's, `provenance.archetype_node_id`) |
+| Contained archetype | e.g. `CLUSTER.genomic_variant_result.v1` in a slot of the entry (`contained_archetypes`) |
 | Entry time | Observation event time, evaluation onset, instruction/action time, else composition start time |
 
 ### Two open points in the v0.1 rules (for clinical review)
@@ -219,6 +234,7 @@ class CanonicalRecord(BaseModel, frozen=True):
     quantities: tuple[Quantity, ...]
     text_items: tuple[tuple[str, str], ...]   # (element name, text value)
     qualifiers: Mapping[str, str] # e.g. {"course_label": "at0094", "active": "at0026"}
+    contained_archetypes: tuple[str, ...]  # archetype IDs of archetyped nodes inside the entry; sorted, distinct
     links: tuple[RmLink, ...]     # RM LINK objects found on the entry or composition
     folder_paths: tuple[str, ...] # FOLDER paths that reference the composition
 
@@ -276,12 +292,52 @@ class IndexStore(Protocol):
                          edge_types: Collection[EdgeType] | None) -> list[EdgeHit]: ...
     async def fingerprint(self) -> str: ...        # order-independent hash, for the rebuild test
 
+# A store is bound to credentials. Without the Tier 2 scope, naming Tier 2
+# raises TierAccessError (a PermissionError); it never returns an empty list.
+# A vector of another dimension than the index raises IndexDimensionError.
+
+class TierQuery(BaseModel, frozen=True):          # ADR-0017
+    ehr_id: UUID
+    vector: tuple[float, ...] | None = None       # semantic; never together with text
+    text: str | None = None                       # lexical
+    filters: tuple[StructuredFilter, ...] = ()    # all must match
+    k: int
+    include_past: bool = False                    # Tier 0: also the "past" band; never with vector
+
+class Hit(BaseModel, frozen=True):                # ADR-0017
+    record_id: str
+    tier: Tier                    # the tier searched
+    band: Band | None             # set if and only if tier is 0
+    text: str
+    codes: tuple[Coded, ...]
+    quantities: tuple[Quantity, ...]
+    entry_time: datetime | None
+    rules_fired: tuple[str, ...]
+    as_of: datetime
+    provenance: Provenance        # never optional
+    distance: float | None        # cosine distance, for a vector query
+    rank: float | None            # lexical rank, for a text query
+
+class EdgeHit(BaseModel, frozen=True):            # ADR-0017
+    edge: Edge
+    hit: Hit                      # the destination record in the tier asked for
+
+class QuantityPredicate(BaseModel, frozen=True):  # ADR-0017
+    name: str | None = None       # element name; name or code is required
+    code: Coded | None = None     # only terminology and code are compared
+    operator: Literal["<", "<=", "=", ">=", ">", "between"]
+    magnitude: float              # the bound; the lower bound for "between"
+    magnitude_to: float | None = None             # upper bound, only for "between"; inclusive
+    units: str                    # exact match; no unit conversion
+    def matches(self, quantity: Quantity) -> bool: ...        # reference meaning
+
 class StructuredFilter(BaseModel, frozen=True):
     code: Coded | None = None
     archetype_node_id: str | None = None
     quantity: QuantityPredicate | None = None      # name or code, operator, magnitude, units
-    time_from: datetime | None = None
-    time_to: datetime | None = None
+    time_from: datetime | None = None              # inclusive
+    time_to: datetime | None = None                # exclusive
+    def matches(self, record: CanonicalRecord) -> bool: ...   # reference meaning
 
 class TimeWeighting(BaseModel, frozen=True):
     recency: float = 1.0          # weight of exponential decay towards as_of
@@ -350,38 +406,63 @@ failure mode for agents over health records (EHR-MCP, 2025).
 
 | Purpose | Endpoint |
 |---|---|
-| Templates | `POST /definition/template/adl1.4`, `GET /definition/template/adl1.4/{id}` (web template) |
-| EHR | `POST /ehr`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=` |
-| Composition | `POST`, `PUT`, `GET`, `DELETE /ehr/{ehr_id}/composition[/{uid}]` (canonical JSON and FLAT) |
+| Templates | `POST /definition/template/adl1.4`, `GET /definition/template/adl1.4` (list), `GET /definition/template/adl1.4/{id}` (web template), `GET /definition/template/adl1.4/{id}/example` |
+| EHR | `POST /ehr`, `PUT /ehr/{ehr_id}`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` (both required) |
+| Composition | `POST`, `PUT`, `GET`, `DELETE /ehr/{ehr_id}/composition[/{uid}]` (canonical JSON and FLAT). `PUT` takes the versioned object ID with the preceding version UID in `If-Match`; `DELETE` takes the preceding version UID; FLAT needs `?templateId=` |
 | History | `GET /ehr/{ehr_id}/versioned_composition/{uid}/revision_history` |
 | Directory | `POST`, `PUT`, `GET /ehr/{ehr_id}/directory` |
 | Query | `POST /query/aql` |
 | Tags (optional, experimental in EHRbase) | `/rest/experimental/tags/ehr/{ehr_id}/composition/{uid}/item_tag` |
 
-## 8. Index schema (summary; ADR-0003)
+## 8. Index schema (summary; ADR-0003, ADR-0017)
+
+The schema is the numbered SQL files in `src/ehr_strata/index/migrations/`,
+applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
+`drop_all`.
 
 - Schemas `tier0`, `tier1`, `tier2`, each with a `records` table of the same
-  shape: `record_id`, `ehr_id`, provenance columns, `entry_time`, `band`,
-  `text`, `embedding vector(D)`, `fts tsvector`, `rules_fired`, `as_of`.
-- Child tables per tier: `codes(record_id, terminology, code, display, path)`
-  and `quantities(record_id, name, terminology, code, magnitude double
-  precision, units, path)`, indexed for filtering.
-- `public.edges(src_record_id, dst_record_id, src_tier, dst_tier, edge_type,
-  source, evidence jsonb, weight)`. Edges whose destination is in Tier 2 live
-  in `tier2.edges`.
-- `public.meta`: rules version, embedding model ID and dimension, `as_of`,
-  ingestion watermark.
-- Roles: `strata_writer` (ingestion), `strata_reader` (schemas `tier0`,
-  `tier1`, `public`), `strata_reader_t2` (adds `tier2`). The flat vector mode
-  queries each tier index and merges the results, so Tier 2 is never copied
-  into a shared index. A config flag `index.merge_tier2` exists and is off.
+  shape: `record_id`, `ehr_id`, provenance columns (all `NOT NULL`),
+  `versioned_object_id` (generated from `composition_uid`), `entry_time`,
+  `band`, `text`, `record jsonb` (the whole `CanonicalRecord`, checked
+  against the columns, so that retier and the link sources work from the
+  index alone), `embedding vector(D)`, `fts tsvector` (generated from
+  `text`), `rules_fired`, `as_of`. A record in several tiers has one row in
+  each. `band` is `current` or `past` in `tier0` and null elsewhere. If the
+  record is also in Tier 2, `rules_fired` is empty in its lower-tier rows.
+- One HNSW index (cosine) per tier; the one in `tier0` covers only the
+  `current` band (ADR-0013).
+- Child tables per tier: `codes(record_id, ordinal, terminology, code,
+  display, path)` and `quantities(record_id, ordinal, name, terminology, code,
+  code_display, code_path, magnitude double precision, units, path)`, indexed
+  for filtering. `ordinal` keeps the order of the tuples in the record.
+- `public.edges(ehr_id, src_record_id, dst_record_id, src_tier, dst_tier,
+  edge_type, source, evidence jsonb, weight)`. Edges with either end in Tier 2
+  live in `tier2.edges`; check constraints enforce both halves. An edge is
+  identified by everything but its weight. A trigger removes the edges of a
+  row that leaves its tier.
+- `public.meta` (one row): embedding model ID, dimension and column type,
+  text search configuration, rules version, `as_of`, ingestion watermark. One
+  index holds one model, one dimension `D` (`vector` up to 2,000, `halfvec`
+  up to 4,000) and one text search configuration; another means drop and
+  rebuild. `public.schema_migrations` records the
+  applied migrations.
+- Roles, all groups without login: `strata_writer` (ingestion),
+  `strata_reader` (schemas `tier0`, `tier1`, `public`), `strata_reader_t2`
+  (adds `tier2`). `strata_reader` gets "permission denied" on every object in
+  `tier2`. `init` refuses roles that already exist with a login, special
+  attributes or other memberships. New functions are not executable by
+  `PUBLIC`. The flat vector mode queries each tier index and merges the
+  results, so Tier 2 is never copied into a shared index. A config flag
+  `index.merge_tier2` exists and is off.
 
 ## 9. Configuration
 
 One file, `config/strata.yaml`, overridable by environment variables. Secrets
 only through the environment. Key settings: EHRbase URL, index DSNs per role,
-embedding backend and model, `tier0.recent_days`, `tier0.episode_window`,
-`index.merge_tier2`, `openehr.item_tags_enabled`, token-to-scope map.
+embedding backend and model, `index.merge_tier2`,
+`openehr.item_tags_enabled`, token-to-scope map. The recent and episode
+windows of Tier 0 are not configuration: they are `settings` of the rule file
+(section 6), so that a tier assignment depends on the rule file alone.
 
 ## 10. Pinned versions
 
