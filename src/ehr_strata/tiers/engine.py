@@ -7,9 +7,10 @@ or a file, and nothing is cached between calls: the result is a function of
 the arguments alone (invariant I6, ADR-0013).
 
 What each predicate means is recorded in ADR-0016. The tier rules themselves
-are data in ``rules/tier_model.yaml``; the only clinical knowledge in this
-module is how ``resolved`` is read from a record's qualifiers, which the rule
-vocabulary cannot express.
+are data in ``rules/tier_model.yaml``, and so is every archetype ID and
+at-code: this module contains none. ``resolved`` reads one qualifier key,
+``resolution_date``, because the rule vocabulary has no way to say "the
+qualifier is present".
 """
 
 from __future__ import annotations
@@ -29,12 +30,8 @@ from ehr_strata.contracts.tiers import (
     validate_rule_document,
 )
 
-# Qualifier keys the flattener emits (ADR-0016). ``resolved`` reads two of them.
-QUALIFIER_ACTIVE = "active"
+# Qualifier key the flattener emits for the resolution date (ADR-0016).
 QUALIFIER_RESOLUTION_DATE = "resolution_date"
-# CLUSTER.problem_qualifier.v2, element at0003 "Active/Inactive?": the value
-# at0027 is "Inactive". Read from the ADL at CKM-mirror commit 1801d13.
-INACTIVE_CODE = "at0027"
 
 TimeField = Literal["entry_time", "composition_start"]
 
@@ -306,18 +303,15 @@ def _archetype_leaves(condition: Condition) -> Iterator[ArchetypeMatches]:
 
 
 def is_resolved(record: CanonicalRecord) -> bool:
-    """Say whether ``record`` is marked as resolved (ADR-0016).
+    """Say whether ``record`` carries a resolution date (ADR-0016).
 
-    True when the qualifiers carry a non-empty ``resolution_date``
-    (``EVALUATION.problem_diagnosis.v1`` at0030) or ``active`` is Inactive
-    (``CLUSTER.problem_qualifier.v2`` at0027). The date is not parsed and not
-    compared with any instant: a recorded resolution marks the problem as
-    resolved whenever it is dated.
+    True when ``qualifiers["resolution_date"]`` is present and is more than
+    white space. The value is not parsed and not compared with any instant: a
+    recorded resolution marks the problem as resolved whenever it is dated.
+    Other signs that a problem is over, such as an Inactive qualifier, are
+    coded values and are tested in the rule file with ``qualifier``.
     """
-    qualifiers = record.qualifiers
-    return bool(qualifiers.get(QUALIFIER_RESOLUTION_DATE)) or (
-        qualifiers.get(QUALIFIER_ACTIVE) == INACTIVE_CODE
-    )
+    return bool(record.qualifiers.get(QUALIFIER_RESOLUTION_DATE, "").strip())
 
 
 def _within(moment: datetime | None, days: int, as_of: datetime) -> bool:

@@ -27,8 +27,8 @@
 #
 # For clinical review (the values are proposals, not findings): the two
 # windows under "settings"; that an active or acute-on-chronic problem stays
-# "current" however long ago it was recorded, until it is marked resolved or
-# inactive; and that hereditary entries are in Tier 2 only.
+# "current" however long ago it was recorded, until it has a date of resolution or is
+# Inactive; and that hereditary entries are in Tier 2 only.
 
 version: "0.1"
 
@@ -44,8 +44,8 @@ rules:
   - id: T0-EVENT-IN-EPISODE
     description: >-
       Entry of a known archetype in an event composition whose entry time or
-      composition start lies inside the current episode window, unless it is
-      marked as resolved.
+      composition start lies inside the current episode window, unless it has
+      a date of resolution or is Inactive (at0027).
     assign: [0]
     band: current
     when:
@@ -84,19 +84,25 @@ rules:
           any:
             - within_days: {field: entry_time, days: $episode_window_days}
             - within_days: {field: composition_start, days: $episode_window_days}
-        - resolved: false
+        # Not over: no date of resolution (the "resolved" predicate) and not
+        # marked Inactive (at0027).
+        - &not_resolved
+          not:
+            any:
+              - resolved: true
+              - qualifier: {name: active, in: [at0027]}
 
   - id: T0-ACTIVE-PROBLEM
     description: >-
-      Problem/diagnosis that is Active (at0026), not marked as resolved, and
-      not on the persistent problem list. It is current whatever its age.
+      Problem/diagnosis that is Active (at0026), has no date of resolution,
+      and is not on the persistent problem list. It is current whatever its age.
     assign: [0]
     band: current
     when:
       all:
         - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
         - qualifier: {name: active, in: [at0026]}
-        - resolved: false
+        - *not_resolved
         - not: {composition_category: persistent}
         - *not_hereditary
 
@@ -117,7 +123,8 @@ rules:
   - id: T0-PAST-EVENT
     description: >-
       Entry of a known archetype in an event composition that is outside the
-      current episode window or is marked as resolved: past episodic data,
+      current episode window, or has a date of resolution or is Inactive
+      (at0027): past episodic data,
       Tier 0 band past (ADR-0013).
     assign: [0]
     band: past
@@ -128,12 +135,12 @@ rules:
         - *not_hereditary
         - any:
             - not: *in_episode_window
-            - resolved: true
+            - not: *not_resolved
 
   - id: T0-T1-ACUTE-ON-CHRONIC
     description: >-
-      Problem/diagnosis with course label Acute-on-chronic (at0094) that is
-      not marked as resolved: an acute flare of a chronic disease, in Tier 0
+      Problem/diagnosis with course label Acute-on-chronic (at0094) that has
+      no date of resolution and is not Inactive (at0027): an acute flare of a chronic disease, in Tier 0
       and Tier 1 at once, in a composition of any category.
     assign: [0, 1]
     band: current
@@ -141,7 +148,7 @@ rules:
       all:
         - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
         - qualifier: {name: course_label, in: [at0094]}
-        - resolved: false
+        - *not_resolved
         - *not_hereditary
 
   # --- Tier 1: chronic and persistent --------------------------------------
@@ -229,7 +236,6 @@ rules:
         - composition_category: episodic
         - *known_entry_archetype
         - *not_hereditary
-
 
   - id: UNKNOWN-ARCHETYPE-RECENT
     description: >-
