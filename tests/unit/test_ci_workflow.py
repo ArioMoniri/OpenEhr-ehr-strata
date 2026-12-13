@@ -162,6 +162,164 @@ def _jobs_running(workflow: dict[str, Any], command: str) -> dict[str, dict[str,
     return {name: job for name, job in workflow["jobs"].items() if command in _commands(job)}
 
 
+def _trigger_names(workflow: dict[str, Any]) -> set[str]:
+    """Return the events of ``on:``, which may be a name, a list or a mapping."""
+    triggers = workflow.get("on")
+    if isinstance(triggers, str):
+        return {triggers}
+    return set(triggers or [])
+
+
+def _is_false(condition: Any) -> bool:
+    """Return whether an ``if:`` value is the constant false."""
+    text = str(condition).strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    return text.lower() == "false"
+
+
+def workflow_violations(text: str) -> list[str]:
+    """Return every rule that a workflow file breaks.
+
+    These rules hold for every workflow in the repository, whatever it does:
+    no privileged trigger, a read-only token, a pinned runner, actions pinned
+    by commit, and no way to switch a check off while it still reports green.
+    """
+    problems: list[str] = []
+    workflow = parse_yaml(text)
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return ["the workflow has no jobs"]
+
+    if "pull_request_target" in _trigger_names(workflow):
+        problems.append("pull_request_target runs code from a fork with a privileged token")
+    if workflow.get("permissions") != {"contents": "read"}:
+        problems.append("top-level permissions must be exactly `contents: read`")
+    if "continue-on-error" in workflow:
+        problems.append("continue-on-error at the top level")
+
+    for name, job in workflow["jobs"].items():
+        if job.get("runs-on") != RUNNER:
+            problems.append(f"job {name!r} does not run on {RUNNER}")
+        if "permissions" in job:
+            problems.append(f"job {name!r} changes the token permissions")
+        steps = job.get("steps")
+        for where, item in [(f"job {name!r}", job)] + [
+            (f"a step of job {name!r}", step) for step in (steps if isinstance(steps, list) else [])
+        ]:
+            if "continue-on-error" in item:
+                problems.append(f"{where} sets continue-on-error, so its failure is ignored")
+            if "if" in item and _is_false(item["if"]):
+                problems.append(f"{where} is switched off with `if: false`")
+
+    uses = [
+        line.split("uses:", 1)[1].strip()
+        for line in text.splitlines()
+        if re.match(r"^\s*(-\s+)?uses:", line)
+    ]
+    problems.extend(
+        f"`uses: {reference}` is not pinned as owner/repo@<commit SHA> # v<x>.<y>.<z>"
+        for reference in uses
+        if not PINNED_ACTION.match(reference)
+    )
+    parsed = sum(
+        1
+        for job in workflow["jobs"].values()
+        for step in (job.get("steps") or [])
+        if "uses" in step
+    )
+    if parsed != len(uses):
+        problems.append("the `uses:` lines and the parsed steps disagree")
+    if re.search(r"-latest\b", "\n".join(_strip_comment(line) for line in text.splitlines())):
+        problems.append("a floating `-latest` label")
+    return problems
+
+
+def workflow_files(repo_root: Path) -> list[Path]:
+    folder = repo_root / ".github" / "workflows"
+    return sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")])
+
+
+GOOD_WORKFLOW = """
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  one:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: owner/repo@0123456789abcdef0123456789abcdef01234567 # v1.2.3
+      - run: make test
+"""
+
+
+# --- rules for every workflow file ------------------------------------------
+
+
+def test_sample_workflow_obeys_the_rules() -> None:
+    assert workflow_violations(GOOD_WORKFLOW) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("  pull_request:", "  pull_request_target:", "pull_request_target"),
+        ("on:\n  pull_request:", "on: pull_request_target", "pull_request_target"),
+        ("on:\n  pull_request:", "on: [push, pull_request_target]", "pull_request_target"),
+        ("  contents: read", "  contents: write", "permissions"),
+        ("  contents: read", "  contents: read\n  id-token: write", "permissions"),
+        ("permissions:\n  contents: read\n", "", "permissions"),
+        ("permissions:\n  contents: read", "permissions: write-all", "permissions"),
+        ("    runs-on: ubuntu-24.04", "    runs-on: ubuntu-latest", "does not run on"),
+        ("    runs-on: ubuntu-24.04", "    runs-on: ubuntu-22.04", "does not run on"),
+        (
+            "    steps:",
+            "    permissions:\n      contents: write\n    steps:",
+            "changes the token permissions",
+        ),
+        ("    steps:", "    continue-on-error: true\n    steps:", "continue-on-error"),
+        (
+            "      - run: make test",
+            "      - run: make test\n        continue-on-error: true",
+            "continue-on-error",
+        ),
+        ("    steps:", "    if: false\n    steps:", "if: false"),
+        ("    steps:", "    if: ${{ false }}\n    steps:", "if: false"),
+        ("      - run: make test", "      - run: make test\n        if: false", "if: false"),
+        ("      - run: make test", "      - if: ${{ false }}\n        run: make test", "if: false"),
+        ("@0123456789abcdef0123456789abcdef01234567 # v1.2.3", "@v1", "not pinned"),
+        ("@0123456789abcdef0123456789abcdef01234567 # v1.2.3", "@v1.2.3", "not pinned"),
+        (" # v1.2.3", "", "not pinned"),
+        ("@0123456789abcdef0123456789abcdef01234567", "@0123456", "not pinned"),
+        ("@0123456789abcdef0123456789abcdef01234567 # v1.2.3", "@main # v1.2.3", "not pinned"),
+    ],
+)
+def test_rule_violations_are_found(old: str, new: str, problem: str) -> None:
+    assert old in GOOD_WORKFLOW
+    problems = workflow_violations(GOOD_WORKFLOW.replace(old, new))
+    assert any(problem in entry for entry in problems), problems
+
+
+def test_a_real_condition_is_not_a_violation() -> None:
+    text = GOOD_WORKFLOW.replace(
+        "    steps:", "    if: github.event_name == 'pull_request'\n    steps:"
+    )
+    assert workflow_violations(text) == []
+
+
+def test_every_workflow_file_obeys_the_rules(repo_root: Path) -> None:
+    files = workflow_files(repo_root)
+    assert repo_root / WORKFLOW in files
+    for path in files:
+        problems = workflow_violations(path.read_text(encoding="utf-8"))
+        assert problems == [], f"{path.relative_to(repo_root)}: {problems}"
+
+
+def test_no_workflow_hides_behind_another_extension(repo_root: Path) -> None:
+    folder = repo_root / ".github" / "workflows"
+    assert [path.name for path in folder.iterdir() if path not in workflow_files(repo_root)] == []
+
+
 # --- the parser itself ------------------------------------------------------
 
 
@@ -326,9 +484,19 @@ def test_dependencies_come_from_the_lock_file(workflow: dict[str, Any]) -> None:
         commands = _commands(job)
         assert "make setup" in commands, f"job {name!r} does not run `make setup`"
         for command in commands:
-            assert command.startswith("make "), (
+            # The one command that is not a make target checks the lock file
+            # itself; everything else is what a developer runs locally.
+            assert command.startswith("make ") or command == "uv lock --check", (
                 f"job {name!r} runs {command!r}; CI must run the same make targets as a developer"
             )
+
+
+def test_lint_job_checks_that_the_lock_file_is_current(workflow: dict[str, Any]) -> None:
+    (job,) = _jobs_running(workflow, "make lint").values()
+    commands = _commands(job)
+    assert "uv lock --check" in commands
+    # Before anything is installed from the lock file.
+    assert commands.index("uv lock --check") < commands.index("make setup")
 
 
 # --- least privilege --------------------------------------------------------

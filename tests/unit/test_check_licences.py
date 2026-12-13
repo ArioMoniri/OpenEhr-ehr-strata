@@ -77,15 +77,19 @@ def add_distribution(
 class Project:
     """A fake project: a ``pyproject.toml`` and a directory of distributions."""
 
-    def __init__(self, root: Path, *dependencies: str) -> None:
+    def __init__(
+        self, root: Path, *dependencies: str, optional: dict[str, list[str]] | None = None
+    ) -> None:
         self.site = root / "site-packages"
         self.site.mkdir()
         self.pyproject = root / "pyproject.toml"
         listed = ", ".join(f'"{dependency}"' for dependency in dependencies)
-        self.pyproject.write_text(
-            f'[project]\nname = "fake-project"\nversion = "0"\ndependencies = [{listed}]\n',
-            encoding="utf-8",
-        )
+        text = f'[project]\nname = "fake-project"\nversion = "0"\ndependencies = [{listed}]\n'
+        if optional:
+            text += "\n[project.optional-dependencies]\n"
+            for extra, requirements in optional.items():
+                text += f"{extra} = {requirements!r}\n".replace("'", '"')
+        self.pyproject.write_text(text, encoding="utf-8")
         add_distribution(
             self.site,
             "fake-project",
@@ -216,6 +220,87 @@ def test_direct_dependency_that_is_not_installed_fails(tmp_path: Path) -> None:
     assert "not installed" in listed
 
 
+def test_transitive_runtime_dependency_that_is_not_installed_fails(tmp_path: Path) -> None:
+    # `alpha` needs `absent` unconditionally, so a complete environment has it.
+    fake = Project(tmp_path, "alpha==1.0.0")
+    fake.add("alpha", expression="MIT", requires=("absent>=2",))
+    listed = offenders(fake.check())
+    assert "absent" in listed
+    assert "not installed" in listed
+    assert "runtime" in listed
+
+
+def test_requested_extra_that_is_not_installed_fails(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha[speed]==1.0.0")
+    fake.add("alpha", expression="MIT", requires=('absent>=2; extra == "speed"',))
+    listed = offenders(fake.check())
+    assert "absent" in listed
+    assert "not installed" in listed
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        'absent>=2; python_version < "3.0"',
+        'absent>=2; sys_platform == "win32"',
+        'absent>=2; extra == "unrequested"',
+        'absent>=2; extra == "speed" and sys_platform == "win32"',
+    ],
+)
+def test_missing_requirement_behind_a_marker_is_not_an_offender(
+    tmp_path: Path, requirement: str
+) -> None:
+    # Environment markers cannot be evaluated with the standard library, so a
+    # requirement behind one may legitimately be absent on this platform.
+    fake = Project(tmp_path, "alpha[speed]==1.0.0")
+    fake.add("alpha", expression="MIT", requires=(requirement,))
+    result = fake.check()
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_optional_dependency_is_checked_as_runtime(tmp_path: Path) -> None:
+    # An extra of this project is shipped to whoever installs it, so the
+    # development-only exception must not cover it.
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"fuzz": ["hypothesis==6.0.0"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("hypothesis", version="6.0.0", expression="MPL-2.0")
+    listed = offenders(fake.check())
+    assert "hypothesis" in listed
+    assert "runtime" in listed
+
+
+def test_optional_dependency_that_is_not_installed_fails(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"gpu": ["absent==1.0.0"]})
+    fake.add("alpha", expression="MIT")
+    listed = offenders(fake.check())
+    assert "absent" in listed
+    assert "not installed" in listed
+
+
+def test_extra_that_refers_to_the_project_itself_is_followed(tmp_path: Path) -> None:
+    fake = Project(
+        tmp_path,
+        "alpha==1.0.0",
+        optional={"fuzz": ["hypothesis==6.0.0"], "all": ["fake-project[fuzz]"]},
+    )
+    fake.add("alpha", expression="MIT")
+    fake.add("hypothesis", version="6.0.0", expression="MPL-2.0")
+    listed = offenders(fake.check())
+    assert "hypothesis" in listed
+    assert "fake-project" not in listed
+
+
+def test_distribution_without_a_name_fails(project: Project) -> None:
+    folder = project.site / "nameless-1.0.0.dist-info"
+    folder.mkdir()
+    (folder / "METADATA").write_text(
+        "Metadata-Version: 2.4\nVersion: 1.0.0\nLicense-Expression: MIT\n", encoding="utf-8"
+    )
+    listed = offenders(project.check())
+    assert "no Name" in listed
+    assert "nameless-1.0.0.dist-info" in listed
+
+
 # --- criterion 3: named development-only exceptions -------------------------
 
 
@@ -296,6 +381,27 @@ def test_exceptions_are_exactly_those_in_the_adr(allowlist: dict[str, Any]) -> N
         assert recorded, f"ADR-0010 does not record the exception for {entry['name']}"
 
 
+def test_unconfirmed_exception_is_marked_as_pending(allowlist: dict[str, Any]) -> None:
+    # hypothesis was approved on a recorded date. pathspec has no approval yet,
+    # and neither the ADR nor the allow-list may read as if it had.
+    adr_lines = ADR.read_text(encoding="utf-8").splitlines()
+    approved = {
+        entry["name"]
+        for entry in allowlist["development_exception"]
+        if any(entry["name"] in line and "xception approved 20" in line for line in adr_lines)
+    }
+    assert "hypothesis" in approved
+    for entry in allowlist["development_exception"]:
+        if entry["name"] in approved:
+            continue
+        assert "pending" in entry["reason"], f"{entry['name']}: the reason hides that it is pending"
+        recorded = " ".join(
+            line for line in adr_lines if entry["name"] in line or "not yet approved" in line
+        )
+        assert "pending the fellow's confirmation" in recorded
+        assert "not yet approved" in recorded
+
+
 def test_no_exception_is_available_at_runtime(allowlist: dict[str, Any]) -> None:
     assert set(allowlist) == {"permissive", "legacy_names", "development_exception"}
 
@@ -355,7 +461,13 @@ def test_refused_licence_expressions(project: Project, expression: str) -> None:
         # The full licence text in the legacy field says nothing a machine can
         # use; the classifier decides.
         (MIT_TEXT, (MIT_CLASSIFIER,)),
+        ("x" * 101, (MIT_CLASSIFIER,)),
+        # A pointer to the licence file names no licence, so it cannot
+        # contradict the classifier. Only the exact phrases the script lists
+        # are read this way; any other unrecognised text is refused below.
         ("see the LICENSE file", (MIT_CLASSIFIER,)),
+        ("See LICENSE", (MIT_CLASSIFIER,)),
+        ("LICENSE.txt", (MIT_CLASSIFIER,)),
         (None, ("License :: OSI Approved", MIT_CLASSIFIER)),
     ],
 )
@@ -377,6 +489,12 @@ def test_allowed_legacy_metadata(
         # The two legacy sources disagree: the stricter reading wins.
         ("GPL-3.0-only", (MIT_CLASSIFIER,)),
         ("MIT", (GPL_CLASSIFIER,)),
+        # A short licence name the allow-list does not know is a licence claim
+        # that cannot be read. It is never dropped in favour of the classifier.
+        ("GNU General Public License v3", (MIT_CLASSIFIER,)),
+        ("GPL v3", (MIT_CLASSIFIER,)),
+        ("Dual licensed, see the website", (MIT_CLASSIFIER,)),
+        ("GNU General Public License v3", ()),
         (None, ("License :: Other/Proprietary License",)),
         (None, ("License :: OSI Approved",)),
         (MIT_TEXT, ()),
@@ -388,6 +506,14 @@ def test_refused_legacy_metadata(
 ) -> None:
     project.add("subject", licence=licence, classifiers=classifiers)
     assert "subject" in offenders(project.check())
+
+
+def test_unreadable_licence_name_is_named_in_the_report(project: Project) -> None:
+    project.add("subject", licence="GNU General Public License v3", classifiers=(MIT_CLASSIFIER,))
+    listed = offenders(project.check())
+    assert "subject" in listed
+    assert "GNU General Public License v3" in listed
+    assert "could not be determined" in listed
 
 
 def test_licence_expression_supersedes_legacy_metadata(project: Project) -> None:
