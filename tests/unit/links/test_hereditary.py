@@ -14,7 +14,7 @@ Criterion 4: no edge states or implies causation; evidence records only the
 association source.
 
 Every source also passes ``LinkSourceSuite``. All records are synthetic. The
-condition identifiers (MONDO), gene identifiers (HGNC) and HGVS names are
+condition identifiers (MONDO), gene identifiers (HGNC) and variant names are
 read from the committed catalogue files, never written here; relationship
 codes are placeholders in a ``local`` terminology.
 """
@@ -25,11 +25,13 @@ import ast
 import inspect
 import re
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from ehr_strata.canonical import flatten
 from ehr_strata.contracts import (
     HEREDITARY_EDGE_TYPES,
     CanonicalRecord,
@@ -47,7 +49,9 @@ from ehr_strata.links.hereditary import (
     FamilyHistoryLinkSource,
     RelativeLinkSource,
 )
+from ehr_strata.tiers import assign, load_rules
 from support.index_examples import (
+    AS_OF,
     EHR_A,
     EHR_B,
     make_assignment,
@@ -114,8 +118,13 @@ def mondo(curie: str, path: str = PROBLEM_NAME_PATH) -> Coded:
     return code("MONDO", curie, path)
 
 
-def hgvs(variant: Variant) -> Coded:
-    return code("HGVS", variant.name, HGVS_PATH)
+VARIANT_ELEMENT = "Variant"
+"""Name of ELEMENT at0101 of CLUSTER.genomic_variant_result.v1 (CKM mirror 1801d13)."""
+
+
+def hgvs(variant: Variant) -> tuple[str, str]:
+    """The text item the flattener gives for the variant's DV_PARSABLE (ADR-0021)."""
+    return (VARIANT_ELEMENT, variant.name)
 
 
 def record(
@@ -128,6 +137,7 @@ def record(
     contained: Sequence[str] = (),
     rm_type: str = "EVALUATION",
     version: int = 1,
+    texts: Sequence[tuple[str, str]] = (),
 ) -> CanonicalRecord:
     base = make_record(
         n, ehr_id=ehr_id, archetype=archetype, entry_path=f"/content[{archetype}]", version=version
@@ -135,6 +145,7 @@ def record(
     data: dict[str, Any] = base.model_dump()
     data.update(
         codes=[c.model_dump() for c in codes],
+        text_items=[list(t) for t in texts],
         rm_type=rm_type,
         contained_archetypes=list(contained),
         subject_is_relative=relationship is not None,
@@ -170,7 +181,7 @@ def variant_result(
         n,
         archetype=LAB_RESULT,
         ehr_id=ehr_id,
-        codes=[hgvs(v) for v in variants],
+        texts=[hgvs(v) for v in variants],
         contained=VARIANT_CLUSTERS,
         rm_type="OBSERVATION",
         relationship=relationship,
@@ -518,19 +529,31 @@ def test_a_variant_not_in_the_catalogue_gives_no_edge() -> None:
     v = record(
         2,
         archetype=LAB_RESULT,
-        codes=[code("HGVS", BRCA1.name + "x", HGVS_PATH)],
+        texts=[(VARIANT_ELEMENT, BRCA1.name + "x")],
         contained=VARIANT_CLUSTERS,
         rm_type="OBSERVATION",
     )
     assert run(condition_source(), example((p, {1}), (v, {2}))) == []
 
 
-def test_a_variant_name_outside_the_hgvs_terminology_gives_no_edge() -> None:
+@pytest.mark.parametrize(
+    ("texts", "codes"),
+    [
+        pytest.param([("Genotype", BRCA1.name)], [], id="other-element"),
+        pytest.param([(VARIANT_ELEMENT, BRCA1.name.lower())], [], id="not-exact"),
+        pytest.param([(VARIANT_ELEMENT, f" {BRCA1.name}")], [], id="padded"),
+        pytest.param([], [code("HGVS", BRCA1.name, HGVS_PATH)], id="as-a-code"),
+    ],
+)
+def test_the_variant_is_named_only_by_the_exact_variant_text_item(
+    texts: list[tuple[str, str]], codes: list[Coded]
+) -> None:
     p = problem(1, mondo(BRCA1_CONDITION))
     v = record(
         2,
         archetype=LAB_RESULT,
-        codes=[code("local", BRCA1.name, HGVS_PATH)],
+        texts=texts,
+        codes=codes,
         contained=VARIANT_CLUSTERS,
         rm_type="OBSERVATION",
     )
@@ -539,7 +562,7 @@ def test_a_variant_name_outside_the_hgvs_terminology_gives_no_edge() -> None:
 
 def test_a_record_without_a_genomic_variant_cluster_is_not_a_variant_end() -> None:
     p = problem(1, mondo(BRCA1_CONDITION))
-    v = record(2, archetype=LAB_RESULT, codes=[hgvs(BRCA1)], rm_type="OBSERVATION")
+    v = record(2, archetype=LAB_RESULT, texts=[hgvs(BRCA1)], rm_type="OBSERVATION")
     assert run(condition_source(), example((p, {1}), (v, {2}))) == []
 
 
@@ -971,3 +994,172 @@ def test_drug_to_variant_is_not_proposed() -> None:
     # proposes drug_to_variant until such data exists (see the module).
     for source, ex in all_sources():
         assert all(e.edge_type != "drug_to_variant" for e in run(source, ex))
+
+
+# --- the flattener and the variant source agree (ADR-0021, ADR-0012 amendment) -----
+
+
+def _dv_text(value: str) -> dict[str, str]:
+    return {"_type": "DV_TEXT", "value": value}
+
+
+def _code_phrase(terminology: str, value: str) -> dict[str, Any]:
+    return {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {"_type": "TERMINOLOGY_ID", "value": terminology},
+        "code_string": value,
+    }
+
+
+def _archetyped(rm_type: str, archetype: str, name: str, **body: Any) -> dict[str, Any]:
+    return {
+        "_type": rm_type,
+        "archetype_node_id": archetype,
+        "name": _dv_text(name),
+        "archetype_details": {"archetype_id": {"value": archetype}, "rm_version": "1.0.4"},
+        **body,
+    }
+
+
+def _element(node_id: str, name: str, value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "_type": "ELEMENT",
+        "archetype_node_id": node_id,
+        "name": _dv_text(name),
+        "value": value,
+    }
+
+
+def _entry_header() -> dict[str, Any]:
+    return {
+        "language": _code_phrase("ISO_639-1", "en"),
+        "encoding": _code_phrase("IANA_character-sets", "UTF-8"),
+        "subject": {"_type": "PARTY_SELF"},
+    }
+
+
+def synthetic_composition(variant: Variant, condition: str) -> dict[str, Any]:
+    """A composition with a coded problem and a lab result carrying ``variant``.
+
+    The variant is placed as TEMPLATE_SPEC.md places it: the analyte's slot
+    ``/items[at0014]`` holds ``CLUSTER.genomic_variant_result.v1``, whose
+    ELEMENT at0101 holds the catalogue name as a DV_PARSABLE.
+    """
+    problem_entry = _archetyped(
+        "EVALUATION",
+        PROBLEM,
+        "Problem/Diagnosis",
+        **_entry_header(),
+        data={
+            "_type": "ITEM_TREE",
+            "archetype_node_id": "at0001",
+            "name": _dv_text("structure"),
+            "items": [
+                _element(
+                    "at0002",
+                    "Problem/Diagnosis name",
+                    {
+                        "_type": "DV_CODED_TEXT",
+                        "value": "SYNTHETIC condition",
+                        "defining_code": _code_phrase("MONDO", condition),
+                    },
+                )
+            ],
+        },
+    )
+    variant_cluster = _archetyped(
+        "CLUSTER",
+        VARIANT_CLUSTERS[0],
+        "Genomic variant result",
+        items=[
+            _element(
+                "at0101",
+                VARIANT_ELEMENT,
+                {"_type": "DV_PARSABLE", "value": variant.name, "formalism": "HGVS"},
+            )
+        ],
+    )
+    analyte = _archetyped(
+        "CLUSTER",
+        VARIANT_CLUSTERS[1],
+        "Laboratory analyte result",
+        items=[
+            _element("at0024", "Analyte name", _dv_text(variant.gene_symbol)),
+            {**variant_cluster, "archetype_node_id": VARIANT_CLUSTERS[0]},
+        ],
+    )
+    lab_entry = _archetyped(
+        "OBSERVATION",
+        LAB_RESULT,
+        "Laboratory test result",
+        **_entry_header(),
+        data={
+            "_type": "HISTORY",
+            "archetype_node_id": "at0001",
+            "name": _dv_text("Event Series"),
+            "origin": {"_type": "DV_DATE_TIME", "value": "2026-11-30T08:00:00+00:00"},
+            "events": [
+                {
+                    "_type": "POINT_EVENT",
+                    "archetype_node_id": "at0002",
+                    "name": _dv_text("Any event"),
+                    "time": {"_type": "DV_DATE_TIME", "value": "2026-11-30T08:00:00+00:00"},
+                    "data": {
+                        "_type": "ITEM_TREE",
+                        "archetype_node_id": "at0003",
+                        "name": _dv_text("Tree"),
+                        "items": [analyte],
+                    },
+                }
+            ],
+        },
+    )
+    return {
+        "_type": "COMPOSITION",
+        "archetype_node_id": "openEHR-EHR-COMPOSITION.report-result.v1",
+        "name": _dv_text("SYNTHETIC genomic result"),
+        "uid": {"_type": "OBJECT_VERSION_ID", "value": f"{versioned_object_id(77)}::local::1"},
+        "archetype_details": {
+            "archetype_id": {"value": "openEHR-EHR-COMPOSITION.report-result.v1"},
+            "template_id": {"value": "synthetic.fixture.genomic.v0"},
+            "rm_version": "1.0.4",
+        },
+        "language": _code_phrase("ISO_639-1", "en"),
+        "territory": _code_phrase("ISO_3166-1", "DE"),
+        "category": {
+            "_type": "DV_CODED_TEXT",
+            "value": "event",
+            "defining_code": _code_phrase("openehr", "433"),
+        },
+        "composer": {"_type": "PARTY_IDENTIFIED", "name": "SYNTHETIC composer"},
+        "context": {
+            "_type": "EVENT_CONTEXT",
+            "start_time": {"_type": "DV_DATE_TIME", "value": "2026-11-30T08:00:00+00:00"},
+            "setting": {
+                "_type": "DV_CODED_TEXT",
+                "value": "other care",
+                "defining_code": _code_phrase("openehr", "238"),
+            },
+        },
+        "content": [problem_entry, lab_entry],
+    }
+
+
+def test_the_variant_source_reads_what_the_flattener_writes() -> None:
+    result = flatten(
+        synthetic_composition(BRCA1, BRCA1_CONDITION),
+        ehr_id=EHR_A,
+        time_committed=datetime(2026, 11, 30, 9, 0, tzinfo=UTC),
+    )
+    assert not result.diagnostics, result.diagnostics
+    by_archetype = {r.provenance.archetype_node_id: r for r in result.records}
+    problem_record, lab_record = by_archetype[PROBLEM], by_archetype[LAB_RESULT]
+    rules = load_rules()
+    assert assign(lab_record, rules, AS_OF).tiers == frozenset({2})
+    assert hgvs(BRCA1) in lab_record.text_items
+    edges = run(condition_source(), example((problem_record, {1}), (lab_record, {2})))
+    rows = [c for c in _conditions_of(BRCA1) if c.disease_curie == BRCA1_CONDITION]
+    assert len(edges) == len(rows) > 0
+    assert pairs_of(edges) == {
+        (problem_record.record_id, lab_record.record_id, "condition_to_variant")
+    }
