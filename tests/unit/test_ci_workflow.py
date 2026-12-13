@@ -300,6 +300,65 @@ def test_rule_violations_are_found(old: str, new: str, problem: str) -> None:
     assert any(problem in entry for entry in problems), problems
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo ${{ github.event.pull_request.title }}",
+        "echo ${{ github.event.pull_request.body }}",
+        "echo ${{ github.event.pull_request.head.ref }}",
+        "echo ${{ github.event.issue.title }}",
+        "echo ${{ github.event.comment.body }}",
+        "echo ${{ github.event.head_commit.message }}",
+        "echo ${{github.event.head_commit.author.email}}",
+        "echo ${{ github.head_ref }}",
+        "echo ${{ github.ref_name }}",
+        "echo ${{ toJSON(github.event) }}",
+        "echo ${{ toJSON(github) }}",
+        "echo ${{ github['event']['pull_request']['title'] }}",
+        "echo ${{ inputs.name }}",
+        "echo ${{ env.TITLE }}",
+        "echo ${{ steps.meta.outputs.title }}",
+        "echo ${{ needs.build.outputs.title }}",
+        "echo ${{ vars.NAME }}",
+        "make test && echo ${{ matrix.python-version }} ${{ github.event.pull_request.title }}",
+    ],
+)
+def test_an_untrusted_expression_in_a_run_line_is_a_violation(command: str) -> None:
+    # A `${{ }}` expression in `run:` is pasted into the shell script before
+    # it runs, so a pull request title or a branch name could run as a
+    # command. Only contexts that a contributor cannot set are allowed; any
+    # other value has to reach the script through `env:`.
+    text = GOOD_WORKFLOW.replace("      - run: make test", f"      - run: {command}")
+    problems = workflow_violations(text)
+    assert any("expression in `run:`" in entry for entry in problems), problems
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo ${{ matrix.python-version }}",
+        "echo ${{ runner.os }} ${{ runner.temp }}",
+        "echo ${{ github.run_id }}-${{ github.run_attempt }}",
+        "echo ${{ github.sha }} ${{ github.workflow }}",
+        "docker info --format '{{.DriverStatus}}'",
+    ],
+)
+def test_a_trusted_expression_in_a_run_line_is_allowed(command: str) -> None:
+    text = GOOD_WORKFLOW.replace("      - run: make test", f"      - run: {command}")
+    assert workflow_violations(text) == []
+
+
+def test_an_untrusted_value_passed_through_env_is_allowed() -> None:
+    # The pattern GitHub recommends: the shell reads the value from a variable.
+    text = GOOD_WORKFLOW.replace(
+        "      - run: make test",
+        '      - run: echo "$TITLE"\n'
+        "        env:\n"
+        "          TITLE: ${{ github.event.pull_request.title }}",
+    )
+    assert workflow_violations(text) == []
+
+
 def test_a_real_condition_is_not_a_violation() -> None:
     text = GOOD_WORKFLOW.replace(
         "    steps:", "    if: github.event_name == 'pull_request'\n    steps:"
