@@ -813,6 +813,48 @@ def test_a_second_link_for_the_same_pair_that_withholds_disclosure_closes_the_pa
     }
 
 
+def test_an_entry_named_by_links_to_two_relatives_closes_both_links() -> None:
+    # One proband entry cannot be about two relatives: links to B and to C
+    # that both name it are closed, whatever their flags.
+    fh = family_history(1, ehr_id=EHR_A, relationship=MOTHER)
+    b_variant = variant_result(3, BRCA1, ehr_id=EHR_B)
+    c_variant = variant_result(4, BRCA2, ehr_id=EHR_C)
+    ex = example((fh, {2}), (b_variant, {2}), (c_variant, {2}))
+    to_c = link_entry(link_id="L-C", relative_ehr_id=str(EHR_C))
+    for links in ([link_entry(), to_c], [to_c, link_entry()]):
+        assert run(RelativeLinkSource(links), ex) == []
+    # A link of another proband naming the same reference does not interfere.
+    other_proband = link_entry(
+        link_id="L-other", proband_ehr_id=str(EHR_C), relative_ehr_id=str(EHR_B)
+    )
+    assert pairs_of(run(RelativeLinkSource([link_entry(), other_proband]), ex)) == {
+        (fh.record_id, b_variant.record_id, "patient_to_relative")
+    }
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        pytest.param(link_entry(relative_ehr_id=str(EHR_C)), id="other-relative"),
+        pytest.param(
+            link_entry(proband_entries=[ref(2)], relationship_code=FATHER[1]),
+            id="other-entries-and-code",
+        ),
+        pytest.param(
+            {"link_id": "synthetic-link-1", "disclosure_allowed": None}, id="malformed-no-ehrs"
+        ),
+    ],
+)
+@pytest.mark.parametrize("second_first", [False, True], ids=["valid-first", "second-first"])
+def test_a_link_id_given_twice_is_closed_even_when_both_allow(
+    second: dict[str, object], second_first: bool
+) -> None:
+    links: list[object] = [link_entry(), second]
+    if second_first:
+        links.reverse()
+    assert run(RelativeLinkSource(links), relative_example()) == []
+
+
 @pytest.mark.parametrize("flag", [None, "false", 0, "no"])
 @pytest.mark.parametrize("malformed_first", [False, True], ids=["ok-first", "malformed-first"])
 def test_a_malformed_entry_with_the_same_link_id_closes_the_link(
