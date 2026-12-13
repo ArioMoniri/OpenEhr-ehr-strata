@@ -278,23 +278,42 @@ Issue #28 implements `rm_link` and `shared_code`
 of this contract; #9, #12 and #13 (generators and loader) and #31 (wiring)
 must follow them.
 
-**LINK targets.** A target is read in the form of the openEHR Architecture
-Overview (BASE, section 11.3, EHR URIs): `ehr:/<ehr_id>/compositions/<locator><path>`
-or `ehr://<system_id>/<ehr_id>/compositions/<locator><path>`. `<locator>`
-is the versioned object ID or an `OBJECT_VERSION_ID`; `<path>` starts with
-`/`. It resolves to the record of that EHR and versioned object whose
-`entry_path` equals the path or is followed in it by `/` (the rule of tag
-target paths above). The path is compared literally, so a generator that
-writes a LINK must write the entry path as the flattener does (ADR-0021).
-System ID and version are not compared: the index holds one version per
-composition, as an override names an entry for every version (ADR-0019).
-UUIDs are compared as UUIDs. The `ehr://<ehr_id>/<composition uid>` form some
-of the client's integration tests send is not this form (the Architecture
-Overview reads its first segment as a system ID) and gives no edge.
+**LINK targets.** Three forms of the EHR URIs of the openEHR Architecture
+Overview (BASE, section 11.3) are read, and nothing else: the two absolute
+forms `ehr:/<ehr_id>/compositions/<locator><path>` and
+`ehr://<system_id>/<ehr_id>/compositions/<locator><path>`, and the relative
+form `ehr:compositions/<locator><path>` (section 11.3.1.4, "relative to the
+current EHR"), which resolves in the carrier's EHR. `<locator>` is the
+versioned object ID or an `OBJECT_VERSION_ID`; `<path>` starts at the first
+literal `/` after it. The scheme is read in lower case only: `EHR:` gives no
+edge. The target resolves to the record of that EHR and versioned object
+whose `entry_path` equals the path or is followed in it by `/` (the rule of
+tag target paths above). System ID and version are not compared: the index
+holds one version per composition, as an override names an entry for every
+version (ADR-0019). UUIDs are compared as UUIDs. The `ehr://<ehr_id>/<composition uid>` form some
+of the client's integration tests send is not one of these forms (the
+Architecture Overview reads its first segment as a system ID) and gives no
+edge.
+
+**Percent-encoding.** EHRbase 2.40.0 parses `DV_EHR_URI.value` as a URI: it
+refuses an absolute target whose path holds `[`, `]` or a space, which every
+flattener entry path does, and any target with a space, with 400; it stores
+a percent-encoded path verbatim (checked on the stack and pinned by
+`tests/integration/test_rm_link.py`, so an upgrade that changes it is
+noticed). The Architecture Overview asks for RFC 3986 encoding of URIs meant
+for machines. So the source percent-decodes the path exactly once, as UTF-8,
+before comparing it: a malformed escape (a `%` without two hexadecimal
+digits, or bytes that are not UTF-8) gives no edge, and a double-encoded
+path is not decoded twice. EHR ID and locator are not decoded.
+**Generators (#9, #12, #13) write a LINK in one of these forms, with the
+flattener's entry path percent-encoded** (for example
+`urllib.parse.quote(entry_path, safe="/")`); it then decodes to the entry path
+exactly.
 
 **What gives no `rm_link` edge**, each logged with the carrier's record ID,
 the link's position and a reason, never its meaning or type: a blank
-meaning or type; a target not in the form above; a target in another EHR
+meaning or type; a target not in one of the forms above or with a malformed
+escape; a target in another EHR
 than the carrier's; a target that names a whole composition, a section, the
 context or no given record; a path that names two given records; a target
 that is unassigned or is the carrier itself. A LINK given twice gives one
@@ -311,7 +330,9 @@ and direction, evidence `{"terminology", "code"}`. Codes of terminology
 by default (`ignored_terminologies`). The common-code stop list is given as
 `common_codes`, `(terminology, code)` pairs; the default
 (`DEFAULT_COMMON_CODES`) is empty because no list has been sourced, and #31
-passes the configured one. Only entries of one EHR are linked.
+passes the configured one. A bare string for either setting, or a common code that is
+not a pair of strings (a tuple, or a list as YAML gives it), is refused with
+`TypeError` at construction. Only entries of one EHR are linked.
 
 **Size of a group.** A code shared by `n` entries of one EHR in different
 tier sets gives up to `n * (n - 1)` edges, the growth recorded above for

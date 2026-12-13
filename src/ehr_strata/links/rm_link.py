@@ -13,26 +13,41 @@ the record carries a LINK to the other, never why (project rule 4).
 
 The target
 ----------
-A target is read in the form the openEHR Architecture Overview gives for
-EHR URIs (BASE, section 11.3):
+Three forms of the EHR URIs of the openEHR Architecture Overview (BASE,
+section 11.3) are read, and nothing else:
 
-* ``ehr:/<ehr_id>/compositions/<locator><path>``, or
-* ``ehr://<system_id>/<ehr_id>/compositions/<locator><path>``,
+* ``ehr:/<ehr_id>/compositions/<locator><path>`` (an EHR of this system),
+* ``ehr://<system_id>/<ehr_id>/compositions/<locator><path>``, and
+* ``ehr:compositions/<locator><path>``, relative to the current EHR
+  (section 11.3.1.4), which is read as the carrier's EHR.
 
-where ``<ehr_id>`` is the EHR's UUID, ``<locator>`` is the composition's
-versioned object ID (a UUID) or a version of it
-(``<uuid>::<system>::<version>``, as ``OBJECT_VERSION_ID_PATTERN``), and
-``<path>`` is a path inside the composition that starts with ``/``. The
-target resolves to the record whose EHR ID and versioned object ID are those
-of the URI (UUIDs compared as UUIDs, so letter case does not matter), and
-whose ``entry_path`` equals ``<path>`` or is followed in it by ``/`` (a
-target inside the entry, an element of it say, names the entry). The path is
-compared as a literal string, as the flattener writes entry paths
-(ADR-0021): an AQL predicate written in another form, percent-encoding or
-white space names no record. The system ID and the version in the locator
-are not compared: the index holds one version per composition, and a LINK
-written against an earlier version names the same entry, as an override
-does (ADR-0019).
+``<ehr_id>`` is the EHR's UUID; ``<locator>`` is the composition's versioned
+object ID (a UUID) or a version of it (``<uuid>::<system>::<version>``, as
+``OBJECT_VERSION_ID_PATTERN``); ``<path>`` is a path inside the composition
+and starts at the first literal ``/`` after the locator. The scheme is read in
+lower case only (``EHR:`` is not read). Nothing is trimmed.
+
+**The path is percent-decoded once.** EHRbase 2.40.0 parses a DV_EHR_URI as a
+URI and refuses a target whose absolute path holds ``[``, ``]`` or a space
+with 400, and any target with a space, so every flattener entry path must be
+percent-encoded (RFC 3986, as the Architecture Overview asks of URIs for
+machine use); the encoded form is stored and returned verbatim
+(``tests/integration/test_rm_link.py``). The path is decoded exactly once,
+as UTF-8: a ``%`` not followed by two hexadecimal digits, or bytes that are
+not UTF-8, make the target malformed, and a double-encoded path
+(``%255B``) stays encoded and names no record. Characters that are not
+encoded (a relative target may hold ``[`` and ``]``) are kept as they are.
+The EHR ID and the locator are not decoded.
+
+The target resolves to the record whose EHR ID and versioned object ID are
+those of the URI (UUIDs compared as UUIDs, so letter case does not matter),
+and whose ``entry_path`` equals the decoded path or is followed in it by
+``/`` (a target inside the entry, an element of it say, names the entry).
+The comparison is literal, with the entry path as the flattener writes it
+(ADR-0021): an AQL predicate written in another form names no record. The
+system ID and the version in the locator are not compared: the index holds
+one version per composition, and a LINK written against an earlier version
+names the same entry, as an override does (ADR-0019).
 
 A LINK gives no edge, and is logged with the carrying record's ID, its
 position among the record's links and the reason (never its meaning or type),
@@ -40,12 +55,14 @@ when:
 
 * its meaning or type is blank (the RM makes both mandatory, and evidence
   must not be blank, ADR-0020);
-* its target is not in the form above, including the ``ehr://<ehr_id>/<uid>``
-  form some of the client's integration tests send, in which the Architecture
-  Overview reads ``<ehr_id>`` as a system ID;
+* its target is not in one of the forms above, including the
+  ``ehr://<ehr_id>/<uid>`` form some of the client's integration tests send,
+  in which the Architecture Overview reads ``<ehr_id>`` as a system ID, or
+  its path has a malformed escape;
 * the URI names another EHR than the carrier's: edges stay within one EHR;
-* the target has no path, or a path that is no given record's (the whole
-  composition, a section, the context), or the record is in another EHR;
+* the target names the whole composition (no path, or ``/``);
+* the path is no given record's (a section, the context), or the record is
+  in another EHR;
 * the path names more than one given record (the flattener writes no such
   pair, as an entry is never inside another);
 * the target record is unassigned, or is the carrier itself.
@@ -81,6 +98,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
+from urllib.parse import unquote_to_bytes
 from uuid import UUID
 
 from ehr_strata.contracts import CanonicalRecord, Edge, RmLink, TierAssignment
@@ -91,42 +109,64 @@ __all__ = ["RmLinkSource", "RmLinkTarget", "parse_target"]
 logger = logging.getLogger(__name__)
 
 _UUID: Final = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-_TARGET: Final = re.compile(
-    rf"ehr:(?://[^/\s]+)?/(?P<ehr_id>{_UUID})/compositions/(?P<locator>[^/]+)(?P<path>/.*)?",
-    re.DOTALL,
-)
+_TAIL: Final = r"compositions/(?P<locator>[^/]+)(?P<path>/.*)?"
+_ABSOLUTE: Final = re.compile(rf"ehr:(?://[^/\s]+)?/(?P<ehr_id>{_UUID})/{_TAIL}", re.DOTALL)
+_RELATIVE: Final = re.compile(rf"ehr:{_TAIL}", re.DOTALL)
 _BARE_UUID: Final = re.compile(_UUID)
 _VERSION_UID: Final = re.compile(OBJECT_VERSION_ID_PATTERN)
+_BAD_ESCAPE: Final = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 
 @dataclass(frozen=True, slots=True)
 class RmLinkTarget:
     """What a LINK target names: an EHR, a versioned composition and a path in it."""
 
-    ehr_id: UUID
+    ehr_id: UUID | None
+    """The EHR the URI names; ``None`` for a relative URI, which names the
+    carrier's EHR."""
     versioned_object_id: UUID
     path: str
-    """The path inside the composition; ``""`` when the target names the whole
-    composition."""
+    """The path inside the composition, percent-decoded once; ``""`` when the
+    target names the whole composition."""
 
 
-def parse_target(target: str) -> RmLinkTarget | None:
-    """Return what an EHR URI names, or ``None`` if it is not in the form this source reads.
-
-    See the module docstring for the form. Nothing is trimmed or decoded.
-    """
-    match = _TARGET.fullmatch(target)
-    if match is None:
+def _decode(path: str) -> str | None:
+    """Percent-decode ``path`` once, strictly; ``None`` for a malformed escape."""
+    if _BAD_ESCAPE.search(path):
         return None
+    try:
+        return unquote_to_bytes(path).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _parse(target: str) -> RmLinkTarget | str:
+    """Return what ``target`` names, or why it is malformed."""
+    match = _ABSOLUTE.fullmatch(target) or _RELATIVE.fullmatch(target)
+    if match is None:
+        return "its target is not an EHR URI of a composition"
     locator = match["locator"]
     if not (_BARE_UUID.fullmatch(locator) or _VERSION_UID.fullmatch(locator)):
-        return None
-    path = match["path"] or ""
+        return "its target is not an EHR URI of a composition"
+    path = _decode(match["path"] or "")
+    if path is None:
+        return "its target's path has a malformed percent-escape"
+    ehr_id = match.groupdict().get("ehr_id")
     return RmLinkTarget(
-        ehr_id=UUID(match["ehr_id"]),
+        ehr_id=None if ehr_id is None else UUID(ehr_id),
         versioned_object_id=UUID(locator.split("::", 1)[0]),
         path="" if path == "/" else path,
     )
+
+
+def parse_target(target: str) -> RmLinkTarget | None:
+    """Return what an EHR URI names, or ``None`` if it is not in a form this source reads.
+
+    See the module docstring for the forms. Nothing is trimmed; the path is
+    percent-decoded once.
+    """
+    parsed = _parse(target)
+    return parsed if isinstance(parsed, RmLinkTarget) else None
 
 
 def _composition_key(record: CanonicalRecord) -> tuple[UUID, UUID]:
@@ -213,19 +253,20 @@ class RmLinkSource:
         if not rm_link.meaning.strip() or not rm_link.type.strip():
             drop("its meaning or type is blank")
             return None
-        target = parse_target(rm_link.target)
-        if target is None:
-            drop("its target is not an EHR URI of a composition")
+        target = _parse(rm_link.target)
+        if isinstance(target, str):
+            drop(target)
             return None
-        if target.ehr_id != carrier.provenance.ehr_id:
+        ehr_id = carrier.provenance.ehr_id
+        if target.ehr_id is not None and target.ehr_id != ehr_id:
             drop("its target is in another EHR")
             return None
         if not target.path:
-            drop("its target is a whole composition, not an entry")
+            drop("its target is the whole composition, not an entry")
             return None
         candidates = [
             record
-            for record in compositions.get((target.ehr_id, target.versioned_object_id), ())
+            for record in compositions.get((ehr_id, target.versioned_object_id), ())
             if _names(record.provenance.entry_path, target.path)
         ]
         if not candidates:

@@ -73,6 +73,37 @@ DEFAULT_IGNORED_TERMINOLOGIES: Final[frozenset[str]] = frozenset({"local"})
 """Terminologies whose codes are never compared by default: ``local``."""
 
 
+def _common_codes(common_codes: Iterable[tuple[str, str]]) -> frozenset[tuple[str, str]]:
+    if isinstance(common_codes, str | bytes):
+        raise TypeError("common_codes must be pairs of (terminology, code), not a string")
+    stop: set[tuple[str, str]] = set()
+    for pair in common_codes:
+        # A list is accepted as well as a tuple: a YAML file gives pairs as lists.
+        if (
+            not isinstance(pair, tuple | list)
+            or len(pair) != 2
+            or not all(isinstance(part, str) for part in pair)
+        ):
+            raise TypeError(f"a common code must be a (terminology, code) pair: {pair!r}")
+        terminology, code = pair
+        if not terminology.strip() or not code.strip():
+            raise ValueError("a common code has a blank terminology or code")
+        stop.add((terminology, code))
+    return frozenset(stop)
+
+
+def _terminologies(ignored_terminologies: Iterable[str]) -> frozenset[str]:
+    if isinstance(ignored_terminologies, str | bytes):
+        raise TypeError("ignored_terminologies must be a collection of strings, not a string")
+    ignored = frozenset(ignored_terminologies)
+    for terminology in ignored:
+        if not isinstance(terminology, str):
+            raise TypeError(f"an ignored terminology must be a string: {terminology!r}")
+        if not terminology.strip():
+            raise ValueError("an ignored terminology is blank")
+    return ignored
+
+
 class SharedCodeSource:
     """Links entries of one EHR that share a code and are in different tiers, both ways."""
 
@@ -93,15 +124,14 @@ class SharedCodeSource:
             weight: the weight of every edge; finite.
 
         Raises:
+            TypeError: if ``common_codes`` or ``ignored_terminologies`` is a
+                bare string, a common code is not a pair (a tuple or list of
+                two strings), or an ignored terminology is not a string.
             ValueError: if a common code, an ignored terminology or ``name`` is
                 blank, or ``weight`` is not finite.
         """
-        stop = frozenset((terminology, code) for terminology, code in common_codes)
-        if any(not terminology.strip() or not code.strip() for terminology, code in stop):
-            raise ValueError("a common code has a blank terminology or code")
-        ignored = frozenset(ignored_terminologies)
-        if any(not terminology.strip() for terminology in ignored):
-            raise ValueError("an ignored terminology is blank")
+        stop = _common_codes(common_codes)
+        ignored = _terminologies(ignored_terminologies)
         if not name.strip():
             raise ValueError("name must not be blank")
         if not math.isfinite(weight):
