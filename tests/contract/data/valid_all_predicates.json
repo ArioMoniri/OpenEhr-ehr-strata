@@ -1,0 +1,116 @@
+{
+  "version": "0.1-example",
+  "settings": {
+    "recent_days": 30,
+    "episode_window_days": 14
+  },
+  "rules": [
+    {
+      "id": "T0-EVENT-IN-EPISODE",
+      "description": "Entry in an event composition inside the current episode window.",
+      "assign": [0],
+      "band": "current",
+      "when": {
+        "all": [
+          {"composition_category": "event"},
+          {"within_days": {"field": "composition_start", "days": "$episode_window_days"}}
+        ]
+      }
+    },
+    {
+      "id": "T0-RECENT-OBSERVATION-OR-INSTRUCTION",
+      "description": "Observation or instruction from the last N days.",
+      "assign": [0],
+      "band": "current",
+      "priority": 10,
+      "when": {
+        "all": [
+          {"any": [{"rm_type": "OBSERVATION"}, {"rm_type": "INSTRUCTION"}]},
+          {"within_days": {"field": "entry_time", "days": "$recent_days"}}
+        ]
+      }
+    },
+    {
+      "id": "T0-PAST-EVENT",
+      "description": "Older entry in an event composition: Tier 0, band past (ADR-0013).",
+      "assign": [0],
+      "band": "past",
+      "when": {
+        "all": [
+          {"composition_category": "event"},
+          {"not": {"within_days": {"field": "entry_time", "days": 30}}}
+        ]
+      }
+    },
+    {
+      "id": "T0-T1-ACUTE-ON-CHRONIC",
+      "description": "Active acute-on-chronic problem that has not resolved: an acute flare of a chronic disease.",
+      "assign": [0, 1],
+      "band": "current",
+      "when": {
+        "all": [
+          {"archetype": "openEHR-EHR-EVALUATION.problem_diagnosis.v1"},
+          {"qualifier": {"name": "course_label", "in": ["at0094"]}},
+          {"qualifier": {"name": "active", "in": ["at0026"]}},
+          {"resolved": false}
+        ]
+      }
+    },
+    {
+      "id": "T1-PERSISTENT",
+      "description": "Entry in a persistent composition.",
+      "assign": [1],
+      "when": {"composition_category": "persistent"}
+    },
+    {
+      "id": "T2-FAMILY-HISTORY",
+      "description": "Family history entry, any version of the archetype.",
+      "assign": [2],
+      "when": {"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}
+    },
+    {
+      "id": "T2-RELATIVE-SUBJECT",
+      "description": "Any entry whose subject is a relative.",
+      "assign": [2],
+      "when": {"subject_is_relative": true}
+    },
+    {
+      "id": "T2-VARIANT",
+      "description": "Entry that carries a variant description.",
+      "assign": [2],
+      "when": {"has_code": {"terminology": "HGVS"}}
+    },
+    {
+      "id": "T1-CODED-EXAMPLE",
+      "description": "Entry that carries one specific code.",
+      "assign": [1],
+      "when": {"has_code": {"terminology": "SNOMED-CT", "code": "44054006"}}
+    },
+    {
+      "id": "UNKNOWN-ARCHETYPE-RECENT",
+      "description": "Unknown archetype, recent: Tier 0.",
+      "assign": [0],
+      "band": "current",
+      "priority": -10,
+      "when": {
+        "all": [
+          {"unknown_archetype": true},
+          {"within_days": {"field": "entry_time", "days": "$recent_days"}}
+        ]
+      }
+    },
+    {
+      "id": "UNKNOWN-ARCHETYPE-OLD",
+      "description": "Unknown archetype, not recent: unassigned and reported.",
+      "assign": [],
+      "report": true,
+      "priority": -10,
+      "when": {
+        "all": [
+          {"unknown_archetype": true},
+          {"not": {"within_days": {"field": "entry_time", "days": "$recent_days"}}}
+        ]
+      }
+    }
+  ]
+}
