@@ -25,3 +25,9 @@ Keep a Changelog; the project has not made a release yet.
   and `TierAssignment`, plus the JSON Schema of the tier rule file
   (`rules/tier_model.schema.json`), `validate_rule_document` and
   `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
+- Rules engine in `ehr_strata.tiers`: `load_rules` reads a YAML rule file into
+  an immutable `RuleSet`, and `assign` maps a record, a rule set and `as_of`
+  to a `TierAssignment` without reading a clock. `rules/tier_model.yaml`
+  version 0.1 implements SPEC section 6. Overrides are not applied yet. Adds
+  `pyyaml` 6.0.4 as a runtime dependency. Predicate semantics and the
+  qualifier keys the flattener must emit are in ADR-0016 (#17).
