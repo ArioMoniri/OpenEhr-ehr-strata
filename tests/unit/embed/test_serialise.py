@@ -7,12 +7,15 @@ changed only by hand; there is no switch that rewrites them.
 
 Every code in these records is either already in the repository
 (``SNOMED-CT`` ``44054006`` and the at-codes of SPEC section 6, the two
-archetype IDs named there) or an obvious placeholder prefixed ``SYNTHETIC-``.
-No clinical code, HGVS string or archetype ID is typed from memory.
+archetype IDs named there), read from ``data/variant_catalogue.csv`` (the
+HGVS name and gene of the genomic record) or an obvious placeholder prefixed
+``SYNTHETIC-``. No clinical code, HGVS string or archetype ID is typed from
+memory.
 """
 
 from __future__ import annotations
 
+import csv
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
@@ -34,6 +37,7 @@ from ehr_strata.embed.serialise import (
 )
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
+VARIANT_CATALOGUE = Path(__file__).parents[3] / "data" / "variant_catalogue.csv"
 
 EHR_ID = UUID("7d44b88c-4199-4bad-97dc-d78268e01398")
 COMPOSITION_UID = "8849182c-82ad-4088-a07f-48ead4180515::local.ehrbase.org::1"
@@ -157,19 +161,27 @@ def family_history() -> CanonicalRecord:
     )
 
 
+def catalogue_row() -> dict[str, str]:
+    """The first row of the variant catalogue, read from the file itself."""
+    with VARIANT_CATALOGUE.open(newline="", encoding="utf-8") as handle:
+        return next(csv.DictReader(handle))
+
+
 def genomic_variant() -> CanonicalRecord:
-    # data/variant_catalogue.csv was not on main when this was written, so the
-    # HGVS string and the gene are placeholders, not rows of the catalogue.
+    # The HGVS name, the gene symbol and the HGNC id are one row of
+    # data/variant_catalogue.csv (ClinVar; see data/SOURCES.md), taken from
+    # the file and not typed here. The entry around them is synthetic.
+    row = catalogue_row()
     return record(
         "Genomic variant result",
         rm_type="OBSERVATION",
         entry_time=datetime(2026, 9, 14, 9, 0, tzinfo=UTC),
         codes=(
-            coded("HGVS", "SYNTHETIC-HGVS-0001", None),
-            coded("local", "SYNTHETIC-GENE-A", "SYNTHETIC-GENE-A"),
+            coded("HGVS", row["name"], None),
+            coded("HGNC", row["hgnc_id"], row["gene_symbol"]),
         ),
         quantities=(quantity("Variant allele fraction", 0.5, ""),),
-        text_items=(("Interpretation", "synthetic placeholder, not a real variant"),),
+        text_items=(("Interpretation", "synthetic record, not a real patient"),),
     )
 
 

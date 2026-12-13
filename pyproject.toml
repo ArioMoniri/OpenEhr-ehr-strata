@@ -23,17 +23,21 @@ classifiers = [
 # Every version is an exact pin (CLAUDE.md rule 8); tests/unit/test_packaging.py
 # fails on anything else.
 dependencies = [
+    "asyncpg==0.32.0", # Apache-2.0; index database driver (ADR-0003)
+    "httpx2==2.18.1", # BSD-3-Clause; the HTTP stack the MCP SDK uses (ADR-0009)
     "jsonschema==4.26.0",
     "pydantic==2.14.4",
 ]
 
 [dependency-groups]
 dev = [
+    "anyio==4.16.0", # MIT; its pytest plugin runs the async tests
     "hypothesis==6.173.2", # MPL-2.0, test-only exception approved in ADR-0010
     "mypy==2.4.1",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
+    "pyyaml==6.0.4", # MIT; tests read compose.yaml
     "ruff==0.17.7",
 ]
 
@@ -52,6 +56,7 @@ markers = [
     "golden: compares against golden files on the running stack",
     "smoke: end-to-end smoke test against the running stack",
     "eval_smoke: 50-patient evaluation smoke run",
+    "source_data: needs downloaded source files (make verify-catalogue); fails without them",
     "model: needs the model2vec extra and a model download (make test-model)",
 ]
 

@@ -25,6 +25,22 @@ Keep a Changelog; the project has not made a release yet.
   and `TierAssignment`, plus the JSON Schema of the tier rule file
   (`rules/tier_model.schema.json`), `validate_rule_document` and
   `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
+- Compose stack (`compose.yaml`, `make up`, `make down`, `make test-int`):
+  EHRbase 2.40.0 on PostgreSQL 16.16 and an index database on PostgreSQL 18
+  with pgvector 1.0.0, all pinned by tag and digest, all with health checks;
+  integration tests for the stack; one `.env` file drives both Compose and
+  the tests. Pinned `httpx2` 2.18.1 and `asyncpg` 0.32.0 (runtime) and `anyio`
+  4.16.0 and `pyyaml` 6.0.4 (tests) (#3).
+- Variant catalogue: 43 variant definitions selected from ClinVar by
+  `config/variant_selection.toml` (`data/variant_catalogue.csv`) and, for each
+  condition of a disease variant, its mode of inheritance from GenCC
+  (`data/variant_conditions.csv`, 170 rows). Typed loaders
+  `ehr_strata.data.variants.load_catalogue` and `load_conditions`, the build
+  script `scripts/build_variant_catalogue.py`, and a provenance record with
+  the checksum of every source line and record. `make verify-catalogue
+  CLINVAR=<file> GENCC=<file>` checks the committed files against the
+  downloaded sources (new pytest marker `source_data`, excluded from
+  `make test`) (#11).
 - `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
   `HashingEmbedder` (`hashing-v1-256`), the `Model2VecEmbedder` for
   `minishlab/potion-base-8M` at a pinned commit, and `get_embedder`; the

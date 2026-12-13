@@ -36,11 +36,14 @@ REQUIRED_MARKERS = {
     "golden",
     "smoke",
     "eval_smoke",
+    "source_data",
     "model",
 }
 # Markers of tests that need something outside the repository: the running
 # stack, or (``model``) the files of an embedding model.
 SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke", "model"}
+# Needs downloaded source files rather than a service; has its own make target.
+SOURCE_DATA_MARKER = "source_data"
 
 
 def _dependency_specifiers(pyproject: dict[str, Any]) -> dict[str, list[str]]:
@@ -144,8 +147,10 @@ def test_expected_dependencies_are_declared(pyproject: dict[str, Any]) -> None:
         return {re.split(r"[\[=\s]", spec, maxsplit=1)[0] for spec in specifiers.get(table, [])}
 
     assert specifiers["build-system.requires"], "the build backend must be declared and pinned"
-    assert names("project.dependencies") == {"jsonschema", "pydantic"}
+    assert names("project.dependencies") == {"asyncpg", "httpx2", "jsonschema", "pydantic"}
     assert names("dependency-groups.dev") == {
+        "anyio",
+        "pyyaml",
         "pytest",
         "pytest-cov",
         "hypothesis",
@@ -204,6 +209,10 @@ def test_make_test_model_runs_only_the_model_tests(repo_root: Path) -> None:
     commands = _make_dry_run(repo_root, "test-model")
     assert "pytest" in commands
     assert '-m "model"' in commands or "-m model" in commands
+
+
+def test_make_test_excludes_the_source_data_marker(repo_root: Path) -> None:
+    assert f"not {SOURCE_DATA_MARKER}" in _make_dry_run(repo_root, "test")
 
 
 def test_make_format_exists(repo_root: Path) -> None:

@@ -1,1 +1,1 @@
-Genomic variant result; 2026-09-14; HGVS:SYNTHETIC-HGVS-0001; SYNTHETIC-GENE-A; Variant allele fraction 0.5; Interpretation: synthetic placeholder, not a real variant
+Genomic variant result; 2026-09-14; HGVS:NM_007294.4(BRCA1):c.190T>G (p.Cys64Gly); BRCA1; Variant allele fraction 0.5; Interpretation: synthetic record, not a real patient

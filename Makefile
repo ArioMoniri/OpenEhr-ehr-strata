@@ -1,9 +1,14 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test test-model licences format
+.PHONY: help setup lint typecheck test test-model licences verify-catalogue format up down test-int
 
 # Tests that need the running compose stack or a model download are excluded
-# from `make test`.
-UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke and not model
+# from `make test`, and so is the check that needs the downloaded ClinVar and
+# GenCC files.
+UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke and not source_data and not model
+
+# Compose reads .env by itself. The tests get the same file through uv, which,
+# like Compose, lets a variable already set in the shell win over the file.
+ENV_FILE := $(if $(wildcard .env),--env-file .env)
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -25,8 +30,21 @@ test: ## Run unit, contract and property tests (no services)
 test-model: ## Run the tests that load the pinned embedding model (downloads it once)
 	uv run --frozen --all-extras pytest -m "model" -s
 
+up: ## Start the compose stack and wait until every service is healthy
+	docker compose up -d --wait
+
+down: ## Stop the compose stack and remove its volumes
+	docker compose down -v
+
+test-int: ## Run integration and golden tests against the running stack
+	uv run --frozen $(ENV_FILE) pytest -m "integration or golden"
+
 licences: ## Check dependency licences against ADR-0010
 	uv run --frozen python scripts/check_licences.py
+
+verify-catalogue: ## Check the variant catalogue against its sources: CLINVAR=file GENCC=file
+	EHR_STRATA_CLINVAR_VARIANT_SUMMARY="$(CLINVAR)" EHR_STRATA_GENCC_SUBMISSIONS="$(GENCC)" \
+		uv run --frozen pytest -m source_data
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .
