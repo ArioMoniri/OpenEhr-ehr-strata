@@ -13,24 +13,36 @@ What it does, for a request ``req`` and a scope ``scope``:
    before anything is read. If no tier is searched, nothing is read.
 2. One query of :mod:`ehr_strata.retrieval.aql_library`, chosen by the
    filters (``select_query``), reads the requested EHR's compositions, each
-   row with its version UID, commit time and canonical JSON. Only that EHR
-   is read, and no edge or link is followed.
+   row with its EHR ID, version UID, commit time and canonical JSON. Only
+   that EHR is read, and no edge or link is followed. An archetype filter
+   EHRbase would refuse (``accepts_archetype_id``) reads nothing. A row
+   whose own EHR ID is not the requested one gives nothing.
 3. Each composition is flattened (``ehr_strata.canonical.flatten``) with the
-   row's UID and commit time. The flattener walks the canonical JSON in
-   document order; an item's entry path is the one it gives, never an AQL
-   row position (ADR-0021, amendment). A record whose composition UID or EHR
-   is not the row's gives no item, nor does an entry the flattener skips
-   (it fails closed for Tier 2), nor a row it cannot read.
+   row's UID and commit time. The flattener takes the UID the composition
+   holds itself (the row's only if it holds none), and a composition whose
+   records carry another UID than the row's gives no item. The flattener
+   walks the canonical JSON in document order; an item's entry path is the
+   one it gives, never an AQL row position (ADR-0021, amendment). An entry
+   the flattener skips gives no item (it fails closed for Tier 2), nor
+   does a row that cannot be read.
 4. Each record is tiered by ``tiering`` (the rule file and the overrides,
    :class:`RuleTiering`) at ``req.as_of``, or at the instant the retriever
    was configured with, which the evaluation sets to the index's ``as_of``.
-   A record whose override cannot be applied (``OverrideConflictError``,
-   ``OverrideMismatchError``) gives no item, for every caller alike, so no
-   error and no difference depends on Tier 2.
+   If flattening or tiering any record of a composition raises a
+   ``ValueError`` (an override that cannot be applied:
+   ``OverrideConflictError``, ``OverrideMismatchError``), the whole
+   composition gives no item, for every caller alike, as the ingestion
+   worker withholds it from the index (ADR-0019), and one warning on the
+   ``ehr_strata.retrieval`` logger names its version UID and the class of
+   the error, nothing else. No error reaches the caller, and which
+   compositions are withheld does not depend on the caller's scope.
 5. A record whose tiers within the scope include no searched tier is
-   dropped here, before anything else is read from it: a Tier 2 record for
-   a caller without the Tier 2 scope contributes nothing to any other item,
-   count, score or order. Every other record must match every filter
+   dropped here, before its text is built or anything else is read from
+   it: a Tier 2 record for a caller without the Tier 2 scope contributes
+   nothing to the content of any other item, nor to a count, score or
+   order. Only the entry paths of its siblings of the same archetype
+   reflect that it exists, as in the index (the ADR-0021 path scheme;
+   ADR-0022, amendment for issue 36). Every other record must match every filter
    (``StructuredFilter.matches``: numbers compared as numbers, project rule
    5) and share at least one word with the question (:func:`question_terms`
    over the question and over the record's text).
@@ -49,6 +61,7 @@ else (project rule 4). Decisions are in ADR-0022, amendment for issue 36.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -75,14 +88,7 @@ from ehr_strata.openehr import AqlResult
 from ehr_strata.openehr.models import parse_datetime
 from ehr_strata.retrieval.aql_library import COLUMNS, select_query
 from ehr_strata.retrieval.filters import check_filters, matches_all
-from ehr_strata.tiers import (
-    EMPTY,
-    OverrideConflictError,
-    OverrideMismatchError,
-    OverrideSet,
-    RuleSet,
-    assign,
-)
+from ehr_strata.tiers import EMPTY, OverrideSet, RuleSet, assign
 
 __all__ = [
     "DEFAULT_PAGE_SIZE",
@@ -102,6 +108,8 @@ DEFAULT_PAGE_SIZE: Final = 100
 UNDATED_SCORE: Final = -1.0e12
 """The score of a record without an entry time: below the score of every
 dated one (the earliest ``datetime``, year 1, scores about ``-6.2e10``)."""
+
+logger = logging.getLogger("ehr_strata.retrieval")
 
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND: Final = timedelta(microseconds=1)
@@ -125,7 +133,9 @@ def question_terms(text: str) -> frozenset[str]:
     """Return the words of ``text``: lower-cased runs of the letters a-z and digits.
 
     The same split as the index's lexical search (``index.store``): "ng/L"
-    is the two words "ng" and "l". No stemming and no stop words.
+    is the two words "ng" and "l". Unlike that search, there is no stemming
+    and no stop word, and one shared word selects an entry (ADR-0022,
+    amendment for issue 36).
     """
     return frozenset(_WORD.findall(text.lower()))
 
@@ -310,12 +320,8 @@ class FlatAqlRetriever:
         result = await self._cdr.query_all(query.text, params, page_size=self._page_size)
         terms = question_terms(req.question)
         candidates: dict[str, _Candidate] = {}
-        for uid, committed, composition in _rows(result):
-            for record in self._records(req.ehr_id, uid, committed, composition):
-                try:
-                    assignment = self._tiering.assign(record, as_of)
-                except (OverrideConflictError, OverrideMismatchError):
-                    continue
+        for uid, committed, composition in _rows(result, req.ehr_id):
+            for record, assignment in self._tiered(req.ehr_id, uid, committed, composition, as_of):
                 tiers = assignment.tiers & scope.tiers
                 if not tiers & searched:
                     continue  # never read further: withheld, not requested or unassigned
@@ -326,26 +332,48 @@ class FlatAqlRetriever:
                     candidates[record.record_id] = _Candidate(record, assignment, tiers, text)
         return list(candidates.values())
 
-    def _records(
-        self, ehr_id: UUID, uid: str, committed: datetime, composition: Mapping[str, Any]
-    ) -> Sequence[CanonicalRecord]:
-        """The records of one composition, or none if one is not the row's."""
-        result = self._flattener(
-            composition, ehr_id=ehr_id, time_committed=committed, composition_uid=uid
-        )
-        records = result.records
-        if any(
-            r.provenance.composition_uid != uid or r.provenance.ehr_id != ehr_id for r in records
-        ):
+    def _tiered(
+        self,
+        ehr_id: UUID,
+        uid: str,
+        committed: datetime,
+        composition: Mapping[str, Any],
+        as_of: datetime,
+    ) -> Sequence[tuple[CanonicalRecord, TierAssignment]]:
+        """The records of one composition with their tiers, or none at all.
+
+        None if a record's composition UID is not the row's, or if flattening
+        or tiering any record raises a ``ValueError`` (an override that
+        cannot be applied: ``OverrideConflictError``, ``OverrideMismatchError``).
+        Then the whole composition is withheld, for every caller alike, as
+        the ingestion worker withholds it from the index (ADR-0019), and one
+        warning names the version UID and the class of the error only: the
+        text of an error may quote content.
+        """
+        try:
+            result = self._flattener(
+                composition, ehr_id=ehr_id, time_committed=committed, composition_uid=uid
+            )
+            if any(r.provenance.composition_uid != uid for r in result.records):
+                logger.warning("composition %s gives no item: it is not the row's version", uid)
+                return ()
+            return [(r, self._tiering.assign(r, as_of)) for r in result.records]
+        except ValueError as exc:
+            logger.warning(
+                "composition %s gives no item: its records cannot be tiered (%s)",
+                uid,
+                type(exc).__name__,
+            )
             return ()
-        return records
 
 
-def _rows(result: AqlResult) -> list[tuple[str, datetime, Mapping[str, Any]]]:
+def _rows(result: AqlResult, ehr_id: UUID) -> list[tuple[str, datetime, Mapping[str, Any]]]:
     """The rows of a library query that can be read, each composition once.
 
-    A row without a UID, a commit time or a composition gives nothing; so
-    does a second row of a composition (paging can repeat one).
+    A row of another EHR than ``ehr_id`` (by its own ``e/ehr_id/value``)
+    gives nothing; nor does a row without an EHR ID, a UID, a commit time
+    or a composition, nor a second row of a composition (paging can repeat
+    one).
 
     Raises:
         RuntimeError: if the result does not have the library's columns.
@@ -355,8 +383,10 @@ def _rows(result: AqlResult) -> list[tuple[str, datetime, Mapping[str, Any]]]:
         raise RuntimeError(f"an AQL result of the library has the columns {COLUMNS}")
     rows: list[tuple[str, datetime, Mapping[str, Any]]] = []
     seen: set[str] = set()
-    for uid, committed, composition in result.rows:
+    for row_ehr, uid, committed, composition in result.rows:
         when = _committed(committed)
+        if _ehr(row_ehr) != ehr_id:
+            continue
         if not isinstance(uid, str) or uid in seen or when is None:
             continue
         if not isinstance(composition, Mapping):
@@ -364,6 +394,16 @@ def _rows(result: AqlResult) -> list[tuple[str, datetime, Mapping[str, Any]]]:
         seen.add(uid)
         rows.append((uid, when, composition))
     return rows
+
+
+def _ehr(value: object) -> UUID | None:
+    """The EHR ID of a row, or ``None`` if it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
 
 
 def _committed(value: object) -> datetime | None:

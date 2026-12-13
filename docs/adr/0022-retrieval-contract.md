@@ -554,9 +554,15 @@ Proposed.
 
 `ehr_strata.retrieval.flat_aql.FlatAqlRetriever` implements `flat_aql`: what
 a client could do against the CDR alone. It reads EHRbase through AQL over
-the openEHR REST API and imports nothing of the index, the embedders or a
-database driver (a unit test reads the module's imports); with the index
-database stopped it gives the same result (integration test). It never
+the openEHR REST API and nothing else. Importing it loads nothing of the
+index (no `ehr_strata.index` module) and no database driver (no `asyncpg`,
+no `psycopg`): a unit test imports it in a fresh interpreter and reads
+`sys.modules`. It does load the `ehr_strata.embed` package, because the
+item text is that package's `serialise`, and the package's `__init__`
+imports the embedder backends (`hashing`, `model2vec_backend`,
+`registry`) without loading a model library; no embedder is built or
+called. With the index database stopped it gives the same result
+(integration test). It never
 raises `IndexNotReadyError` and is exempt from the past-band rule, as
 above. It passes the whole conformance suite twice: in memory over the
 standard corpus, and on EHRbase 2.40.0 over compositions committed there.
@@ -567,9 +573,9 @@ What it settled:
   `compositions_of_ehr` (every composition of `$ehr_id`) and
   `compositions_with_entry` (those with an `ENTRY` whose
   `archetype_node_id` is `$archetype_id`, `SELECT DISTINCT`). Each row is
-  the version UID, the version's commit time and the composition itself
-  (`SELECT c`), ordered by commit time and UID so that paging is
-  consistent. A request with no archetype filter uses the first; with one
+  the EHR ID (`e/ehr_id/value`), the version UID, the version's commit time
+  and the composition itself (`SELECT c`), ordered by commit time and UID
+  so that paging is consistent. A request with no archetype filter uses the first; with one
   archetype (in one filter or several) the second; with two different
   archetypes nothing is read, since no entry has two. The queries read RM
   attributes only (`e/ehr_id/value`, `c/uid/value`,
@@ -580,6 +586,24 @@ What it settled:
   is one AQL path. Every value is a parameter. Issue #36 asks for "a
   library of AQL queries selected by the request's structured filters";
   the archetype is the one filter AQL can express for every archetype.
+- **Archetype values EHRbase refuses are not sent.** EHRbase 2.40.0 checks
+  `$archetype_id` before it runs the query and answers 400 for a value it
+  does not take as an `archetype_node_id` (`foo`, `a b`, `xé`,
+  `OBSERVATION.minimal.v1`, `x' OR '1'='1`, ...), which made the mode
+  raise. It takes a value that starts with `at` or `id`, whatever follows,
+  and `openEHR-EHR-<type>.<rest>` whose `<type>`, up to the first dot, is an
+  RM type it knows, whatever `<rest>` is; that rule was measured by sending
+  every class of the openEHR RM and many other values
+  (`docs/openehr-client.md`). `aql_library.accepts_archetype_id` is that
+  rule, with the known types as data (`RM_TYPES`), and for a value it
+  refuses `select_query` returns nothing: no query, no candidate, an empty
+  result, no error. The integration test sends the measured lists, every
+  type of `RM_TYPES` and every refused type to EHRbase itself, and checks
+  that the retriever queries exactly the accepted ones. What remains: a
+  value EHRbase takes that the rule refuses would be wrongly answered
+  empty, which can only be a type outside the measured set; and if an
+  entry stored in EHRbase had a node id that AQL refuses, the filter would
+  match it in the index modes and not here. Neither was seen.
 - **Filters are applied to the flattened records.** `matches_all` (the
   contract's `matches`) on every record, after `check_filters` refused
   unstorable values before any query: codes by terminology and code,
@@ -587,15 +611,23 @@ What it settled:
   floats (project rule 5), times as instants. Nothing is compared as text;
   no comparison is pushed into AQL, because the element a quantity predicate
   names has no generic AQL path.
-- **UID from the row, path from the composition the row returned.** The
-  composition of each row is flattened with the row's UID and commit
-  time; the flattener walks the canonical JSON in document order, so the
-  entry path, `#<n>` included, is the flattener's, never an AQL row
-  position (ADR-0021, amendment). `SELECT c` returns the same JSON as
-  `GET` of the version, in document order (pinned on EHRbase). A record
-  whose composition UID or EHR is not the row's, a row without a readable
-  UID, commit time or composition, and an entry the flattener skips (it
-  fails closed for Tier 2) give no item. A composition repeated by paging is
+- **UID and EHR checked against the row, path from the composition the row
+  returned.** The composition of each row is flattened with the row's UID
+  and commit time. The flattener takes the UID the composition holds
+  itself (`uid`; the one it is given only when the composition holds
+  none), and the mode requires every record's composition UID to equal the
+  row's `c/uid/value`: otherwise the composition gives no item, with a
+  warning. The EHR is checked per row: the row's own `e/ehr_id/value`
+  must be the requested EHR, or the row gives nothing. (The flattener is
+  given the requested EHR, so a check on the records' provenance could not
+  tell; the first version had that check.) The extra column was verified
+  on EHRbase 2.40.0 with `DISTINCT`, `ORDER BY` and paging. The flattener
+  walks the canonical JSON in document order, so the entry path, `#<n>`
+  included, is the flattener's, never an AQL row position (ADR-0021,
+  amendment). `SELECT c` returns the same JSON as `GET` of the version, in
+  document order (pinned on EHRbase). A row without a readable EHR ID, UID,
+  commit time or composition, and an entry the flattener skips (it fails
+  closed for Tier 2), give no item. A composition repeated by paging is
   read once. The directory is not read: records carry no folder paths,
   which neither the rules nor the text read. No `LINK`, edge or other EHR
   is followed.
@@ -603,11 +635,23 @@ What it settled:
   overrides)` runs `ehr_strata.tiers.assign` at the request's `as_of`, else
   at the instant the retriever is configured with, never the clock; the
   result's `index_version` names the rule file's `version` and that
-  instant. A record whose override cannot be applied
-  (`OverrideConflictError`: it would take a record out of Tier 2;
-  `OverrideMismatchError`) gives no item, for every caller alike: raising
-  would hand a caller without the Tier 2 scope an error caused by a Tier 2
-  entry.
+  instant.
+- **An override that cannot be applied withholds its composition.** If
+  flattening or tiering any record of a composition raises a `ValueError`
+  (an override that cannot be applied: `OverrideConflictError`, it would
+  take a record out of Tier 2; `OverrideMismatchError`), the whole
+  composition gives no item, its sibling records included, for every
+  caller alike. ADR-0019 says such an override is "neither applied nor
+  dropped silently", and the ingestion worker withdraws all records of the
+  composition from every tier on the same errors (ADR-0008, amendment for
+  issue #23); the first version of this mode dropped only the one record,
+  silently, so the two disagreed on the siblings. The mode logs one warning
+  on the `ehr_strata.retrieval` logger naming the version UID and the class
+  of the error only, never its text, which can quote content (the worker
+  logs the class name for the same reason), and no error reaches the
+  caller: raising would hand a caller without the Tier 2 scope an error
+  caused by a Tier 2 entry. Since the drop comes before the scope is
+  applied, what a caller is returned does not depend on Tier 2.
 - **Tier 2.** The CDR has no tiers, so the mode reads every composition of
   the EHR the query selects, Tier 2 entries included, for every caller: it
   cannot know which entries are hereditary before flattening them. This is
@@ -615,9 +659,21 @@ What it settled:
   scope (ADR-0017), and it is inherent in the baseline. A record whose
   tiers within the scope hold no searched tier is dropped right after
   tiering, before its text is made or any filter or the question is
-  matched against it; it takes no budget and moves no score. An item's text
-  is its own record's serialised text, so nothing of another entry of the
-  same composition reaches it. The integration test pins this for a
+  matched against it; it takes no budget and moves no score. The unit and
+  integration tests pin this with a `text` function that records what it
+  is given: it is never called for such a record. An item's text is its
+  own record's serialised text, so no content of another entry reaches it.
+  One thing of a sibling does: the entry path, and so the record ID, depends
+  on whether the composition holds another entry of the same archetype,
+  a Tier 2 sibling included. With none, the path is
+  `/content[<archetype>]`; with one, the name predicate
+  (`/content[<archetype>,'<name>']`) or, when names are equal, `#<n>`,
+  the position among them in document order (ADR-0021 path scheme). A
+  caller without the Tier 2 scope can so tell from an item's path that a
+  same-archetype sibling exists, though not whether it is Tier 2, and its
+  `#<n>` counts the Tier 2 siblings before it. The index has the same
+  record IDs, so this is a property of the path scheme, not of this mode;
+  it is left to a separate issue. The integration test pins the rest for a
   composition holding an entry about the patient and one about a relative.
 - **The question selects; time orders.** An entry is listed only if its
   text shares a word with the question. Words are the lower-cased runs of
@@ -633,6 +689,21 @@ What it settled:
   question of rare ones and then shows the newest of them; that is the
   baseline as a CDR client would build it without a text index, and
   the evaluation (#46) should read its scores as times, not relevance.
+- **What the comparison with the index modes has to allow for.** The word
+  match is not the index's lexical search. Dates and numbers are words of
+  the serialised text (an entry time, a magnitude such as `52`), so a
+  question that holds a number or a year selects every entry whose text
+  holds it, whatever it means there. The index's lexical search splits the
+  words the same way but then reads them with the index's text search
+  configuration (`fts_config`, `english` by default), with stemming and
+  stop words, and requires all of the question's remaining words
+  (`plainto_tsquery`); this mode has no stemming and no stop words and
+  requires one word, so "pressures" does not match "pressure" here, and
+  "the" or "of" match nearly every entry. All of this makes the question's
+  selection of this mode differ from the index's for reasons that are not
+  the index. The evaluation should therefore also report this
+  mode's pure AQL order, with no question filtering (every entry the query
+  and the filters select, newest first), next to the order with it.
 - **Tier lists.** Each searched tier, ascending, lists the newest
   `k_per_tier` of the selected records it holds within the scope that a
   lower tier did not list, as in the flat vector mode: a record of Tiers 0

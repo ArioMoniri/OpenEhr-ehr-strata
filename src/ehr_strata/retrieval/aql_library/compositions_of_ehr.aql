@@ -1,4 +1,4 @@
-SELECT c/uid/value AS uid, v/commit_audit/time_committed AS committed, c AS composition
+SELECT e/ehr_id/value AS ehr_id, c/uid/value AS uid, v/commit_audit/time_committed AS committed, c AS composition
 FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c
 WHERE e/ehr_id/value = $ehr_id
 ORDER BY v/commit_audit/time_committed ASC, c/uid/value ASC

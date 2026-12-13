@@ -293,11 +293,14 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
   `c2.`, ...): document order for at most ten entries in `content`, not
   beyond (pinned by `test_flatten_roundtrip.py`).
 - **Whole compositions and entry archetypes (issue 36, checked 2026-12-13).**
-  `SELECT c/uid/value AS uid, v/commit_audit/time_committed AS committed,
-  c AS composition FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c
-  WHERE e/ehr_id/value = $ehr_id ORDER BY v/commit_audit/time_committed
-  ASC, c/uid/value ASC` works with `offset` and `fetch`; the `c` of each
-  row is the same canonical JSON as `GET` of that version (document order
+  `SELECT e/ehr_id/value AS ehr_id, c/uid/value AS uid,
+  v/commit_audit/time_committed AS committed, c AS composition FROM EHR e
+  CONTAINS VERSION v CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id
+  ORDER BY v/commit_audit/time_committed ASC, c/uid/value ASC` works with
+  `offset` and `fetch`; `ehr_id` is the EHR ID as a lower-case string, the
+  same in every row, also with `SELECT DISTINCT` and with paging (rows of
+  `fetch` 2 put together equal the unpaged result); the `c` of each row is
+  the same canonical JSON as `GET` of that version (document order
   included). `CONTAINS ENTRY en` (the abstract class) matches entries of
   any entry class, and `WHERE en/archetype_node_id = $archetype_id` takes
   the archetype ID as a parameter. Without `DISTINCT` such a query gives a
@@ -308,6 +311,28 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
   implemented: WHERE: EXISTS operator is not supported" (probed once).
   An entry inside a SECTION was not tried: the repository has no template
   with sections that accepts content.
+- **Which `archetype_node_id` values AQL takes (issue 36, checked
+  2026-12-13).** EHRbase checks a value compared with `…/archetype_node_id`
+  (here the `$archetype_id` parameter) before it runs the query, and
+  answers 400 for one it does not take, whether or not any EHR exists. It
+  takes a value that starts with `at` or `id`, whatever follows (`at`,
+  `at0001x`, `at é`, `idx`, `id-`). It takes `openEHR-EHR-<type>.<rest>`
+  when `<type>`, up to the first dot, is an RM type it knows, whatever
+  `<rest>` is (spaces, quotes, `é`, a trailing space, tab or newline, an
+  empty concept, `.v1.0.0`, `.vx`). Every other value is 400: "Invalid
+  archetype_node_id" for any other start (`foo`, `a b`, `xé`, `AT0001`,
+  `ID1`, a leading space, `OBSERVATION.minimal.v1`, `x' OR '1'='1`,
+  `openehr-EHR-…`, `openEHR-DEMOGRAPHIC-PERSON.x.v1`,
+  `openEHR-EHR.minimal.v1`); "Archetype id is not valid" for
+  `openEHR-EHR-OBSERVATION` with no dot; "Archetype id for
+  unsupported/unknown RM type" for a type it does not know (`FOO`,
+  `observation`, `OBSERVATIONx`, `OBSERVATION-x`, and the abstract or
+  demographic classes `ENTRY`, `CARE_ENTRY`, `EVENT`, `PERSON`, `PARTY`,
+  `ITEM_STRUCTURE`, `VERSION`, ...). The types it knows were found by
+  sending every class of the openEHR RM: the list is
+  `ehr_strata.retrieval.aql_library.RM_TYPES`, the accepted and refused
+  values `tests/support/archetype_values.py`, both checked against EHRbase
+  by `tests/integration/test_flat_aql.py`. The empty string is also 400.
 - RM `links`: `SELECT o/links` and `o/links/target/value` work for an ENTRY
   and for the composition. Each link is a row of its own: an entry with two
   links gives two rows, an entry without links one row with `null`. This is

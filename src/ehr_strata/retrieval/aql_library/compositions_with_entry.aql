@@ -1,4 +1,4 @@
-SELECT DISTINCT c/uid/value AS uid, v/commit_audit/time_committed AS committed, c AS composition
+SELECT DISTINCT e/ehr_id/value AS ehr_id, c/uid/value AS uid, v/commit_audit/time_committed AS committed, c AS composition
 FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c CONTAINS ENTRY en
 WHERE e/ehr_id/value = $ehr_id AND en/archetype_node_id = $archetype_id
 ORDER BY v/commit_audit/time_committed ASC, c/uid/value ASC
