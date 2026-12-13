@@ -28,3 +28,4 @@ by the issue that pins the version.
 | 0018 | CI integration job: image pulls without an account (Docker Hub, then `mirror.gcr.io` by digest), containerd image store on the runner, no image cache, `actions/upload-artifact` v7.0.2 | Proposed |
 | 0019 | Clinician overrides: a YAML file under version control, keyed on versioned object ID and entry path, duplicates refused, never out of Tier 2; ITEM_TAG deferred | Proposed |
 | 0020 | Link source contract: pure sources over the records they are given, edges only between assigned records, both directions for symmetric types, hereditary edges in Tier 2, nothing of Tier 2 in other edges | Proposed |
+| 0021 | Flattener: AQL entry paths with name predicates and `#n` ordinals, `record_id` encoding, data value mapping, date completion, entry times, qualifier sources as data (`extraction.yaml`), diagnostics instead of exceptions | Proposed |
