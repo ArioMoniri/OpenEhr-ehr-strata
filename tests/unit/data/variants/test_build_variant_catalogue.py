@@ -14,6 +14,7 @@ import csv
 import gzip
 import importlib
 import importlib.util
+import io
 import json
 import sys
 from pathlib import Path
@@ -256,19 +257,26 @@ def script() -> ModuleType:
     return module
 
 
-@pytest.fixture
-def sources(tmp_path: Path) -> dict[str, Path]:
-    clinvar = tmp_path / "variant_summary.txt.gz"
+def write_sources(
+    directory: Path, clinvar_lines: list[str], gencc_records: list[list[str]]
+) -> dict[str, Path]:
+    directory.mkdir(parents=True, exist_ok=True)
+    clinvar = directory / "variant_summary.txt.gz"
     with gzip.open(clinvar, "wb") as handle:
-        handle.write(("\n".join([CLINVAR_HEADER, *CLINVAR_LINES]) + "\n").encode("utf-8"))
-    gencc = tmp_path / "gencc-submissions.tsv"
+        handle.write(("\n".join([CLINVAR_HEADER, *clinvar_lines]) + "\n").encode("utf-8"))
+    gencc = directory / "gencc-submissions.tsv"
     with gencc.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
         writer.writerow(GENCC_HEADER)
-        writer.writerows(GENCC_RECORDS)
-    config = tmp_path / "variant_selection.toml"
+        writer.writerows(gencc_records)
+    config = directory / "variant_selection.toml"
     config.write_text(CONFIG, encoding="utf-8")
     return {"clinvar": clinvar, "gencc": gencc, "config": config}
+
+
+@pytest.fixture
+def sources(tmp_path: Path) -> dict[str, Path]:
+    return write_sources(tmp_path, CLINVAR_LINES, GENCC_RECORDS)
 
 
 def build(script: ModuleType, sources: dict[str, Path], out: Path, **kwargs: Any) -> Any:
@@ -630,4 +638,345 @@ def test_verification_reports_a_source_line_that_is_gone(
     kept = [line for line in CLINVAR_LINES if line != clinvar_line(9)]
     other.write_text("\n".join([CLINVAR_HEADER, *kept]) + "\n", encoding="utf-8")
     problems = verify(script, {**sources, "clinvar": other}, out)
-    assert any("9" in problem for problem in problems)
+    assert "VariationID 9: its source line is not in the ClinVar file" in problems
+    assert not any(problem.startswith("VariationID 10:") for problem in problems)
+
+
+def test_edge_whitespace_and_unusual_characters_are_kept(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    name = " SYNTHETIC name with edge spaces "
+    phenotypes = "SYNTHETIC condition\u00a0with a no-break space and a line separator\u2028 "
+    title = " SYNTHETIC disease with edge spaces "
+    sources = write_sources(
+        tmp_path / "sources",
+        [clinvar_line(9, Name=name, PhenotypeList=phenotypes)],
+        [
+            gencc_record(
+                "SGC-999001", "GENE1", "MONDO:9990001", "Autosomal dominant", disease_title=title
+            )
+        ],
+    )
+    out = tmp_path / "out"
+    build(script, sources, out)
+    (variant,) = load(out)
+    assert variant.name == name
+    assert variant.phenotype_list == phenotypes
+    (condition,) = load_conditions(out)
+    assert condition.disease_title == title
+    assert verify(script, sources, out) == []
+
+
+# --- Verification: each check on its own -----------------------------------
+
+
+def rewrite_keeping_the_hashes_consistent(
+    out: Path, file_name: str, variation_id: int, column: str, value: str
+) -> None:
+    """Change one value and update every recorded hash of the files themselves.
+
+    Afterwards the catalogue, the table and the provenance record agree with
+    each other, so only a comparison with the source files can find the change.
+    """
+    import hashlib
+
+    catalogue = importlib.import_module("ehr_strata.data.variants.catalogue")
+    path = out / file_name
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    position = rows[0].index(column)
+    changed = 0
+    for row in rows[1:]:
+        if row[0] == str(variation_id):
+            row[position] = value
+            changed += 1
+    assert changed == 1, "the helper changes exactly one row"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle, lineterminator="\n").writerows(rows)
+
+    provenance_path = out / "variant_catalogue.provenance.json"
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    section = "catalogue" if file_name == "variant_catalogue.csv" else "conditions"
+    provenance[section]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    variants = catalogue.load_catalogue(out / "variant_catalogue.csv")
+    for variant, record in zip(variants, provenance["rows"], strict=True):
+        record["catalogue_row_sha256"] = catalogue.row_sha256(variant)
+    provenance_path.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("variation_id", "column", "source", "value"),
+    [
+        (92, "name", "Name", "SYNTHETIC_NM_9999.1(GENE9):c.92A>T"),
+        (92, "rcv_accessions", "RCVaccession", "RCV999000093"),
+        (92, "allele_id", "AlleleID", "990092"[::-1]),
+        (21, "clinical_significance", "ClinicalSignificance", "Pathogenic/Likely pathogenic"),
+        (21, "review_status", "ReviewStatus", STRONG_REVIEW),
+        (21, "phenotype_list", "PhenotypeList", "SYNTHETIC condition 2"),
+        (31, "start", "Start", "1"),
+        (31, "reference_allele_vcf", "ReferenceAlleleVCF", "C"),
+        (31, "name", "Name", "SYNTHETIC_NM_9993.1(GENE3):c.31A>G "),
+    ],
+)
+def test_a_copied_value_is_compared_with_its_source_field(
+    script: ModuleType,
+    sources: dict[str, Path],
+    tmp_path: Path,
+    variation_id: int,
+    column: str,
+    source: str,
+    value: str,
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    rewrite_keeping_the_hashes_consistent(out, "variant_catalogue.csv", variation_id, column, value)
+    problems = verify(script, sources, out)
+    if column == "allele_id":
+        # The line is still found by its hash; the value is what differs.
+        assert f"VariationID 92: {column} is not the {source} value of its source line" in problems
+    else:
+        assert problems == [
+            f"VariationID {variation_id}: {column} is not the {source} value of its source line"
+        ]
+
+
+@pytest.mark.parametrize(
+    ("column", "source", "value"),
+    [
+        ("moi_title", "moi_title", "Autosomal dominant"),
+        ("disease_title", "disease_title", "SYNTHETIC disease 9990022 "),
+        ("submitter_title", "submitter_title", "SYNTHETIC submitter 9"),
+        ("classification_title", "classification_title", "Strong"),
+        ("version_number", "version_number", "2"),
+    ],
+)
+def test_a_condition_value_is_compared_with_its_gencc_field(
+    script: ModuleType,
+    sources: dict[str, Path],
+    tmp_path: Path,
+    column: str,
+    source: str,
+    value: str,
+) -> None:
+    # Variant 31 has no condition rows, so use a build with one row for 21.
+    kept = [record for record in GENCC_RECORDS if record[0] != "SGC-999005"]
+    sources = write_sources(tmp_path / "one", CLINVAR_LINES, kept)
+    out = tmp_path / "out"
+    build(script, sources, out)
+    rewrite_keeping_the_hashes_consistent(out, "variant_conditions.csv", 21, column, value)
+    problems = verify(script, sources, out)
+    expected = (
+        f"VariationID 21, condition row SGC-999004: {column} is not the {source} "
+        "value of its record"
+    )
+    assert expected in problems
+    others = [p for p in problems if p != expected]
+    # Changing the mode also changes what the summary column should say.
+    assert all("inheritance columns" in p for p in others)
+    assert bool(others) == (column == "moi_title")
+
+
+def test_a_file_changed_after_the_build_is_reported_by_its_checksum(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    for name in ("variant_catalogue.csv", "variant_conditions.csv"):
+        path = out / name
+        original = path.read_bytes()
+        # Same rows for every reader, different bytes.
+        path.write_bytes(original.replace(b"\n", b"\r\n"))
+        problems = verify(script, sources, out)
+        assert len(problems) == 1 and name in problems[0] and "SHA-256" in problems[0]
+        path.write_bytes(original)
+    assert verify(script, sources, out) == []
+
+
+def test_verification_reports_a_source_file_of_another_release(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    # The same lines in a file with other bytes: every row still matches.
+    plain = tmp_path / "variant_summary.txt"
+    plain.write_bytes(gzip.decompress(sources["clinvar"].read_bytes()))
+    problems = verify(script, {**sources, "clinvar": plain}, out)
+    assert len(problems) == 1
+    assert "ClinVar" in problems[0] and "SHA-256" in problems[0]
+
+    longer = tmp_path / "gencc-longer.tsv"
+    extra = "\t".join(gencc_record("SGC-999099", "GENE8", "MONDO:9990088", "X-linked"))
+    longer.write_text(sources["gencc"].read_text(encoding="utf-8") + extra + "\n", "utf-8")
+    problems = verify(script, {**sources, "gencc": longer}, out)
+    assert len(problems) == 1
+    assert "GenCC" in problems[0] and "SHA-256" in problems[0]
+
+
+def test_verification_reports_a_source_file_that_is_absent(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    for name in ("clinvar", "gencc"):
+        problems = verify(script, {**sources, name: tmp_path / "absent"}, out)
+        assert len(problems) == 1 and "does not exist" in problems[0]
+    problems = script.verify_against_sources(
+        catalogue_path=out / "variant_catalogue.csv",
+        conditions_path=out / "variant_conditions.csv",
+        provenance_path=out / "variant_catalogue.provenance.json",
+        clinvar_path=sources["clinvar"],
+        gencc_path=None,
+    )
+    assert len(problems) == 1 and "GenCC" in problems[0]
+
+
+# --- Download --------------------------------------------------------------
+
+DOWNLOAD_CONFIG = CONFIG.replace(
+    'url = "https://synthetic.invalid/variant_summary.txt.gz"',
+    'url = "https://synthetic.invalid/variant_summary.txt.gz"\n'
+    'md5_url = "https://synthetic.invalid/variant_summary.txt.gz.md5"',
+)
+CLINVAR_BODY = b"SYNTHETIC clinvar bytes " * 100_000
+GENCC_BODY = b"SYNTHETIC gencc bytes"
+
+
+class FakeResponse(io.BytesIO):
+    """Stands in for the object ``urlopen`` returns."""
+
+    def __init__(self, body: bytes, headers: dict[str, str], fail_after: int | None) -> None:
+        super().__init__(body)
+        self.headers = headers
+        self._fail_after = fail_after
+
+    def read(self, size: int | None = -1) -> bytes:
+        if self._fail_after is not None and self.tell() >= self._fail_after:
+            raise OSError("SYNTHETIC connection reset")
+        return super().read(size)
+
+
+class FakeServer:
+    """Answers the three download URLs without any network."""
+
+    def __init__(self, md5: str, fail_after: int | None = None) -> None:
+        self.md5 = md5
+        self.fail_after = fail_after
+        self.requested: list[str] = []
+
+    def urlopen(self, request: Any, timeout: float | None = None) -> FakeResponse:
+        url = request.full_url
+        self.requested.append(url)
+        if url.endswith(".md5"):
+            body = f"{self.md5}  /synthetic/variant_summary.txt.gz\n".encode("ascii")
+            return FakeResponse(body, {}, None)
+        if url.endswith("variant_summary.txt.gz"):
+            headers = {"Last-Modified": "SYNTHETIC clinvar date"}
+            return FakeResponse(CLINVAR_BODY, headers, self.fail_after)
+        headers = {"Last-Modified": "SYNTHETIC gencc date", "ETag": '"synthetic-etag"'}
+        return FakeResponse(GENCC_BODY, headers, None)
+
+
+@pytest.fixture
+def download_config(script: ModuleType, tmp_path: Path) -> Any:
+    path = tmp_path / "download.toml"
+    path.write_text(DOWNLOAD_CONFIG, encoding="utf-8")
+    return script.load_selection_config(path)
+
+
+def files_under(directory: Path) -> list[str]:
+    return sorted(p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file())
+
+
+def test_download_checks_the_published_md5_and_records_the_dates(
+    script: ModuleType, download_config: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    server = FakeServer(hashlib.md5(CLINVAR_BODY, usedforsecurity=False).hexdigest())
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    clinvar, gencc = script.download_sources(download_config, tmp_path / "dl")
+    assert clinvar.read_bytes() == CLINVAR_BODY
+    assert gencc.read_bytes() == GENCC_BODY
+    assert files_under(tmp_path / "dl") == [
+        "clinvar/variant_summary.txt.gz",
+        "clinvar/variant_summary.txt.gz.meta.json",
+        "gencc/gencc-submissions.tsv",
+        "gencc/gencc-submissions.tsv.meta.json",
+    ]
+    metadata = json.loads((clinvar.parent / (clinvar.name + ".meta.json")).read_text("utf-8"))
+    assert metadata["last_modified"] == "SYNTHETIC clinvar date"
+    assert metadata["md5_published"] == server.md5
+    assert metadata["retrieved_at"].endswith("Z")
+    metadata = json.loads((gencc.parent / (gencc.name + ".meta.json")).read_text("utf-8"))
+    assert metadata == {
+        "last_modified": "SYNTHETIC gencc date",
+        "retrieved_at": metadata["retrieved_at"],
+        "etag": "synthetic-etag",
+    }
+
+
+def test_download_with_a_wrong_md5_leaves_no_file_behind(
+    script: ModuleType, download_config: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = FakeServer("0" * 32)
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    with pytest.raises(ValueError, match="MD5"):
+        script.download_sources(download_config, tmp_path / "dl")
+    assert files_under(tmp_path / "dl") == []
+    # The build must not go on to fetch the second source.
+    assert not any("gencc" in url for url in server.requested)
+
+
+def test_an_interrupted_download_leaves_no_file_behind(
+    script: ModuleType, download_config: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = FakeServer("0" * 32, fail_after=1 << 20)
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    with pytest.raises(OSError, match="SYNTHETIC connection reset"):
+        script.download_sources(download_config, tmp_path / "dl")
+    assert files_under(tmp_path / "dl") == []
+
+
+def test_download_keeps_an_earlier_file_when_the_new_one_fails(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = tmp_path / "dl" / "file.bin"
+    destination.parent.mkdir()
+    destination.write_bytes(b"earlier")
+    server = FakeServer("0" * 32, fail_after=1 << 20)
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    with pytest.raises(OSError, match="SYNTHETIC connection reset"):
+        script.download("https://synthetic.invalid/variant_summary.txt.gz", destination)
+    assert destination.read_bytes() == b"earlier"
+    assert files_under(tmp_path / "dl") == ["file.bin"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://synthetic.invalid/variant_summary.txt.gz",
+        "ftp://synthetic.invalid/variant_summary.txt.gz",
+        "file:///etc/hostname",
+    ],
+)
+def test_download_requires_https(
+    script: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    server = FakeServer("0" * 32)
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    with pytest.raises(ValueError, match="https"):
+        script.download(url, tmp_path / "file.bin")
+    assert server.requested == []
+    assert files_under(tmp_path) == []
+
+
+def test_download_into_the_repository_is_refused(
+    script: ModuleType, download_config: Any, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = FakeServer("0" * 32)
+    monkeypatch.setattr(script.urllib.request, "urlopen", server.urlopen)
+    for directory in (repo_root / "data" / "downloads-refused", repo_root):
+        with pytest.raises(ValueError, match="repository"):
+            script.download_sources(download_config, directory)
+    assert server.requested == []
+    assert not (repo_root / "data" / "downloads-refused").exists()
