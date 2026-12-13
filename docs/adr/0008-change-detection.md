@@ -290,3 +290,40 @@ Departures from the decision above and known costs:
   `iter_records` returns full records and vectors; for a large index a store
   method that lists only (versioned object ID, version UID) per composition
   would be cheaper. That is a contract addition for a later ADR.
+
+## Amendment (issue #31): edges in the cycle
+
+`run_cycle(edges=...)` takes an async hook, given a set of EHR IDs, that
+writes their edges; `ehr_strata.links.builder.run_linked_cycle` passes the
+link builder (ADR-0020 amendment for #31). Settled here:
+
+- **Order.** Records first, then edges, then the watermark. The hook is
+  awaited once per cycle, after every record write and removal and before
+  the watermark is computed and written, with the EHRs of the change window
+  and every EHR the cycle read, wrote or deleted (`CycleReport.linked_ehrs`).
+  An EHR whose composition failed is in that set, so its edges are
+  recomputed from what is left of it.
+- **The guarantee across a crash (rule 1 and rule 6).** An edge row of
+  tiers (a, b) exists only while its source record is stored in tier a and
+  its destination in tier b: the store's trigger removes the rows of a record
+  when it leaves a tier, in the same transaction (ADR-0017). So at every
+  point of a cycle no edge leads to or from a record in a tier its stored
+  version is not in, a withdrawn or deleted record has no edge, and while a
+  failing composition holds the watermark no edge points at its withdrawn
+  records. A crash between the record writes and the edge writes leaves
+  edges that are stale (the evidence of the earlier version, or rows missing
+  for a tier a record newly joined), never wider. The watermark is not
+  written then, so the next cycle reads the same window, hands the same
+  EHRs over, and writes the edges a clean ingestion writes. Tested at every
+  write position on the fakes (`tests/unit/links/test_builder.py`), by a
+  property test over sequences with crashes
+  (`tests/property/test_link_rebuild_properties.py`), and with a lost
+  connection on the stack (`tests/integration/test_link_builder.py`).
+- **Directory-only changes are not detected.** The seam above left them to
+  #31. EHRbase 2.40.0 answers `CONTAINS FOLDER` in AQL with 400 ("Not
+  implemented: CONTAINS FOLDER is an experimental feature and currently
+  disabled"), so no change query sees directory versions; a rebuild repairs
+  them. Still open.
+- **Logging.** `run_linked_cycle` raises `httpx2` to `WARNING` and
+  `httpcore2` to `INFO` when they are lower, the setting the bullet on the
+  client's loggers asks of whoever wires the worker.

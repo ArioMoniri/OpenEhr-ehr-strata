@@ -326,3 +326,10 @@ Keep a Changelog; the project has not made a release yet.
   The resolver does no tier filtering and also returns entries without a
   record; callers check tier and scope first. Ordinals have at most 18 digits.
   Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).
+- The link builder (`ehr_strata.links.builder`): every link source runs in the
+  ingestion cycle (`run_linked_cycle`), after the record writes and before the
+  watermark, with its settings as data (`LinkConfig`); edges into Tier 2 are
+  stored with Tier 2, relative links are closed by default, and refused edges
+  (blank evidence among them) are counted and reported. The asyncpg store gains
+  `iter_edges`; golden edge tests on synthetic patients. Recorded in amendments
+  to ADR-0008, ADR-0017 and ADR-0020 (#31).
