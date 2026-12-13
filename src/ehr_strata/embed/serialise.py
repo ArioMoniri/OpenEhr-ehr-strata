@@ -68,12 +68,28 @@ def format_number(value: float) -> str:
     differ from the stored magnitude beyond the twelfth digit; comparisons
     use the magnitude, never this text.
 
+    Two consequences of the rule:
+
+    * an integer is treated like any other number, so one above ``2**53``
+      (or any with more than 12 digits) is rounded: ``2**53 + 1`` is written
+      ``9007199254740000``;
+    * because there is never an exponent, an extreme magnitude gives a long
+      token: ``1e300`` has 301 digits and ``1e-300`` has 300 zeros after the
+      decimal point. ``serialise`` bounds the whole text, not this token.
+
     Raises:
-        ValueError: if ``value`` is NaN or an infinity.
+        ValueError: if ``value`` is NaN, an infinity, or an integer too large
+            to be a float.
     """
-    if not math.isfinite(value):
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(
+            "only a finite number can be formatted; this integer is too large"
+        ) from None
+    if not math.isfinite(number):
         raise ValueError(f"only a finite number can be formatted, not {value!r}")
-    rounded = float(f"{value:.{_SIGNIFICANT_DIGITS}g}")
+    rounded = float(f"{number:.{_SIGNIFICANT_DIGITS}g}")
     if rounded == 0.0:
         return "0"
     # repr() is the shortest string that reads back as the same float; going
@@ -95,16 +111,17 @@ def _label(coded: Coded) -> str:
     return display or f"{_clean(coded.terminology)}:{_clean(coded.code)}"
 
 
-def _parts(record: CanonicalRecord) -> list[str]:
-    parts: list[str] = [_clean(record.name)]
+def _parts(record: CanonicalRecord) -> list[tuple[str, bool]]:
+    """Return the parts of the text, each with whether it must stay whole."""
+    parts: list[tuple[str, bool]] = [(_clean(record.name), False)]
 
     if record.relationship is not None:
-        parts.append(f"relative: {_label(record.relationship)}")
+        parts.append((f"relative: {_label(record.relationship)}", False))
     elif record.subject_is_relative:
-        parts.append("relative")
+        parts.append(("relative", False))
 
     if record.entry_time is not None:
-        parts.append(record.entry_time.date().isoformat())
+        parts.append((record.entry_time.date().isoformat(), False))
 
     labels_written: set[str] = set()
 
@@ -112,7 +129,7 @@ def _parts(record: CanonicalRecord) -> list[str]:
         label = _label(coded)
         if label not in labels_written:
             labels_written.add(label)
-            parts.append(label)
+            parts.append((label, False))
 
     for coded in record.codes:
         add_label(coded)
@@ -121,30 +138,47 @@ def _parts(record: CanonicalRecord) -> list[str]:
         if quantity.code is not None:
             add_label(quantity.code)
         words = (_clean(quantity.name), format_number(quantity.magnitude), _clean(quantity.units))
-        parts.append(" ".join(word for word in words if word))
+        # A value without its unit, or a unit without its value, is worse
+        # than neither: the quantity is kept or dropped as a whole.
+        parts.append((" ".join(word for word in words if word), True))
 
     for name, value in record.text_items:
         name, value = _clean(name), _clean(value)
         if value:
-            parts.append(f"{name}: {value}" if name else value)
+            parts.append((f"{name}: {value}" if name else value, False))
 
-    return [part for part in parts if part]
+    return [(text, whole) for text, whole in parts if text]
 
 
-def _truncate(text: str, max_chars: int) -> str:
-    """Cut ``text`` to ``max_chars`` at a token boundary and flag the cut."""
+def _units(parts: list[tuple[str, bool]]) -> list[str]:
+    """Split the parts into the pieces truncation may keep or drop.
+
+    A piece is one token, or a whole quantity. The separator after a part
+    belongs to its last piece. Joining the pieces with spaces gives the text.
+    """
+    units: list[str] = []
+    for index, (text, whole) in enumerate(parts):
+        pieces = [text] if whole else text.split(" ")
+        if index < len(parts) - 1:
+            pieces[-1] += SEPARATOR.rstrip()
+        units.extend(pieces)
+    return units
+
+
+def _truncate(units: list[str], max_chars: int) -> str:
+    """Join ``units``, dropping trailing ones and flagging it if they do not fit."""
+    text = " ".join(units)
     if len(text) <= max_chars:
         return text
-    tokens = text.split(" ")
     kept = 0
-    # Room taken by the tokens kept so far, one space each, and the suffix.
-    # The loop ends before the tokens run out: if all of them fitted next to
+    # Room taken by the units kept so far, one space each, and the suffix.
+    # The loop ends before the units run out: if all of them fitted next to
     # the suffix, the text would have been short enough above.
     used = len(TRUNCATION_SUFFIX)
-    while used + len(tokens[kept]) + 1 <= max_chars:
-        used += len(tokens[kept]) + 1
+    while used + len(units[kept]) + 1 <= max_chars:
+        used += len(units[kept]) + 1
         kept += 1
-    return " ".join([*tokens[:kept], TRUNCATION_SUFFIX])
+    return " ".join([*units[:kept], TRUNCATION_SUFFIX])
 
 
 def serialise(record: CanonicalRecord, *, max_chars: int = DEFAULT_MAX_CHARS) -> str:
@@ -152,11 +186,15 @@ def serialise(record: CanonicalRecord, *, max_chars: int = DEFAULT_MAX_CHARS) ->
 
     The module docstring describes the form. The text is never longer than
     ``max_chars``, and it is empty only for a record whose name is blank and
-    which has nothing else to write. A text that would be longer is cut after
-    the last whole token (tokens are separated by spaces) that leaves room
-    for ``TRUNCATION_SUFFIX``, which is then appended as the last token; a
-    token is never cut in two. If not even the first token fits, the text is
-    the suffix alone.
+    which has nothing else to write.
+
+    A text that would be longer is cut and ``TRUNCATION_SUFFIX`` is appended
+    as its last token. The cut falls between tokens (tokens are separated by
+    spaces), never inside one, and never inside a quantity: ``name value
+    units`` is kept whole or dropped whole, so a value is not left without
+    its unit. As many leading tokens and quantities are kept as fit together
+    with the suffix. If not even the first one fits, the text is the suffix
+    alone.
 
     Args:
         record: the record to write.
@@ -170,4 +208,4 @@ def serialise(record: CanonicalRecord, *, max_chars: int = DEFAULT_MAX_CHARS) ->
             f"max_chars must be at least {len(TRUNCATION_SUFFIX)} "
             f"(the length of {TRUNCATION_SUFFIX!r}), not {max_chars}"
         )
-    return _truncate(SEPARATOR.join(_parts(record)), max_chars)
+    return _truncate(_units(_parts(record)), max_chars)

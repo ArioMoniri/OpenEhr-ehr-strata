@@ -488,9 +488,9 @@ def test_truncation_does_not_separate_a_value_from_its_unit() -> None:
         body = text.removesuffix(TRUNCATION_SUFFIX).rstrip()
         assert body in ("", "Entry;", "Entry; Systolic 128 mm[Hg];", full), (max_chars, text)
     # One character short of the whole text: the second quantity goes as a
-    # whole, although "Body mass index 31.4" would still fit.
+    # whole, although a cut between tokens could have kept "Body mass".
     assert serialise(rec, max_chars=len(full) - 1) == cut_after_first
-    assert len(cut_after_first + " Body mass index 31.4") <= len(full) - 1
+    assert len("Entry; Systolic 128 mm[Hg]; Body mass [truncated]") <= len(full) - 1
     assert second not in serialise(rec, max_chars=len(full) - 1)
     # The first quantity fits exactly, with the flag, at this limit and not
     # one character below it.
