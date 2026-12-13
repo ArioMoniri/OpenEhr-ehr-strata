@@ -17,10 +17,22 @@ A small curated catalogue of variant definitions with gene, HGVS, classification
 - [ ] It includes at least one pharmacogenomic variant relevant to a common drug, for the 'inherited risk relevant to a current drug' fixture.
 
 ## Files owned
+- `src/ehr_strata/data/__init__.py`
+- `src/ehr_strata/data/variants/__init__.py`
 - `src/ehr_strata/data/variants/catalogue.py`
+- `src/ehr_strata/data/variants/variant_catalogue.csv` (copy of the file in `data/`, shipped in the package)
+- `src/ehr_strata/data/variants/variant_conditions.csv` (likewise)
 - `scripts/build_variant_catalogue.py`
+- `config/variant_selection.toml`
 - `data/variant_catalogue.csv`
+- `data/variant_conditions.csv`
+- `data/variant_catalogue.provenance.json`
 - `tests/unit/data/variants/`
+
+Also touched: `data/SOURCES.md` and `NOTICE` (ClinVar and GenCC entries),
+`Makefile` (`verify-catalogue`, `source_data` left out of `make test`),
+`pyproject.toml` (the `source_data` marker), `tests/unit/test_packaging.py`
+(the marker in the expected set) and `CHANGELOG.md`.
 
 ## Note
 Needs network access to an NCBI mirror; the AWS Open Data copy is tried first.

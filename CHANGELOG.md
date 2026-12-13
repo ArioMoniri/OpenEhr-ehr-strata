@@ -26,7 +26,12 @@ Keep a Changelog; the project has not made a release yet.
   (`rules/tier_model.schema.json`), `validate_rule_document` and
   `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
 - Variant catalogue: 43 variant definitions selected from ClinVar by
-  `config/variant_selection.toml`, with the mode of inheritance joined from
-  GenCC, a typed loader (`ehr_strata.data.variants.load_catalogue`), the build
-  script `scripts/build_variant_catalogue.py` and a provenance record with the
-  checksum of every source line (#11).
+  `config/variant_selection.toml` (`data/variant_catalogue.csv`) and, for each
+  condition of a disease variant, its mode of inheritance from GenCC
+  (`data/variant_conditions.csv`, 170 rows). Typed loaders
+  `ehr_strata.data.variants.load_catalogue` and `load_conditions`, the build
+  script `scripts/build_variant_catalogue.py`, and a provenance record with
+  the checksum of every source line and record. `make verify-catalogue
+  CLINVAR=<file> GENCC=<file>` checks the committed files against the
+  downloaded sources (new pytest marker `source_data`, excluded from
+  `make test`) (#11).

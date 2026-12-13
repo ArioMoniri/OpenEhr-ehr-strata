@@ -20,9 +20,13 @@ sequenced individual's genome.
 ## Variant catalogue sources (issue 11)
 
 `scripts/build_variant_catalogue.py` downloads both files, builds
-`data/variant_catalogue.csv` from them and writes the same facts, plus the
-SHA-256 of the source line behind every row, to
+`data/variant_catalogue.csv` (43 variants, from ClinVar) and
+`data/variant_conditions.csv` (170 rows, from GenCC: the mode of inheritance
+of each condition of a variant) and writes the same facts, plus the SHA-256
+of the source line or record behind every row, to
 `data/variant_catalogue.provenance.json`. The source files are not committed.
+`make verify-catalogue CLINVAR=<file> GENCC=<file>` checks the committed files
+against the two downloads and fails if either is absent or is another release.
 Both hold records about variants, genes and conditions only; neither holds
 data about an individual.
 
@@ -69,11 +73,22 @@ data about an individual.
   > However, it is requested that in any subsequent use of this work, NLM be
   > given appropriate acknowledgment.
 
-  The same section names OMIM among resources with material "that may be
-  protected by U.S. and foreign copyright laws". The catalogue copies
-  ClinVar's `PhenotypeIDS` and `PhenotypeList` unchanged, and these include
-  OMIM numbers as cross-references and some condition names in OMIM's style.
-  No OMIM file is used.
+- OMIM content inside ClinVar. The same section of the policy page names
+  OMIM among resources with material "that may be protected by U.S. and
+  foreign copyright laws", and says that those "reproducing, redistributing,
+  or making commercial use of this information are expected to adhere to the
+  terms and conditions asserted by the copyright holder". OMIM is a trademark
+  of Johns Hopkins University and its content has its own terms of use.
+  ClinVar's `PhenotypeIDS` and `PhenotypeList` fields contain OMIM numbers as
+  cross-references and some condition titles in OMIM's style (for example
+  titles in capitals). The catalogue copies these two ClinVar fields verbatim
+  into `phenotype_ids` and `phenotype_list`, so that every row can be checked
+  against its source line; no OMIM file is downloaded or used. The generator
+  must not take condition identifiers or names from these two columns. It
+  takes them from `data/variant_conditions.csv`, which holds MONDO
+  identifiers and GenCC's titles (CC0). GenCC states on its download page
+  that "Due to licensing restrictions, a GenCC download does not include OMIM
+  data."
 - Not read: the ClinVar page on maintenance and use,
   https://www.ncbi.nlm.nih.gov/clinvar/docs/maintenance_use/, answered with a
   browser check (reCAPTCHA) instead of its text on 2026-12-13. The wording
@@ -97,8 +112,26 @@ data about an individual.
   > attribution to GenCC and the contributing sources whenever possible and
   > appropriate.
 
-- Attribution: the mode of inheritance in the catalogue was obtained from the
-  Gene Curation Coalition (www.thegencc.org) on 2026-12-13 and comes from 74
-  submissions by these organisations: Ambry Genetics, ClinGen, G2P, Genomics
-  England PanelApp, Labcorp Genetics (formerly Invitae), Laboratory for
-  Molecular Medicine, Myriad Women's Health, Natera, PanelApp Australia.
+  The same page, under "Citing the GenCC":
+
+  > To cite a specific content on our website, please use the following
+  > format:
+  >
+  > The Gene Curation Coalition. URL [date accessed].
+
+  It also points to the GenCC flagship manuscript in Genetics in Medicine:
+  https://www.gimjournal.org/article/S1098-3600(22)00746-8/fulltext
+- Citation, in the format asked for: The Gene Curation Coalition.
+  https://thegencc.org/download/action/submissions-export-tsv?format=new
+  [accessed 2026-12-13].
+- Attribution, following the page's example statement: the curated content in
+  `data/variant_conditions.csv` was obtained from the Gene Curation Coalition
+  (www.thegencc.org) on 2026-12-13 and includes contributions from the
+  following organisations: Ambry Genetics, ClinGen, G2P, Genomics England
+  PanelApp, Labcorp Genetics (formerly Invitae), Laboratory for Molecular
+  Medicine, Myriad Women's Health, Natera, PanelApp Australia (70 submissions,
+  classified Definitive or Strong). The submitter of every row is in its
+  `submitter_title` column.
+- Not joined: drug-response rows. GenCC curates gene-disease relationships, so
+  the pharmacogenomic rule sets `join_inheritance = false` and those rows have
+  no mode of inheritance.
