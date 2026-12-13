@@ -58,7 +58,7 @@ jobs:
       - name: Docker and Compose versions
         run: docker version && docker compose version && docker info --format 'storage driver {{.Driver}} {{.DriverStatus}}'
       - name: Pull the images (Docker Hub, then the mirror, by digest)
-        run: uv run --frozen python scripts/pull_images.py
+        run: uv run --frozen python scripts/pull_images.py --mirror-first
       - run: make up
       - run: make test-int
       - name: Container state
