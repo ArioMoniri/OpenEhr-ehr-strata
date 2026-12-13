@@ -75,5 +75,7 @@ Keep a Changelog; the project has not made a release yet.
   any rule file that loads. `rules/tier_model.yaml` is now version 0.2: it
   uses the new list and predicate and covers every version and
   specialisation of the family history archetype and the variant result
-  cluster. Amendments to ADR-0015 and ADR-0016; SPEC sections 6 and 7
-  updated (#69).
+  cluster. A property test checks the implication and exclusion behind the
+  Tier 2 check against what the conditions mean, over records whose
+  archetype IDs sit on the edges of the patterns. Amendments to ADR-0015 and
+  ADR-0016; SPEC sections 6 and 7 updated (#69).

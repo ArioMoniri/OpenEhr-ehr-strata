@@ -338,16 +338,22 @@ A specialised archetype's ID is written `<parent concept>-<own concept>`, with
 the parent's RM type: verified against the CKM mirror at commit `1801d13` on
 2026-12-13 (a treeless clone of `github.com/openEHR/CKM-mirror`, files read
 with `git show`). Of its 691 `.adl` files (661 under `local/archetypes`, 30
-under `remote/`; there are no ADL 2 `.adls` files), 92 have a `-` in the
-concept, and every one of the 92 has a `specialise` section naming a parent
+under `remote/`; there are no ADL 2 `.adls` files), 94 have a `-` in the
+concept, and every one of the 94 has a `specialise` section naming a parent
 whose concept is its own less the last `-` part and whose RM type is its own;
 for example `openEHR-EHR-OBSERVATION.fluid_output-blood.v0` specialises
 `openEHR-EHR-OBSERVATION.fluid_output.v1`, and
 `openEHR-EHR-CLUSTER.imaging_exam-lesion-adnexal_mass.v0` specialises
-`openEHR-EHR-CLUSTER.imaging_exam-lesion.v0`. The mirror holds one version of
-each hereditary archetype, `EVALUATION.family_history.v2` and
-`CLUSTER.genomic_variant_result.v1`, and no specialisation of either; the IDs
-of other versions and specialisations in the tests are made up and say so.
+`openEHR-EHR-CLUSTER.imaging_exam-lesion.v0`. The count was made on the
+archetype ID declared in each file (it equals the file name in all 691), with
+the concept taken as the text between the first `.` and the final `.v<n>`, in
+any letter case and for `openEHR-DEMOGRAPHIC` archetypes as well as
+`openEHR-EHR` ones; two of the 94 have capitals, `OBSERVATION.das28-CRP.v0`
+and `OBSERVATION.fact_g-Hep.v0` (an earlier count of 92 missed them). The
+mirror holds one version of each hereditary archetype,
+`EVALUATION.family_history.v2` and `CLUSTER.genomic_variant_result.v1`, and
+no specialisation of either; the IDs of other versions and specialisations in
+the tests are made up and say so.
 
 `family_history.v*` matches every version (the `*` matches dots too, so a
 three-part version would also match; none is in the mirror) but no
@@ -361,8 +367,13 @@ The mirror also has nine further variant clusters, from
 `CLUSTER.genomic_conversion_variant.v1` to
 `CLUSTER.genomic_substitution_variant.v1`. ADR-0005 does not use them and the
 rules do not name them; an entry that contained one of them without a
-`genomic_variant_result` would not be in Tier 2. Whether it should is left
-for clinical review.
+`genomic_variant_result` would not be in Tier 2. The same holds for
+`openEHR-EHR-OBSERVATION.family_history_screening_questionnaire.v1`, also in
+the mirror: no Tier 2 pattern matches it (its RM type is OBSERVATION and its
+concept is not `family_history`), and it is not in `known_archetypes`, so
+an entry of it whose subject is the patient is an unknown archetype: Tier 0
+under `UNKNOWN-ARCHETYPE-RECENT` when recent, otherwise reported. Whether
+these should be in Tier 2 is left for clinical review.
 
 ### Rule file 0.2
 - `version: "0.2"`.

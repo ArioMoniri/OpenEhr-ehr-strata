@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from tier_factory import (
     ACTIVE,
@@ -27,9 +27,11 @@ from tier_factory import (
     AS_OF,
     BLOOD_PRESSURE,
     FAMILY_HISTORY,
+    FAMILY_HISTORY_OTHER_VERSIONS,
     FAMILY_HISTORY_SPECIALISED,
     INACTIVE,
     LAB_RESULT,
+    MEDICATION_ACTION,
     OLD_CONTAINS_QUALIFIER,
     PROBLEM,
     QUALIFIER_CLUSTER,
@@ -580,6 +582,38 @@ def test_a_rule_that_assigns_tier_2_must_assign_nothing_else(tiers: list[int]) -
         {"all": [EVENT, {"not": {"all": [RELATIVE, FAMILY, VARIANT]}}]},
         # The opposite value is another condition.
         {"all": [EVENT, {"subject_is_relative": False}, {"not": {"any": [FAMILY, VARIANT]}}]},
+        # Only one of the two archetype patterns of T2-F is excluded.
+        {"all": [EVENT, {"not": {"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}}]},
+        {
+            "all": [
+                EVENT,
+                {
+                    "not": {
+                        "any": [
+                            RELATIVE,
+                            {"archetype": "openEHR-EHR-EVALUATION.family_history.v*"},
+                            VARIANT,
+                        ]
+                    }
+                },
+            ]
+        },
+        # One version is not every version.
+        {
+            "all": [
+                EVENT,
+                {
+                    "not": {
+                        "any": [
+                            RELATIVE,
+                            {"archetype": "openEHR-EHR-EVALUATION.family_history.v2"},
+                            {"archetype": "openEHR-EHR-EVALUATION.family_history-*.v*"},
+                            VARIANT,
+                        ]
+                    }
+                },
+            ]
+        },
     ],
     ids=json.dumps,
 )
@@ -600,6 +634,82 @@ def test_the_problem_names_exactly_the_tier_2_rules_that_are_not_excluded() -> N
     problems = problems_of({"version": "x", "rules": [*TIER_2_RULES, rule("OPEN", when, [0])]})
     assert len(problems) == 1
     assert "T2-V" in problems[0] and "T2-R" not in problems[0] and "T2-F" not in problems[0]
+
+
+OBSERVATION = {"rm_type": "OBSERVATION"}
+EVALUATION = {"rm_type": "EVALUATION"}
+
+
+@pytest.mark.parametrize(
+    ("tier_2", "when", "both"),
+    [
+        # A family history archetype of the second pattern is left open.
+        (FAMILY, {"not": FAMILY["any"][0]}, make_record(archetype=FAMILY_HISTORY_SPECIALISED)),
+        # Excluding version 2 leaves version 1 open.
+        (
+            FAMILY,
+            {
+                "not": {
+                    "any": [
+                        {"archetype": "openEHR-EHR-EVALUATION.family_history.v2"},
+                        FAMILY["any"][1],
+                    ]
+                }
+            },
+            make_record(archetype=FAMILY_HISTORY_OTHER_VERSIONS[1]),
+        ),
+        # "Not an observation" is not excluded by "an observation or an
+        # evaluation": an evaluation is both.
+        ({"not": OBSERVATION}, {"not": {"not": {"any": [OBSERVATION, EVALUATION]}}}, None),
+    ],
+    ids=["second pattern", "one version", "double negation of a wider any"],
+)
+def test_a_rule_that_excludes_only_part_of_a_tier_2_condition_is_rejected(
+    tier_2: dict[str, Any], when: dict[str, Any], both: CanonicalRecord | None
+) -> None:
+    # The refusal is right: a record matches both conditions.
+    record = both if both is not None else make_record(archetype=PROBLEM)
+    assert holds(tier_2, record) and holds(when, record)
+    for tiers in ([0], [1]):
+        document = {
+            "version": "x",
+            "known_archetypes": ["*"],
+            "rules": [rule("T2", tier_2, [2]), rule("OPEN", when, tiers)],
+        }
+        problems = problems_of(document)
+        assert len(problems) == 1
+        assert problems[0].startswith(
+            "rules[1].when: does not exclude the condition of Tier 2 rule T2;"
+        )
+
+
+def test_excluding_one_condition_of_a_tier_2_all_is_enough() -> None:
+    # No record is a relative's evaluation and not a relative's.
+    rules = rule_set(
+        rule("T2", {"all": [RELATIVE, EVALUATION]}, [2]),
+        rule("T0", {"all": [EVENT, {"not": RELATIVE}]}, [0]),
+        rule("T1", {"not": EVALUATION}, [1]),
+    )
+    relative_problem = make_record(archetype=PROBLEM, subject_is_relative=True)
+    assert assign(relative_problem, rules, AS_OF).tiers == frozenset({2})
+    relative_reading = make_record(subject_is_relative=True)
+    assert assign(relative_reading, rules, AS_OF).tiers == frozenset({1})
+    assert assign(make_record(), rules, AS_OF).tiers == frozenset({0, 1})
+
+
+def test_excluding_a_negated_condition_of_a_tier_2_all_is_enough() -> None:
+    # The excluded condition is itself a "not": "an evaluation" excludes "not
+    # an evaluation", so it excludes every conjunction that contains it.
+    rules = rule_set(
+        rule("T2", {"all": [RELATIVE, {"not": EVALUATION}]}, [2]),
+        rule("T0", {"all": [EVENT, {"not": RELATIVE}]}, [0]),
+        rule("T1", EVALUATION, [1]),
+    )
+    assert assign(make_record(subject_is_relative=True), rules, AS_OF).tiers == frozenset({2})
+    relative_problem = make_record(archetype=PROBLEM, subject_is_relative=True)
+    assert assign(relative_problem, rules, AS_OF).tiers == frozenset({1})
+    assert assign(make_record(), rules, AS_OF).tiers == frozenset({0})
+    assert assign(make_record(archetype=PROBLEM), rules, AS_OF).tiers == frozenset({0, 1})
 
 
 @pytest.mark.parametrize("tiers", [[0], [1], [0, 1]], ids=str)
@@ -1085,6 +1195,134 @@ def test_a_rule_set_the_structural_check_accepts_keeps_tier_2_apart(
         result = assign(record, rules, as_of)
         if any(rule_id.startswith("T2-") for rule_id in result.rules_fired):
             assert result.tiers == frozenset({2})
+
+
+# What the structural check rests on, tested against the meaning of the
+# conditions: whenever ``_implies(a, b)`` says yes, every record of an
+# enumerated domain that a matches is matched by b; whenever ``_excludes(a, b)``
+# says yes, no record of the domain matches both. The archetype IDs are made up
+# on purpose (see tier_factory) to sit on the edges of the patterns: another
+# version, two digits, a specialisation, one level deeper, a concept that only
+# begins the same way, and IDs with a literal "*".
+_FH = "openEHR-EHR-EVALUATION.family_history"
+_GV = "openEHR-EHR-CLUSTER.genomic_variant_result"
+_DOMAIN_ARCHETYPES = (
+    f"{_FH}.v1",
+    f"{_FH}.v2",
+    f"{_FH}.v12",
+    f"{_FH}-x.v1",
+    f"{_FH}-x-y.v0",
+    f"{_FH}x.v1",
+    f"{_FH}.v*",
+    f"{_FH}-*.v*",
+    "*",
+    BLOOD_PRESSURE,
+    PROBLEM,
+    MEDICATION_ACTION,
+)
+_DOMAIN_CONTAINED = ((), (f"{_GV}.v1",), (f"{_GV}-x.v1", SPECIMEN_CLUSTER), (f"{_GV}x.v1",))
+_PATTERNS = (
+    f"{_FH}.v*",
+    f"{_FH}-*.v*",
+    f"{_FH}.v1",
+    f"{_FH}.v2",
+    f"{_FH}*",
+    f"{_FH}-*",
+    f"{_FH}.v*1",
+    "*",
+    "*.v1",
+    "openEHR-EHR-EVALUATION.*",
+    BLOOD_PRESSURE,
+)
+_CONTAINED_PATTERNS = (f"{_GV}.v*", f"{_GV}-*.v*", f"{_GV}.v1", f"{_GV}*", "*")
+_SEMANTIC_LEAVES = st.one_of(
+    st.sampled_from(_PATTERNS).map(lambda pattern: {"archetype": pattern}),
+    st.sampled_from(_CONTAINED_PATTERNS).map(lambda pattern: {"contains_archetype": pattern}),
+    st.sampled_from(["OBSERVATION", "EVALUATION", "ACTION"]).map(lambda t: {"rm_type": t}),
+    st.sampled_from(["event", "persistent"]).map(lambda c: {"composition_category": c}),
+    st.booleans().map(lambda value: {"subject_is_relative": value}),
+    st.booleans().map(lambda value: {"unknown_archetype": value}),
+    st.booleans().map(lambda value: {"resolved": value}),
+    st.sampled_from([7, 30, "$recent_days"]).map(
+        lambda days: {"within_days": {"field": "entry_time", "days": days}}
+    ),
+)
+
+
+def _combined(leaves: st.SearchStrategy[dict[str, Any]]) -> st.SearchStrategy[dict[str, Any]]:
+    return st.recursive(
+        leaves,
+        lambda children: st.one_of(
+            st.lists(children, min_size=1, max_size=3).map(lambda c: {"all": c}),
+            st.lists(children, min_size=1, max_size=3).map(lambda c: {"any": c}),
+            children.map(lambda c: {"not": c}),
+        ),
+        max_leaves=6,
+    )
+
+
+@st.composite
+def _condition_pairs(draw: st.DrawFn) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Two conditions built from shared parts, so that one often implies or excludes the other."""
+    parts = draw(st.lists(_combined(_SEMANTIC_LEAVES), min_size=1, max_size=3))
+    pool = st.one_of(st.sampled_from(parts), _SEMANTIC_LEAVES)
+    return draw(_combined(pool)), draw(_combined(pool))
+
+
+_SEMANTIC_RULES = rule_set(
+    rule("R", {"resolved": True}, [1]),
+    known=[BLOOD_PRESSURE, PROBLEM, f"{_FH}.v*"],
+    recent_days=7,
+)
+_SEMANTIC_DOMAIN = tuple(
+    make_record(
+        archetype=archetype,
+        contained_archetypes=contained,
+        subject_is_relative=relative,
+        composition_category=category,
+        qualifiers={"resolution_date": "2026-01-01"} if resolved else {},
+        **({"entry_time": None} if age is None else {"age_days": age}),
+    )
+    for archetype in _DOMAIN_ARCHETYPES
+    for contained in _DOMAIN_CONTAINED
+    for relative in (False, True)
+    for category in ("event", "persistent")
+    for resolved in (False, True)
+    for age in (1, 10, None)
+)
+
+
+def _compiled(condition: dict[str, Any]) -> engine_module.Condition:
+    return engine_module._compile(condition, _SEMANTIC_RULES.settings)
+
+
+def _matches(condition: engine_module.Condition, record: CanonicalRecord) -> bool:
+    return engine_module._holds(condition, record, _SEMANTIC_RULES, AS_OF)
+
+
+_FH_ANY = {"any": [{"archetype": f"{_FH}.v*"}, {"archetype": f"{_FH}-*.v*"}]}
+
+
+@property_test
+@settings(deadline=None, max_examples=400)
+@given(pair=_condition_pairs())
+# Each example is a pair the check must not get wrong.
+@example(pair=({"archetype": f"{_FH}.v*"}, {"archetype": f"{_FH}.v2"}))
+@example(pair=({"not": OBSERVATION}, {"not": {"any": [OBSERVATION, EVALUATION]}}))
+@example(pair=({"not": {"archetype": f"{_FH}.v*"}}, _FH_ANY))
+@example(pair=({"not": {"not": {"any": [EVALUATION, OBSERVATION]}}}, {"not": OBSERVATION}))
+def test_implies_and_excludes_are_true_of_every_record_in_the_domain(
+    pair: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    a, b = (_compiled(condition) for condition in pair)
+    implies, excludes = engine_module._implies(a, b), engine_module._excludes(a, b)
+    for record in _SEMANTIC_DOMAIN:
+        if implies and _matches(a, record):
+            assert _matches(b, record), f"{pair[0]} does not imply {pair[1]} for {record}"
+        if excludes:
+            assert not (_matches(a, record) and _matches(b, record)), (
+                f"{pair[0]} does not exclude {pair[1]} for {record}"
+            )
 
 
 @property_test
