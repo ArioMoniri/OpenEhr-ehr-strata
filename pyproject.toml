@@ -52,6 +52,7 @@ markers = [
     "golden: compares against golden files on the running stack",
     "smoke: end-to-end smoke test against the running stack",
     "eval_smoke: 50-patient evaluation smoke run",
+    "model: needs the model2vec extra and a model download (make test-model)",
 ]
 
 [tool.coverage.run]
@@ -85,3 +86,9 @@ convention = "google"
 python_version = "3.12"
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+# Libraries of the optional extras, imported lazily by the backends. With the
+# extra installed mypy reads their types; without it the import is not an error.
+module = ["huggingface_hub", "huggingface_hub.*", "model2vec", "model2vec.*"]
+ignore_missing_imports = true

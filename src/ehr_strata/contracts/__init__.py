@@ -6,6 +6,7 @@ only with an ADR.
 
 from __future__ import annotations
 
+from ehr_strata.contracts.embedding import Embedder
 from ehr_strata.contracts.records import CanonicalRecord, Coded, Provenance, Quantity, RmLink
 from ehr_strata.contracts.tiers import (
     Band,
@@ -22,6 +23,7 @@ __all__ = [
     "Band",
     "CanonicalRecord",
     "Coded",
+    "Embedder",
     "OverrideRef",
     "Provenance",
     "Quantity",
