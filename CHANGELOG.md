@@ -210,9 +210,15 @@ Keep a Changelog; the project has not made a release yet.
   family history entry of the same EHR that carry the same code),
   `ConditionVariantLinkSource` (`condition_to_variant`, a problem whose MONDO
   code, or a code mapped to MONDO by a map given as data, is a GenCC condition
-  of the gene of a catalogue variant named by HGVS in a Tier 2 result of the
-  same EHR; one edge per GenCC submission row, identifiers only as evidence)
-  and `RelativeLinkSource` (`patient_to_relative`, only for relative links
-  whose `disclosure_allowed` is exactly `True`; anything else gives no edge).
+  of a catalogue variant's own row, the variant named by its catalogue `name`
+  in the flattener's "Variant" text item (at0101) of the patient's own Tier 2
+  result in the same EHR; one edge per GenCC submission row, identifiers only
+  as evidence) and `RelativeLinkSource` (`patient_to_relative`, from the
+  proband entries a relative link names to the relative's own Tier 2 records,
+  only while every link of the pair has `disclosure_allowed` exactly `True`;
+  anything malformed closes its link ID and pair). `RelativeLink` and
+  `EntryRef` are new contracts in `ehr_strata.contracts`; the ADR-0012
+  amendment records them, the variant naming convention (also referenced in
+  `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).

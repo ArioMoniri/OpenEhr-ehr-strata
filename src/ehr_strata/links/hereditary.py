@@ -37,8 +37,15 @@ Matching
   not compared.
 * ``condition_to_variant`` (:class:`ConditionVariantLinkSource`): from a
   problem/diagnosis entry about the patient to an entry in Tier 2 of the same
-  EHR that contains a ``CLUSTER.genomic_variant_result`` and carries, as a
-  code in the ``HGVS`` terminology, the ``name`` of a catalogue row verbatim.
+  EHR that contains a ``CLUSTER.genomic_variant_result`` and has a text
+  item ``("Variant", <value>)`` whose value is exactly the ``name`` of a
+  catalogue row. "Variant" is the name of ELEMENT at0101 of
+  ``CLUSTER.genomic_variant_result.v1`` (CKM mirror ``1801d13``), a
+  DV_PARSABLE, which the flattener writes as a text item of the element's
+  name and the value, without its path (ADR-0021). The generator writes the
+  catalogue row's name verbatim as that value; the source compares it
+  exactly, without trimming or case folding. The name is ClinVar's label for
+  the allele, not asserted to be strict HGVS (ADR-0012 amendment).
   The problem's condition is matched to the MONDO identifier
   (``disease_curie``) of the catalogue's per-condition table (GenCC), which
   belongs to the same gene (``hgnc_id``) as the variant, in one of two ways
@@ -113,9 +120,9 @@ from ehr_strata.data.variants import Variant, VariantCondition, load_catalogue, 
 __all__ = [
     "FAMILY_HISTORY_ARCHETYPE",
     "GENOMIC_VARIANT_CLUSTER",
-    "HGVS_TERMINOLOGY",
     "MONDO_TERMINOLOGY",
     "PROBLEM_ARCHETYPE",
+    "VARIANT_ELEMENT_NAME",
     "WEIGHT",
     "ConditionVariantLinkSource",
     "FamilyHistoryLinkSource",
@@ -143,8 +150,10 @@ GENOMIC_VARIANT_CLUSTER: Final = re.compile(
 )
 """``CLUSTER.genomic_variant_result`` in any version and any specialisation."""
 
-HGVS_TERMINOLOGY: Final = "HGVS"
-"""Terminology of the code that names a variant (SPEC section 7)."""
+VARIANT_ELEMENT_NAME: Final = "Variant"
+"""Name of ELEMENT at0101 of ``CLUSTER.genomic_variant_result.v1`` (CKM mirror
+``1801d13``), whose DV_PARSABLE the flattener writes as the text item
+``(VARIANT_ELEMENT_NAME, value)``."""
 
 MONDO_TERMINOLOGY: Final = "MONDO"
 """Terminology of a condition code that matches the catalogue directly."""
@@ -233,7 +242,8 @@ class ConditionVariantLinkSource:
 
     An edge goes from a problem/diagnosis entry about the patient, in any tier,
     to an entry in Tier 2 of the same EHR that contains a genomic variant
-    result and names a catalogue variant by its HGVS ``name``, for every
+    result and names a catalogue variant by its ``name`` in the text item of
+    :data:`VARIANT_ELEMENT_NAME`, for every
     GenCC submission row of that variant whose condition the problem carries
     (see the module docstring for how a problem's code is matched). Evidence,
     all identifiers or source names:
@@ -339,7 +349,7 @@ class ConditionVariantLinkSource:
         return found
 
     def _variants_of(self, record: CanonicalRecord) -> list[Variant]:
-        names = {c.code for c in record.codes if c.terminology == HGVS_TERMINOLOGY}
+        names = {value for element, value in record.text_items if element == VARIANT_ELEMENT_NAME}
         return [self._variants[n] for n in sorted(names) if n in self._variants]
 
     def propose(

@@ -779,6 +779,15 @@ def test_a_named_entry_must_be_the_probands_tier2_entry_about_a_relative(
     assert edges == []
 
 
+def test_a_named_entry_about_a_relative_without_a_relationship_code_gives_nothing() -> None:
+    data = family_history(1, ehr_id=EHR_A).model_dump()
+    data.update(subject_is_relative=True, relationship=None)
+    named = CanonicalRecord.model_validate(data)
+    target = variant_result(3, BRCA1, ehr_id=EHR_B)
+    edges = run(RelativeLinkSource([link_entry()]), example((named, {2}), (target, {2})))
+    assert edges == []
+
+
 def test_the_relatives_own_entries_about_other_people_are_never_reached() -> None:
     fh = family_history(1, ehr_id=EHR_A, relationship=MOTHER)
     own_history = family_history(2, ehr_id=EHR_B, relationship=FATHER)

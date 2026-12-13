@@ -44,3 +44,94 @@
 Family data places relatives' information in a patient's record. The design
 therefore records consent and disclosure status per relative link and tests
 that a caller without the Tier 2 scope cannot see or traverse them.
+
+## Amendment of 2026-12-13: relative links, and how the hereditary edges are matched (#30)
+
+### Problem
+The decision above says that patient-to-relative edges exist only "when the
+generator marks the relative as having consented to disclosure", but it does
+not say how a relative link is represented or which records it joins. The
+first version of the link sources (#30) took the link's relationship code as
+the selector. That leaks between relatives who share a code: when a proband
+has entries about two siblings and only sibling B's link is disclosed, the
+entry about sibling C would also be joined to B's records. The variant source
+also needed a convention for how a variant result names its catalogue row,
+and that convention has to match what the flattener (ADR-0021) actually
+writes.
+
+### Decision
+**The relative link is a contract.** `RelativeLink` and `EntryRef` are in
+`ehr_strata.contracts` (module `contracts/links.py`). A `RelativeLink` has:
+
+- `link_id`;
+- `proband_ehr_id` and `relative_ehr_id`, which must differ;
+- `proband_entries`, a non-empty set of `EntryRef(versioned_object_id,
+  entry_path)`;
+- `relationship_terminology` and `relationship_code`;
+- `disclosure_allowed`, a strict `bool`, so `1`, `"true"` and `None` are
+  refused rather than read as `True`.
+
+An `EntryRef` is the override key of ADR-0019: the versioned object ID,
+without system ID and version, plus the entry path. It holds for every
+version of the composition as long as the entry path is unchanged.
+`record_id` is the SHA-256 of the same two values, so it is equally stable,
+but it is a hash; the pair can be read and checked by a person. The
+generator (#12) produces one link per relative and records which of the
+proband's entries are about that relative.
+
+**`patient_to_relative` (`RelativeLinkSource`):**
+- **Sources:** only the entries the link names. Each must be given, in
+  Tier 2, in the proband's EHR, have a relative as its subject and carry the
+  link's relationship code. The code is a consistency guard, not a selector:
+  a named entry with another code gives no edge.
+- **Destinations:** the records of the relative's EHR that are in Tier 2
+  and whose subject is the relative themself (`subject_is_relative` false).
+  These are the relative's own variant results. The relative's own family
+  history about third people is never reached, and neither is anything
+  outside Tier 2.
+- **Closed by default:**
+  - an entry that does not validate gives no edge;
+  - if it names a link ID (a non-blank string), every entry with that ID is
+    closed, and if it names a proband and a relative EHR, every link for
+    that pair is closed;
+  - a link ID given twice with different content is closed;
+  - if any link for a (proband, relative) pair has `disclosure_allowed`
+    other than `True`, the whole pair is closed;
+  - a `RelativeLink` object is validated again from its dump, so one built
+    with `model_construct` is refused like a mapping would be.
+
+**`condition_to_variant` (`ConditionVariantLinkSource`):**
+- **How a variant result names its catalogue row.** The generator writes
+  the catalogue row's `name` verbatim as the DV_PARSABLE value of ELEMENT
+  at0101 ("Variant") of `CLUSTER.genomic_variant_result.v1`. The flattener
+  writes a DV_PARSABLE as the text item `(element name, value)`, without a
+  path and without the formalism (ADR-0021). The link source matches the
+  value exactly, with no trimming or case folding, in a text item named
+  "Variant", in a Tier 2 entry that contains the cluster. The name is
+  ClinVar's label for the allele (for example
+  `NM_007294.4(BRCA1):c.190T>G (p.Cys64Gly)`). It is not asserted to be
+  strict HGVS.
+- **Conditions per variant.** A condition counts only if it is in the rows
+  of the variant's own catalogue row, not in any row for the gene. The
+  per-condition table holds a GenCC submission for a variant only when
+  ClinVar reports that condition for that variant. A condition of another
+  variant of the same gene is not stated for this one by any source.
+- **The patient's own result only.** A variant result whose subject is a
+  relative is never a destination.
+- **`gencc_classification` in evidence** is the CURIE of the GenCC curation's
+  classification of gene and condition. It is provenance of that curation,
+  so a reader can find the submission, and is never rendered as text about
+  the patient.
+- **Matching a problem's condition.** A `MONDO` code on the problem matches
+  directly. Any other code matches only through a `condition_map` supplied
+  as data. No SNOMED CT to MONDO map is in the repository.
+
+### Consequences
+- #12 writes `RelativeLink` records, naming the proband's entries by
+  `EntryRef`, and writes the catalogue name verbatim at at0101.
+  `docs/templates/TEMPLATE_SPEC.md` refers to this convention.
+- #31 builds `RelativeLinkSource` from those links. For each edge it decides
+  which EHR's `replace_edges` call carries it.
+- `drug_to_variant` waits for data. The catalogue names drugs only in
+  ClinVar's free-text phenotype list, and no map from drug codes to
+  catalogue rows is in the repository.
