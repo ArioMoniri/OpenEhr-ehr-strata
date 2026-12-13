@@ -258,3 +258,10 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- Time weighting of retrieval scores in `ehr_strata.retrieval.scoring`:
+  recency as exponential decay from `as_of`, primacy as exponential decay
+  from the earliest entry of an explicitly passed candidate set, a neutral
+  weight of one half for undated entries, entries after `as_of` clamped to
+  it, and a multiplicative time factor in `(0, 1]` that is exactly 1 with
+  both weights zero. Pure functions with unit and property tests. Decisions
+  are in ADR-0022, section "Time weighting" (#34).

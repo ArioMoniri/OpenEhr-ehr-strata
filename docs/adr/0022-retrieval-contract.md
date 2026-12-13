@@ -316,6 +316,86 @@ What the suite cannot check, and the mode issues test themselves:
 - that scores mean what the mode documents;
 - that the band rule holds for requests other than the example.
 
+### Time weighting (amendment, issue #34)
+`ehr_strata.retrieval.scoring` holds the time weighting as pure functions
+of their arguments: no clock, no I/O, no randomness. The reference instant
+`as_of` is an argument (the result's `as_of`, above), and it and every entry
+time must carry a UTC offset (`ensure_aware`, `ValueError` otherwise). The
+weights are a `TimeWeighting`; the functions validate it again with the
+contract itself (`TimeWeighting.model_validate`), so one built with
+`model_construct` around the contract is refused with the contract's own
+`ValidationError`, and no other rule is added. Ages and distances are in
+days (`timedelta / timedelta(days=1)`, a float); two instants in different
+offsets that are the same instant weigh the same. With `h` the half-life,
+`wr` the recency and `wp` the primacy weight:
+
+1. **Entries after `as_of` are clamped:** `t' = min(t, as_of)`. They are
+   weighted as if at `as_of`, the newest possible. A request may set `as_of`
+   before the index's own (memberships are not recomputed, ADR-0013), so
+   such entries occur in an ordinary candidate set. Refusing would fail a
+   whole retrieval for one record; a neutral weight would rank an entry
+   one day after `as_of` below one a day before it, and break monotonicity
+   in entry time. Clamping keeps every weight in `[0, 1]` and the ranking
+   monotone; such entries tie with an entry at `as_of`.
+2. **Recency** `r = 2 ** (-(as_of - t') / h)`: exponential decay, 1 at
+   `as_of`, one half one half-life before it. An age of many half-lives
+   gives 0.0, and a half-life so small that the quotient is infinite gives
+   0.0, not an error.
+3. **Primacy** `p = 2 ** (-(t' - t0) / h)`, where `t0` is the earliest
+   clamped time among the dated entries of the **candidate set**: 1 for the
+   earliest entry, one half one half-life after it. Primacy is relative to
+   the set, because "the earliest entry" is a property of a set; any
+   absolute form (such as `1 - r`) saturates, so that two old entries tie
+   at 1 and the earliest no longer scores highest. The set is an explicit
+   argument (`time_factors(entry_times, as_of, weighting)`), the function is
+   pure over it, and its result does not depend on the order of the set.
+   A weight therefore depends only on the entry times the caller passes:
+   a retriever passes the candidates the caller's scope allows and nothing
+   else, so that no weight depends on a withheld tier or another EHR
+   (project rule 6, the comparisons of the conformance suite). The anchor
+   is the minimum, not a span: adding an entry dated no earlier than `t0`,
+   or an undated one, changes no other entry's weight; only an entry
+   earlier than every other moves the anchor. A min-max normalisation was
+   rejected because any later record would change every weight.
+4. **Undated entries** get `r = p = NEUTRAL_WEIGHT = 0.5`: what a dated
+   entry has one half-life from the anchor, the middle of the range of
+   either weight. So an undated entry ranks with dated entries about one
+   half-life before `as_of` (recency) or after the earliest entry
+   (primacy): below fresher or earlier ones and above older or later ones,
+   neither on top by accident nor buried. The value does not depend on the
+   set. Undated entries do not count towards `t0`.
+5. **The time factor** `f = (1 + wr * r + wp * p) / (1 + wr + wp)`, in
+   `(0, 1]`. Both weights act at once as a weighted mean of `1`, `r` and
+   `p`; the constant 1 keeps the weights meaningful in size and not only in
+   ratio: with recency only an entry at `as_of` keeps its relevance and an
+   entry infinitely old keeps `1 / (1 + wr)` of it (one half at the default
+   `recency=1`). With both weights zero `f` is exactly 1 for every entry,
+   dated or not, so the time term is constant and reorders nothing; this is
+   a retriever may use it for the `no_time` ablation. The three coefficients are
+   divided by `max(1, wr, wp)` before summing, which leaves the quotient
+   unchanged and keeps it finite for every finite weight.
+6. **The score** is `relevance * f`: **multiplicative**. The relevance is
+   a finite ranking signal of at least zero (a fused rank score, a
+   similarity mapped to `[0, 1]`); a negative, non-finite or boolean
+   relevance is refused with `ValueError`. Multiplication is scale-free:
+   it does not depend on the units of the relevance, as an additive time
+   term would (a term in `[0, 1]` would swamp a reciprocal rank fusion
+   score near 0.016 and vanish beside a BM25 score of 20). The score is
+   finite and at most the relevance, so no overflow; with recency only, of
+   two entries of equal relevance the newer never scores below the older;
+   with primacy only the earliest scores highest; with both zero the
+   scores are the relevances. A negative relevance is refused rather than
+   handled because multiplying it would reverse the time order.
+
+All of this is a ranking signal: it orders items for reading and says
+nothing about what an entry means clinically (project rule 4). The unit
+tests and the property tests (`tests/property/test_scoring.py`: monotone
+in time with recency only, earliest highest with primacy only, constant
+with both zero, finite and bounded for every finite input, invariant under
+the order of the set, under the offset an instant is written in, under
+clamping, and under adding a later-dated entry) pin the formulas; each
+property test was checked against implementations broken on purpose.
+
 ## Alternatives
 - **The scope as a field of the request.** Rejected above: the request is
   client input.
@@ -349,7 +429,8 @@ What the suite cannot check, and the mode issues test themselves:
   model, configuration or watermark.
 - #37 enters at Tier 0, current band, which satisfies the band rule; its
   fusion and scores, comparable between entry and expansion, are its own
-  ADR. #34 owns the primacy formula.
+  ADR. #34 owns the primacy formula; it is recorded above ("Time weighting"),
+  and #37 passes each candidate set it weights, within the scope, explicitly.
 - #41 imports `Scope` and generates the schemas from these models.
 - #42 and #43 map `EhrAccessError` to 403 and `IndexNotReadyError` to 503,
   and set the scope from the token, never from the body.
