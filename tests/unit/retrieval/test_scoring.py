@@ -358,14 +358,15 @@ def test_a_newer_entry_in_the_autumn_fold_scores_above_an_older_one() -> None:
     # 2024-10-27 in London: 01:45 BST (fold=0) is 00:45 UTC, 01:15 GMT
     # (fold=1) is 01:15 UTC, so the second is newer although its wall clock
     # is earlier. One zone object: Python subtracts wall clocks unless told.
-    weighting = TimeWeighting(recency=1.0, primacy=0.0, half_life_days=1 / 24 / 60)
+    # Wall clocks would make the older entry 1.25 h old and the newer 1.75 h.
+    weighting = TimeWeighting(recency=1.0, primacy=0.0, half_life_days=1 / 24)
     as_of = datetime(2024, 10, 27, 3, 0, tzinfo=LONDON)
     older = datetime(2024, 10, 27, 1, 45, fold=0, tzinfo=LONDON)
     newer = datetime(2024, 10, 27, 1, 15, fold=1, tzinfo=LONDON)
     assert newer.astimezone(UTC) > older.astimezone(UTC)
     old_score, new_score = time_weighted_scores([1.0, 1.0], [older, newer], as_of, weighting)
     assert old_score < new_score
-    primacy = TimeWeighting(recency=0.0, primacy=1.0, half_life_days=1 / 24 / 60)
+    primacy = TimeWeighting(recency=0.0, primacy=1.0, half_life_days=1 / 24)
     assert earliest_entry_time([newer, older], as_of) == older
     old_p, new_p = time_weighted_scores([1.0, 1.0], [older, newer], as_of, primacy)
     assert old_p > new_p
