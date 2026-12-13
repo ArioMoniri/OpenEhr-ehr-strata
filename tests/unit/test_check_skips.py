@@ -90,6 +90,15 @@ import pytest
 def test_a():
     pass
 """,
+    "f-string reason with a literal issue": """
+import pytest
+
+SERVICE = "loader"
+
+@pytest.mark.skip(reason=f"waiting for {SERVICE}, see #13")
+def test_a():
+    pass
+""",
     "other markers are ignored": """
 import pytest
 
@@ -252,6 +261,52 @@ def test_a():
 """,
         5,
     ),
+    "f-string reason with the issue only in a placeholder": (
+        """
+import pytest
+
+ISSUE = 5
+
+@pytest.mark.skip(reason=f"see #{ISSUE}")
+def test_a():
+    pass
+""",
+        6,
+    ),
+    "f-string reason without an issue": (
+        """
+import pytest
+
+SERVICE = "loader"
+
+@pytest.mark.xfail(reason=f"waiting for {SERVICE}")
+def test_a():
+    pass
+""",
+        6,
+    ),
+    "issue number zero": (
+        """
+import pytest
+
+@pytest.mark.skip(reason="see #0")
+def test_a():
+    pass
+""",
+        4,
+    ),
+    "f-string issue number zero": (
+        """
+import pytest
+
+SERVICE = "loader"
+
+@pytest.mark.skip(reason=f"{SERVICE} #0")
+def test_a():
+    pass
+""",
+        6,
+    ),
     "reason that is not a literal": (
         """
 import pytest
@@ -336,6 +391,30 @@ def test_main_fails_and_reports_location(
     assert f"{bad}:4:" in out
     assert "skip" in out
     assert "test_ok.py" not in out
+
+
+def test_main_checks_an_absolute_path_below_a_hidden_directory(
+    check_skips: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A checkout can live under a dot-directory (a worktree, for example). Only
+    # hidden directories inside the given path are skipped, never its parents.
+    tests_dir = tmp_path / ".dot" / "co" / "tests"
+    tests_dir.mkdir(parents=True)
+    bad = tests_dir / "test_bad.py"
+    bad.write_text(BAD_SAMPLES["bare skip"][0], encoding="utf-8")
+
+    assert tests_dir.is_absolute()
+    assert check_skips.main([str(tests_dir)]) == 1
+    assert f"{bad}:4:" in capsys.readouterr().out
+
+
+def test_main_skips_hidden_directories_inside_the_given_path(
+    check_skips: ModuleType, tmp_path: Path
+) -> None:
+    hidden = tmp_path / "tests" / ".venv"
+    hidden.mkdir(parents=True)
+    (hidden / "test_vendored.py").write_text(BAD_SAMPLES["bare skip"][0], encoding="utf-8")
+    assert check_skips.main([str(tmp_path / "tests")]) == 0
 
 
 def test_main_accepts_a_single_file(check_skips: ModuleType, tmp_path: Path) -> None:
