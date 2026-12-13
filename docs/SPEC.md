@@ -304,6 +304,15 @@ class LinkSource(Protocol):
     def propose(self, records: Sequence[CanonicalRecord],
                 assignments: Mapping[str, TierAssignment]) -> Iterable[Edge]: ...
 
+# ADR-0020: propose is pure (no I/O but logging; EHRbase data is given at
+# construction) and order-independent. Every edge names its source, has two
+# distinct ends among the given records, each assigned to a tier, and
+# non-blank evidence; no edge twice. Records may span EHRs. Edge types in
+# SYMMETRIC_EDGE_TYPES (shared_code, same_composition, same_folder,
+# item_tag) are proposed in both directions. Evidence and weight come from
+# the two ends and the source's configuration only, so edges with no end in
+# Tier 2 do not depend on Tier 2 records.
+
 class Embedder(Protocol):
     model_id: str
     dim: int

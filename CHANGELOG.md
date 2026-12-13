@@ -149,3 +149,12 @@ Keep a Changelog; the project has not made a release yet.
   expand to more than 100,000 values, quickly; before, such a file hung both
   loaders. Decisions, including why ITEM_TAG is deferred, are in ADR-0019;
   SPEC sections 6, 7 and 9 updated (#18).
+- Link source contract `ehr_strata.contracts.links`: the `LinkSource`
+  Protocol of SPEC section 7, with `Edge` and `EdgeType` imported from the
+  index contract, and `SYMMETRIC_EDGE_TYPES`, the four edge types proposed in
+  both directions. A source is a pure function of the records it is given,
+  their assignments and its own configuration; every edge names its source,
+  joins two given and assigned records, carries non-blank evidence and does
+  not depend on Tier 2 records unless an end is in Tier 2. The conformance
+  suite `tests/support/link_source_suite.py` checks this for issues 28 to 30.
+  Decisions are in ADR-0020; SPEC section 7 updated (#27).

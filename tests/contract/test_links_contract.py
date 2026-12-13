@@ -297,47 +297,62 @@ def nothing(_e: object, _r: object, _a: object) -> list[Edge]:
     return []
 
 
+# (source, check, part of the message the check must fail with)
 BROKEN: list[Any] = [
-    pytest.param(Altered(change_each(), name="  "), check_is_a_link_source, id="blank name"),
-    pytest.param(Altered(nothing), check_example_yields_edges, id="vacuous example"),
+    pytest.param(Altered(change_each(), name="  "), check_is_a_link_source, "name is blank"),
+    pytest.param(Altered(nothing), check_example_yields_edges, "yields no edge"),
     pytest.param(
-        Altered(change_each(source="other")),
-        check_edges_keep_the_contract,
-        id="wrong source",
+        Altered(change_each(source="other")), check_edges_keep_the_contract, "names source"
     ),
-    pytest.param(Altered(first_edge_dangling), check_edges_keep_the_contract, id="end not given"),
-    pytest.param(Altered(first_edge_to_itself), check_edges_keep_the_contract, id="self edge"),
+    pytest.param(Altered(first_edge_dangling), check_edges_keep_the_contract, "not a record"),
+    pytest.param(Altered(first_edge_to_itself), check_edges_keep_the_contract, "to itself"),
     pytest.param(
         Altered(change_each(evidence={"code": " "})),
         check_edges_keep_the_contract,
-        id="blank evidence value",
+        "blank evidence",
     ),
     pytest.param(
         Altered(change_each(evidence={"": "local:x1"})),
         check_edges_keep_the_contract,
-        id="blank evidence key",
+        "blank evidence",
     ),
-    pytest.param(Altered(twice), check_edges_keep_the_contract, id="same edge twice"),
-    pytest.param(Altered(one_way), check_edges_keep_the_contract, id="one direction"),
-    pytest.param(Altered(always_one), check_no_records_no_edges, id="edge from nothing"),
-    pytest.param(Altered(counted()), check_deterministic, id="changes between calls"),
-    pytest.param(Altered(by_position), check_order_independent, id="order dependent"),
-    pytest.param(Altered(mutating), check_inputs_unchanged, id="changes its input"),
-    pytest.param(Unchecked(), check_unassigned_records_get_no_edge, id="unassigned"),
-    pytest.param(
-        Altered(by_code_count),
-        check_tier2_does_not_reach_other_edges,
-        id="tier 2 in the weight",
-    ),
+    pytest.param(Altered(twice), check_edges_keep_the_contract, "more than once"),
+    pytest.param(Altered(one_way), check_edges_keep_the_contract, "without its reverse"),
+    pytest.param(Altered(always_one), check_no_records_no_edges, "from no records"),
+    pytest.param(Altered(counted()), check_deterministic, "another call"),
+    pytest.param(Altered(by_position), check_order_independent, "in order"),
+    pytest.param(Altered(mutating), check_inputs_unchanged, "records were changed"),
+    pytest.param(Unchecked(), check_unassigned_records_get_no_edge, "unassigned record"),
+    pytest.param(Altered(by_code_count), check_tier2_does_not_reach_other_edges, "Tier 2"),
 ]
 
 
-@pytest.mark.parametrize(("source", "check"), BROKEN)
+@pytest.mark.parametrize(
+    ("source", "check", "message"),
+    BROKEN,
+    ids=[
+        "blank name",
+        "vacuous example",
+        "wrong source",
+        "end not given",
+        "self edge",
+        "blank evidence value",
+        "blank evidence key",
+        "same edge twice",
+        "one direction",
+        "edge from nothing",
+        "changes between calls",
+        "order dependent",
+        "changes its input",
+        "unassigned",
+        "tier 2 in the weight",
+    ],
+)
 def test_each_check_catches_a_source_that_breaks_it(
-    source: LinkSource, check: Callable[..., None]
+    source: LinkSource, check: Callable[..., None], message: str
 ) -> None:
     takes_example = len(inspect.signature(check).parameters) == 2
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=message):
         if takes_example:
             check(source, shared_code_example())
         else:

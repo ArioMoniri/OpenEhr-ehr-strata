@@ -169,7 +169,7 @@ def check_edges_keep_the_contract(source: LinkSource, example: LinkExample) -> N
 
 def check_no_records_no_edges(source: LinkSource) -> None:
     """An empty input gives no edge."""
-    assert propose(source, LinkExample((), {})) == []
+    assert propose(source, LinkExample((), {})) == [], "edges from no records"
 
 
 def check_deterministic(source: LinkSource, example: LinkExample) -> None:
