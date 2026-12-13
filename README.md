@@ -96,14 +96,27 @@ three attempts with pauses of 5 and 15 seconds, then the same digest from
 `mirror.gcr.io`, Google's pull-through cache of Docker Hub. Every image is
 pinned by digest and the mirror is asked for the digest, so Docker verifies
 the content whichever registry serves it. The integration job runs the script
-before `make up`. On a machine that is rate limited:
+before `make up`.
+
+The fallback needs Docker's containerd image store. In the classic image store
+(storage driver `overlay2`, which the hosted runner's Docker Engine 28 uses)
+an image pulled from the mirror and tagged with its Docker Hub name does not
+resolve as `name:tag@digest`; the script then stops with an error instead of
+letting `make up` go back to Docker Hub. `docker info` shows `driver-type
+io.containerd.snapshotter.v1` when the containerd image store is in use. The
+integration job switches the runner to it with
+`scripts/use_containerd_image_store.py`, which turns on the
+`containerd-snapshotter` feature in `/etc/docker/daemon.json` and keeps every
+other setting.
+
+On a machine that is rate limited and uses the containerd image store:
 
 ```bash
 uv run --frozen python scripts/pull_images.py --mirror-first
 make up
 ```
 
-The decision and the measurements are in
+The decisions, the pins and the measurements are in
 [ADR-0018](docs/adr/0018-ci-integration-job.md).
 
 ## Licence

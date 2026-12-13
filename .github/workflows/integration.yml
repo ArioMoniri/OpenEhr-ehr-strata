@@ -12,8 +12,11 @@
 # bounded number of times and then pulls the same digest from mirror.gcr.io,
 # Google's pull-through cache of Docker Hub. Because the pull is by digest,
 # Docker verifies the content whichever registry serves it; the mirror cannot
-# substitute an image. The images are not cached between runs: see ADR-0018
-# for the measurement behind that.
+# substitute an image. The runner is first switched to Docker's containerd
+# image store: in the classic store that the runner's Docker Engine uses, a
+# mirror image tagged with its Docker Hub name does not resolve as
+# name:tag@digest and `make up` would pull from Docker Hub again. The images
+# are not cached between runs. ADR-0018 records the measurements and reasons.
 #
 # On failure the state of the containers and their logs are printed and the
 # logs are uploaded as an artefact, kept for 7 days. The stack holds synthetic
@@ -65,7 +68,7 @@ jobs:
       - name: Check that the containerd image store is in use
         run: docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
       - name: Pull the images (Docker Hub, then the mirror, by digest)
-        run: uv run --frozen python scripts/pull_images.py --mirror-first
+        run: uv run --frozen python scripts/pull_images.py
       - run: make up
       - run: make test-int
       - name: Container state

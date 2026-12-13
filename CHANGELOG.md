@@ -55,3 +55,13 @@ Keep a Changelog; the project has not made a release yet.
   hereditary entries are in Tier 2 only and that the Tier 0 windows are
   settings of the rule file; section 9 no longer lists them as configuration
   (#17).
+- Integration workflow (`.github/workflows/integration.yml`, check
+  `Integration tests`): on every pull request and push to `main` it starts
+  the stack with `make up`, runs `make test-int`, prints the container state
+  and logs on failure and uploads them as the artefact `compose-logs-<n>`
+  (7 days), and always runs `make down`. No secret, read-only token, actions
+  pinned by commit; `actions/upload-artifact` v7.0.2 is new. The runner is
+  switched to Docker's containerd image store
+  (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
+  pulls every image by digest from Docker Hub, three attempts, then from
+  `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
