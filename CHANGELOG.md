@@ -10,3 +10,9 @@ Keep a Changelog; the project has not made a release yet.
   strategy, Definition of Done, backlog of 59 issues with a dependency graph,
   and the December 2026 state-of-the-art evidence file.
 - Apache-2.0 licence, NOTICE and data source register.
+- Repository skeleton: `ehr_strata` package (version 0.0.1), `pyproject.toml`
+  with every dependency pinned exactly, `uv.lock`, a Makefile with `setup`,
+  `lint`, `typecheck`, `test` and `format`, pre-commit hooks, `.gitignore` and
+  a README (#1).
+- `scripts/check_skips.py`, run by `make lint`: fails on a `skip`, `skipif` or
+  `xfail` whose reason does not name an issue (#1).

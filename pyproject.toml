@@ -1,0 +1,86 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ehr-strata"
+version = "0.0.1"
+description = "A tiered context index over openEHR records held in EHRbase."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Ariorad Moniri" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Healthcare Industry",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+# Every version is an exact pin (CLAUDE.md rule 8); tests/unit/test_packaging.py
+# fails on anything else.
+dependencies = [
+    "pydantic==2.14.4",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.173.2", # MPL-2.0, test-only exception approved in ADR-0010
+    "mypy==2.4.1",
+    "pre-commit==4.7.0",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.7",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ehr_strata"]
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+markers = [
+    "contract: checks a contract from docs/SPEC.md section 7 (no services)",
+    "property: property-based test using hypothesis (no services)",
+    "integration: needs the running compose stack",
+    "golden: compares against golden files on the running stack",
+    "smoke: end-to-end smoke test against the running stack",
+    "eval_smoke: 50-patient evaluation smoke run",
+]
+
+[tool.coverage.run]
+source = ["ehr_strata"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# ruff also formats Python code blocks in Markdown. The blocks in docs/ are
+# contract excerpts that change only with an ADR, so those files are left alone.
+extend-exclude = ["docs/**/*.md", "CLAUDE.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Docstring rules apply to the public package only.
+"tests/**" = ["D"]
+"scripts/**" = ["D"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]

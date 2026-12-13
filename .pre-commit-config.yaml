@@ -1,0 +1,34 @@
+# Hooks run the tools from the locked project environment, so their versions
+# are pinned once, in pyproject.toml and uv.lock. Run `make setup` first, then
+# `uv run pre-commit install`.
+minimum_pre_commit_version: "4.7.0"
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run --frozen ruff format --check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: check-skips
+        name: skip and xfail markers name an issue
+        entry: uv run --frozen python scripts/check_skips.py
+        language: system
+        files: ^tests/.*\.py$
+      - id: mypy
+        name: mypy --strict src
+        entry: uv run --frozen mypy --strict src
+        language: system
+        pass_filenames: false
+        files: ^(src/.*\.pyi?|pyproject\.toml)$
+      - id: uv-lock
+        name: uv.lock is current
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
