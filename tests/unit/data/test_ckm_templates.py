@@ -18,9 +18,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from support.ckm import MIRROR_COMMIT, load_attribution, load_manifest
 
 from ehr_strata.data.templates import parse_opt
+from support.ckm import MIRROR_COMMIT, load_attribution, load_manifest
 
 CKM = Path("third_party/ckm")
 TEMPLATES = CKM / "templates"

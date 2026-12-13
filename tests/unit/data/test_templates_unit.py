@@ -8,6 +8,7 @@ the stored OPT re-serialised). The real server is exercised by
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -69,10 +70,9 @@ class FakeServer:
                 server_error="Conflict",
                 server_message="exists",
             )
-        # EHRbase drops the XML declaration and re-indents; meaning is unchanged.
-        self.stored[template_id] = "\n".join(
-            line.strip() for line in text.splitlines()[1:] if line.strip()
-        )
+        # EHRbase stores the document re-serialised: no XML declaration, no
+        # comments, other namespace prefixes. The meaning is unchanged.
+        self.stored[template_id] = ET.tostring(ET.fromstring(text.encode()), encoding="unicode")
         return template_id
 
     async def get_template_opt(self, template_id: str) -> str:
@@ -135,9 +135,14 @@ def test_canonical_xml_sees_a_changed_text() -> None:
 
 
 def test_canonical_xml_of_the_stored_form_equals_the_file(repo_root: Path) -> None:
-    text = (repo_root / PROBLEM_LIST).read_text(encoding="utf-8")
-    reserialised = "\n".join(line.strip() for line in text.splitlines()[2:])
-    assert canonical_xml(reserialised) == canonical_xml(text.encode("utf-8"))
+    # Re-serialised as EHRbase does: declaration and comment gone, prefixes
+    # changed (ElementTree writes ns0:). Text content, multi-line text included,
+    # is kept as it is.
+    data = (repo_root / PROBLEM_LIST).read_bytes()
+    reserialised = ET.tostring(ET.fromstring(data), encoding="unicode")
+    assert reserialised != data.decode("utf-8")
+    assert "<!--" not in reserialised
+    assert canonical_xml(reserialised) == canonical_xml(data)
 
 
 # --- find_templates ------------------------------------------------------------------

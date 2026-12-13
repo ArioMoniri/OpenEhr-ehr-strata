@@ -27,7 +27,13 @@ from typing import Any
 import pytest
 
 from ehr_strata.data.templates import canonical_xml, parse_opt
-from ehr_strata.openehr import ConflictError, OpenEhrClient, ServerError, ValidationError
+from ehr_strata.openehr import (
+    CompositionFormat,
+    ConflictError,
+    OpenEhrClient,
+    ServerError,
+    ValidationError,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -212,6 +218,15 @@ async def test_section_template_has_no_example_composition(
     with pytest.raises(ServerError) as error:
         await client.get_template_example(PROBLEM_LIST_ID)
     assert error.value.status == 500
+    ehr = await client.create_ehr()
+    with pytest.raises(ServerError) as flat_error:
+        await client.create_composition(
+            ehr.ehr_id,
+            {"ctx/language": "en", "ctx/territory": "GB", "ctx/composer_name": "SYNTHETIC"},
+            format=CompositionFormat.FLAT,
+            template_id=PROBLEM_LIST_ID,
+        )
+    assert flat_error.value.status == 500
 
 
 async def _shell(repo_root: Path, client: OpenEhrClient) -> dict[str, Any]:
