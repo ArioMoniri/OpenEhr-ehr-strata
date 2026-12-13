@@ -18,7 +18,14 @@ from ehr_strata.contracts.index import Edge, EdgeType
 from ehr_strata.contracts.records import CanonicalRecord
 from ehr_strata.contracts.tiers import TierAssignment
 
-__all__ = ["SYMMETRIC_EDGE_TYPES", "Edge", "EdgeType", "LinkSource"]
+__all__ = [
+    "DIRECTED_EDGE_TYPES",
+    "HEREDITARY_EDGE_TYPES",
+    "SYMMETRIC_EDGE_TYPES",
+    "Edge",
+    "EdgeType",
+    "LinkSource",
+]
 
 SYMMETRIC_EDGE_TYPES: Final[frozenset[EdgeType]] = frozenset(
     {"shared_code", "same_composition", "same_folder", "item_tag"}
@@ -27,8 +34,34 @@ SYMMETRIC_EDGE_TYPES: Final[frozenset[EdgeType]] = frozenset(
 each such edge in both directions, with the same evidence and weight, so that
 ``IndexStore.neighbours``, which follows edges from source to destination,
 finds it from either end. The other types are proposed in the one direction
-their name gives (``rm_link``: from the record that carries the LINK to its
-target)."""
+their name gives; they are ``DIRECTED_EDGE_TYPES``."""
+
+DIRECTED_EDGE_TYPES: Final[frozenset[EdgeType]] = frozenset(
+    {
+        "rm_link",
+        "condition_to_family_history",
+        "condition_to_variant",
+        "drug_to_variant",
+        "patient_to_relative",
+    }
+)
+"""Edge types proposed only in the direction their name gives: ``rm_link``
+from the record that carries the LINK to its target, the others from the
+first-named record to the second. With ``SYMMETRIC_EDGE_TYPES`` these
+partition ``EdgeType``, so a new edge type needs a decision."""
+
+HEREDITARY_EDGE_TYPES: Final[frozenset[EdgeType]] = frozenset(
+    {
+        "condition_to_family_history",
+        "condition_to_variant",
+        "drug_to_variant",
+        "patient_to_relative",
+    }
+)
+"""Edge types every edge of which has an end assigned to Tier 2. One end of
+each is a family history entry, a genomic variant result or the relative's
+side of a family link, all of which the tier model puts in Tier 2 (SPEC
+section 6, ADR-0012), so these edges are stored only in ``tier2.edges``."""
 
 
 @runtime_checkable
@@ -63,12 +96,16 @@ class LinkSource(Protocol):
       I4). Edges with an end in Tier 2 are told apart by that end's
       assignment; the store keeps them in ``tier2.edges`` (ADR-0017);
     * an edge of a type in ``SYMMETRIC_EDGE_TYPES`` is proposed in both
-      directions.
+      directions, one in ``DIRECTED_EDGE_TYPES`` in one;
+    * an edge of a type in ``HEREDITARY_EDGE_TYPES`` has an end assigned to
+      Tier 2 (ADR-0012: patient-to-relative edges exist only in the Tier 2
+      index).
 
-    The caller guarantees that record IDs are distinct and that
-    ``assignments`` holds exactly one assignment per record, keyed by its
-    ``record_id``. ``records`` may come from several EHRs (a family is
-    several EHRs, ADR-0012); edges may cross them. Which records are given
+    The caller guarantees that record IDs are distinct, that ``assignments``
+    holds exactly one assignment per record, keyed by its ``record_id``, and
+    that a record assigned to Tier 2 is in no other tier, as the tier engine
+    and overrides ensure (ADR-0016, ADR-0019). ``records`` may come from
+    several EHRs (a family is several EHRs, ADR-0012); edges may cross them. Which records are given
     together is the caller's choice, and limiting what a reader may follow is
     the retriever's.
 

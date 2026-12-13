@@ -13,9 +13,11 @@ proposes at least one edge::
         def example(self) -> LinkExample:
             return LinkExample(records=..., assignments=...)
 
-The example is most useful when it has records in Tier 2 and records in
-several tiers, so that the Tier 2 check has something to remove. The suite
-adds unassigned records of its own.
+The example must have a record in Tier 2 and, unless the source proposes only
+hereditary edges, an edge with no end in Tier 2; the Tier 2 check fails
+otherwise, because it would compare nothing. A record in Tier 2 is in no
+other tier (``LinkExample`` refuses it). The suite adds unassigned records
+of its own.
 
 Each test calls one of the ``check_*`` functions, which raise
 ``AssertionError`` when the source breaks the contract. The contract tests in
@@ -23,10 +25,15 @@ Each test calls one of the ``check_*`` functions, which raise
 ``support.fake_link_source`` and show that each check catches a source that
 breaks it.
 
-The suite checks what can be checked from the outside. Two obligations of
-ADR-0020 it cannot check in general: that ``propose`` does no I/O, and that
-evidence is drawn only from the two ends and the source's configuration.
-Issues 28 to 30 test those in their own unit tests.
+The suite checks what can be checked from the outside. ADR-0020 lists the
+obligations it cannot check in general (no I/O, evidence only from the two
+ends, distinct names, directed types one way, evidence never a cause, the
+Tier 2 property beyond the example, configuration not derived from Tier 2);
+issues 28 to 30 test those in their own unit tests.
+
+Building an edge from another with ``edge.model_copy(update={"evidence":
+...})`` skips the validator that freezes the evidence; build a new
+``Edge(...)`` instead.
 """
 
 from __future__ import annotations
@@ -38,7 +45,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from ehr_strata.contracts import CanonicalRecord, Edge, LinkSource, TierAssignment
-from ehr_strata.contracts.links import SYMMETRIC_EDGE_TYPES
+from ehr_strata.contracts.links import HEREDITARY_EDGE_TYPES, SYMMETRIC_EDGE_TYPES
 from support.index_examples import record_id_for
 
 PERMUTATION_SEEDS = range(5)
@@ -52,7 +59,8 @@ class LinkExample:
     Raises:
         ValueError: if two records share a record ID, or the assignments are
             not keyed by exactly the records' IDs with matching
-            ``TierAssignment.record_id``.
+            ``TierAssignment.record_id``, or a record is in Tier 2 and
+            another tier (the tier engine never assigns that, ADR-0016).
     """
 
     records: tuple[CanonicalRecord, ...]
@@ -67,6 +75,8 @@ class LinkExample:
         for key, assignment in self.assignments.items():
             if assignment.record_id != key:
                 raise ValueError(f"the assignment under {key} is for {assignment.record_id}")
+            if 2 in assignment.tiers and len(assignment.tiers) > 1:
+                raise ValueError(f"{key} is in Tier 2 and another tier; Tier 2 only is the rule")
         object.__setattr__(self, "assignments", MappingProxyType(dict(self.assignments)))
 
     def reordered(self, order: Sequence[int]) -> LinkExample:
@@ -167,6 +177,16 @@ def check_edges_keep_the_contract(source: LinkSource, example: LinkExample) -> N
             assert reverse in edges, f"{edge.edge_type} edge without its reverse: {edge!r}"
 
 
+def check_hereditary_edges_reach_tier2(source: LinkSource, example: LinkExample) -> None:
+    """Every edge of a hereditary type has an end assigned to Tier 2 (ADR-0012)."""
+    tier2 = example.in_tier2()
+    for edge in propose(source, example):
+        if edge.edge_type in HEREDITARY_EDGE_TYPES:
+            assert edge.src_record_id in tier2 or edge.dst_record_id in tier2, (
+                f"{edge.edge_type} edge with no end in Tier 2: {edge!r}"
+            )
+
+
 def check_no_records_no_edges(source: LinkSource) -> None:
     """An empty input gives no edge."""
     assert propose(source, LinkExample((), {})) == [], "edges from no records"
@@ -180,7 +200,11 @@ def check_deterministic(source: LinkSource, example: LinkExample) -> None:
 
 
 def check_order_independent(source: LinkSource, example: LinkExample) -> None:
-    """The order of the records and of the mapping does not change the edges."""
+    """The order of the records and of the mapping does not change the edges.
+
+    The records and the mapping are reordered together, and then the mapping
+    alone, so a source that pairs them by position rather than by key fails.
+    """
     expected = Counter(propose(source, example))
     n = len(example.records)
     orders = [list(reversed(range(n)))]
@@ -191,6 +215,11 @@ def check_order_independent(source: LinkSource, example: LinkExample) -> None:
     for order in orders:
         got = Counter(propose(source, example.reordered(order)))
         assert got == expected, f"records in order {order} gave other edges"
+    for order in orders:
+        keys = [example.records[i].record_id for i in order]
+        mapping = {key: example.assignments[key] for key in keys}
+        got = Counter(source.propose(list(example.records), mapping))
+        assert got == expected, f"the mapping in order {order} gave other edges"
 
 
 def check_inputs_unchanged(source: LinkSource, example: LinkExample) -> None:
@@ -222,13 +251,22 @@ def check_tier2_does_not_reach_other_edges(source: LinkSource, example: LinkExam
     Such edges are stored where a reader without the Tier 2 scope sees them,
     so nothing in them, not even their weight, may depend on a Tier 2 record
     (project rule 6, invariant I4).
+
+    The example must have a Tier 2 record, and unless the source proposes
+    only hereditary edges, which always have an end in Tier 2, at least one
+    edge with no end in Tier 2; otherwise the check would compare nothing.
+    It covers only the example given.
     """
     tier2 = example.in_tier2()
+    assert tier2, "the example has no Tier 2 record; this check would prove nothing"
+    edges = propose(source, example)
     outside = Counter(
-        e
-        for e in propose(source, example)
-        if e.src_record_id not in tier2 and e.dst_record_id not in tier2
+        e for e in edges if e.src_record_id not in tier2 and e.dst_record_id not in tier2
     )
+    if not all(e.edge_type in HEREDITARY_EDGE_TYPES for e in edges):
+        assert outside, (
+            "the example gives no edge with no end in Tier 2; this check would prove nothing"
+        )
     assert Counter(propose(source, example.without(tier2))) == outside, (
         "edges outside Tier 2 change when Tier 2 records are left out"
     )
@@ -248,6 +286,9 @@ class LinkSourceSuite:
 
     def test_every_edge_keeps_the_contract(self, source: LinkSource, example: LinkExample) -> None:
         check_edges_keep_the_contract(source, example)
+
+    def test_hereditary_edges_reach_tier2(self, source: LinkSource, example: LinkExample) -> None:
+        check_hereditary_edges_reach_tier2(source, example)
 
     def test_no_records_give_no_edges(self, source: LinkSource) -> None:
         check_no_records_no_edges(source)

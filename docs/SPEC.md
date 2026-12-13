@@ -309,8 +309,10 @@ class LinkSource(Protocol):
 # distinct ends among the given records, each assigned to a tier, and
 # non-blank evidence; no edge twice. Records may span EHRs. Edge types in
 # SYMMETRIC_EDGE_TYPES (shared_code, same_composition, same_folder,
-# item_tag) are proposed in both directions. Evidence and weight come from
-# the two ends and the source's configuration only, so edges with no end in
+# item_tag) are proposed in both directions, DIRECTED_EDGE_TYPES (the other
+# five) in one. Every edge of a HEREDITARY_EDGE_TYPES type (the four
+# hereditary ones) has an end in Tier 2. Evidence and weight come from the
+# two ends and the source's configuration only, so edges with no end in
 # Tier 2 do not depend on Tier 2 records.
 
 class Embedder(Protocol):

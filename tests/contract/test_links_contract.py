@@ -606,6 +606,13 @@ BROKEN: list[tuple[str, Any, Callable[..., None], str, Callable[[], LinkExample]
         shared_code_example,
     ),
     (
+        "edge end unassigned",
+        Unchecked(),
+        check_edges_keep_the_contract,
+        "is unassigned",
+        shared_code_example,
+    ),
+    (
         "unassigned",
         Unchecked(),
         check_unassigned_records_get_no_edge,

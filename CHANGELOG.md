@@ -151,8 +151,9 @@ Keep a Changelog; the project has not made a release yet.
   SPEC sections 6, 7 and 9 updated (#18).
 - Link source contract `ehr_strata.contracts.links`: the `LinkSource`
   Protocol of SPEC section 7, with `Edge` and `EdgeType` imported from the
-  index contract, and `SYMMETRIC_EDGE_TYPES`, the four edge types proposed in
-  both directions. A source is a pure function of the records it is given,
+  index contract; `SYMMETRIC_EDGE_TYPES`, the four edge types proposed in
+  both directions, `DIRECTED_EDGE_TYPES`, the other five, and
+  `HEREDITARY_EDGE_TYPES`, whose edges always have an end in Tier 2. A source is a pure function of the records it is given,
   their assignments and its own configuration; every edge names its source,
   joins two given and assigned records, carries non-blank evidence and does
   not depend on Tier 2 records unless an end is in Tier 2. The conformance

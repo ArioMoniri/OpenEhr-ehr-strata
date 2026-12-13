@@ -20,7 +20,12 @@ from ehr_strata.contracts.index import (
     TierAccessError,
     TierQuery,
 )
-from ehr_strata.contracts.links import SYMMETRIC_EDGE_TYPES, LinkSource
+from ehr_strata.contracts.links import (
+    DIRECTED_EDGE_TYPES,
+    HEREDITARY_EDGE_TYPES,
+    SYMMETRIC_EDGE_TYPES,
+    LinkSource,
+)
 from ehr_strata.contracts.records import CanonicalRecord, Coded, Provenance, Quantity, RmLink
 from ehr_strata.contracts.tiers import (
     Band,
@@ -34,6 +39,8 @@ from ehr_strata.contracts.tiers import (
 )
 
 __all__ = [
+    "DIRECTED_EDGE_TYPES",
+    "HEREDITARY_EDGE_TYPES",
     "SYMMETRIC_EDGE_TYPES",
     "Band",
     "CanonicalRecord",
