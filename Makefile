@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test format up down test-int
+.PHONY: help setup lint typecheck test licences format up down test-int
 
 # Tests that need the running compose stack are excluded from `make test`.
 UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
@@ -33,6 +33,9 @@ down: ## Stop the compose stack and remove its volumes
 
 test-int: ## Run integration and golden tests against the running stack
 	uv run --frozen $(ENV_FILE) pytest -m "integration or golden"
+
+licences: ## Check dependency licences against ADR-0010
+	uv run --frozen python scripts/check_licences.py
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .
