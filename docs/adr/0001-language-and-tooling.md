@@ -19,6 +19,10 @@ pytest with hypothesis, pre-commit.
 - mypy 2.4.1 (2026-10-28). ty reached 1.0.0 only on 2026-12-01 and states that
   minor releases may add new type errors; rejected for now on maturity.
 - uv 0.13.15, ruff 0.17.7, pytest 9.2.0, hypothesis 6.173.2 (PyPI).
+- Test-only additions, current stable on PyPI, checked 2026-12-13: anyio
+  4.16.0 (2026-11-01, MIT), whose pytest plugin runs the async tests and which
+  `httpx2` already depends on, chosen over adding pytest-asyncio; PyYAML 6.0.4
+  (2026-11-20, MIT), to read `compose.yaml` and other YAML files in tests.
 
 ## Consequences
 CI matrix 3.12, 3.13, 3.14. Python 3.15 is added when onnxruntime supports it.

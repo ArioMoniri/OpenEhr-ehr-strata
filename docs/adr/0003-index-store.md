@@ -34,6 +34,22 @@ numbered migration files.
   Postgres. Not adopted yet because it needs a custom image; it is measured in
   the retrieval bake-off against built-in full-text search.
 
+## Pins
+Pins checked 2026-12-13 against Docker Hub (tag and digest of the multi-platform
+image index, linux/amd64 and linux/arm64) and written into `compose.yaml`:
+
+- `pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d`,
+  pushed 2026-12-08. It contains PostgreSQL 18.7 and reports `extversion`
+  1.0.0. `1.0.0-pg18` is the same digest on the check date; a
+  `1.0.0-pg18-bookworm` variant also exists. The Debian release is named in
+  the tag so that a rebuild of the image cannot change it silently. 174 MB
+  compressed, 690 MB on disk (amd64).
+- `asyncpg==0.32.0` (2026-10-06, Apache-2.0, PyPI).
+
+PostgreSQL 18 images keep their data below `/var/lib/postgresql/18`, so the
+volume is mounted at `/var/lib/postgresql`, not at `/var/lib/postgresql/data`
+as for PostgreSQL 16.
+
 ## Risks and fallback
 pgvector 1.0.0 is five days old. Fallback: 0.8.7 on the same PostgreSQL major
 with `hnsw.iterative_scan` set explicitly. The rebuild command makes switching

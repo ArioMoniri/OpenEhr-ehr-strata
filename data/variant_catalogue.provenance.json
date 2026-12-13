@@ -1,0 +1,2331 @@
+{
+  "schema_version": 2,
+  "generated_by": "scripts/build_variant_catalogue.py",
+  "note": "Variant definitions only, no individual-level data. Every catalogue value is copied from the source line or record whose SHA-256 is given below.",
+  "sources": {
+    "clinvar": {
+      "url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz",
+      "file_name": "variant_summary.txt.gz",
+      "bytes": 459392210,
+      "sha256": "317873b4521a42fe77aa8114ee0af0f7c508d013f4c4352b32162730bf858065",
+      "md5": "b17bd8f0b44ad456b1478b38cbb1ecb7",
+      "last_modified": "Wed, 09 Dec 2026 03:04:57 GMT",
+      "retrieved_at": "2026-12-13T11:48:06Z",
+      "md5_published": "b17bd8f0b44ad456b1478b38cbb1ecb7",
+      "header_sha256": "bb610610c848dabd96807c98843c773375e0b8637c3f1938053d7341aad6bb6d"
+    },
+    "gencc": {
+      "url": "https://thegencc.org/download/action/submissions-export-tsv?format=new",
+      "file_name": "gencc-submissions.tsv",
+      "bytes": 26029403,
+      "sha256": "b2ae17f35cab98dcc14572d5edeb3e3a1d1874ba7aeed0e7bed157bfd2b2ada8",
+      "md5": "3978d3774713624ca1fabf21b3653be5",
+      "last_modified": "Sun, 13 Dec 2026 06:01:32 GMT",
+      "retrieved_at": "2026-12-13T11:48:08Z",
+      "etag": "3978d3774713624ca1fabf21b3653be5"
+    }
+  },
+  "selection_config": {
+    "path": "config/variant_selection.toml",
+    "sha256": "c808d807317446cd083d35f9e0f3ccfd7c6c87307b7045c3d1e794ba0eb6a2df"
+  },
+  "catalogue": {
+    "path": "data/variant_catalogue.csv",
+    "sha256": "f006e68dfacd0455a26d09b4aaa4025ff104b5aabe0ab24769c04902b0ad746a",
+    "row_count": 43,
+    "columns": [
+      "variation_id",
+      "allele_id",
+      "rcv_accessions",
+      "gene_symbol",
+      "hgnc_id",
+      "name",
+      "variant_type",
+      "clinical_significance",
+      "review_status",
+      "last_evaluated",
+      "phenotype_list",
+      "phenotype_ids",
+      "assembly",
+      "chromosome_accession",
+      "chromosome",
+      "start",
+      "stop",
+      "position_vcf",
+      "reference_allele_vcf",
+      "alternate_allele_vcf",
+      "selection_rule",
+      "mode_of_inheritance",
+      "inheritance_source"
+    ]
+  },
+  "conditions": {
+    "path": "data/variant_conditions.csv",
+    "sha256": "27cd5526deb67713620dfbf4183849754e26ba63851fc6d297f2b84a4e4c20b3",
+    "row_count": 170,
+    "columns": [
+      "variation_id",
+      "allele_id",
+      "hgnc_id",
+      "disease_curie",
+      "disease_title",
+      "moi_curie",
+      "moi_title",
+      "classification_curie",
+      "classification_title",
+      "submitter_curie",
+      "submitter_title",
+      "sgc_id",
+      "version_number"
+    ]
+  },
+  "rows": [
+    {
+      "variation_id": 17660,
+      "allele_id": 32699,
+      "selection_rule": "disease",
+      "source_line_sha256": "7274fe4fb6db3bdbe6e18446646240b1fe8b0070a6e149b98d37618b3d256486",
+      "catalogue_row_sha256": "8179f042270b6593f8979b4d348166891bc93c5a573137f46b43028b1367fc44",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100827",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "d28a57945741b8fced02dff70d5fd4d6bfbb4a003034a5b73916ecfc1f385a8a"
+        },
+        {
+          "sgc_id": "SGC-107752",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "dadaa64a25edebce5b4ccef27e10c5a0e0f57929beddad863330871f7339ecce"
+        },
+        {
+          "sgc_id": "SGC-112057",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "2f727da3d74938d471e574d01472f9a0452b8b91971a2269f2f4ac2ab738aa21"
+        }
+      ]
+    },
+    {
+      "variation_id": 17662,
+      "allele_id": 32701,
+      "selection_rule": "disease",
+      "source_line_sha256": "b01e3fa5a6e93dfd1f3f62d85644948bee7a68e049c20d236252991f37321c2d",
+      "catalogue_row_sha256": "3cd1963eee3847aa1a46d30006b2c313871ae9a412a9d1b002a953b495fcb25e",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100827",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "d28a57945741b8fced02dff70d5fd4d6bfbb4a003034a5b73916ecfc1f385a8a"
+        },
+        {
+          "sgc_id": "SGC-105431",
+          "version_number": "2",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0054748",
+          "disease_title": "Fanconi anemia, complementation group S",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "583e578fcf87fd2e62bda30b9d75a7cbd26ada2546faa6be41ad136e58321d40"
+        },
+        {
+          "sgc_id": "SGC-106891",
+          "version_number": "2",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0700268",
+          "disease_title": "BRCA1-related cancer predisposition",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "856a05502e244f33b141e9361cd331f49c994f5738b7352eb05f6dd06b29002c"
+        },
+        {
+          "sgc_id": "SGC-107752",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "dadaa64a25edebce5b4ccef27e10c5a0e0f57929beddad863330871f7339ecce"
+        },
+        {
+          "sgc_id": "SGC-112057",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "2f727da3d74938d471e574d01472f9a0452b8b91971a2269f2f4ac2ab738aa21"
+        },
+        {
+          "sgc_id": "SGC-124300",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0054748",
+          "disease_title": "Fanconi anemia, complementation group S",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "G2P",
+          "source_record_sha256": "17733d25ddb6fb4d4c488f375b842147d05abc233dc165fb1812bf9169dc8443"
+        }
+      ]
+    },
+    {
+      "variation_id": 17665,
+      "allele_id": 32704,
+      "selection_rule": "disease",
+      "source_line_sha256": "de008789e8aef3f69b85a5208cc75af74023d3c373111ccc2ec2d07b7a91ae7f",
+      "catalogue_row_sha256": "d5e32dd4c7b21124c53f48172b2fd8d67f85086955fe270af5f7110ffb19d015",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100827",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "d28a57945741b8fced02dff70d5fd4d6bfbb4a003034a5b73916ecfc1f385a8a"
+        },
+        {
+          "sgc_id": "SGC-106891",
+          "version_number": "2",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0700268",
+          "disease_title": "BRCA1-related cancer predisposition",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "856a05502e244f33b141e9361cd331f49c994f5738b7352eb05f6dd06b29002c"
+        },
+        {
+          "sgc_id": "SGC-107752",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "dadaa64a25edebce5b4ccef27e10c5a0e0f57929beddad863330871f7339ecce"
+        },
+        {
+          "sgc_id": "SGC-112057",
+          "version_number": "1",
+          "gene_curie": "HGNC:1100",
+          "disease_curie": "MONDO:0011450",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "2f727da3d74938d471e574d01472f9a0452b8b91971a2269f2f4ac2ab738aa21"
+        }
+      ]
+    },
+    {
+      "variation_id": 9317,
+      "allele_id": 24356,
+      "selection_rule": "disease",
+      "source_line_sha256": "4e23cc80e72ebae60fe63b7c59b029b6d87f672a06c5de867a282c0b9d721f99",
+      "catalogue_row_sha256": "1783c5aebd16502f39a0bd32e861baf57efff2a4e67c94aa250d46b841ac9a68",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100829",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "03a441eb5aa4f3a0f8326b30d53fc849e9d8fbba1a7d95621fe615646de7fcd5"
+        },
+        {
+          "sgc_id": "SGC-107753",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "7f606b07057152a45c0f80f169242154f01b81fe062ea6b77887d5cedc88ac2c"
+        },
+        {
+          "sgc_id": "SGC-112059",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "6998b53658d4ffdc6f283c0d3f37d0b79d5936f00dc0284be223371473696182"
+        }
+      ]
+    },
+    {
+      "variation_id": 9318,
+      "allele_id": 24357,
+      "selection_rule": "disease",
+      "source_line_sha256": "1cd46032155d140c0d95be9392864445ec3a341568407bd016d457f3dedc0f90",
+      "catalogue_row_sha256": "07c440d1cb2e346a3680a224585c19911935713777573c9ded3f9cdf70c6b727",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100829",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "03a441eb5aa4f3a0f8326b30d53fc849e9d8fbba1a7d95621fe615646de7fcd5"
+        },
+        {
+          "sgc_id": "SGC-106882",
+          "version_number": "2",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0700269",
+          "disease_title": "BRCA2-related cancer predisposition",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "7a2c032bf5df2f6260e26a0c84b9bccd228e3ef72fa7642a4d4c4ced7ecb86d3"
+        },
+        {
+          "sgc_id": "SGC-107753",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "7f606b07057152a45c0f80f169242154f01b81fe062ea6b77887d5cedc88ac2c"
+        },
+        {
+          "sgc_id": "SGC-112059",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "6998b53658d4ffdc6f283c0d3f37d0b79d5936f00dc0284be223371473696182"
+        }
+      ]
+    },
+    {
+      "variation_id": 9319,
+      "allele_id": 24358,
+      "selection_rule": "disease",
+      "source_line_sha256": "00ea541f3f8f5f55e8a4cd2d10334c1a3b1ed42133b982773495092d91bff173",
+      "catalogue_row_sha256": "8823f79b0052195b233ec6f940e29c1b3221265d31159ca579d3b78512230213",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100829",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "03a441eb5aa4f3a0f8326b30d53fc849e9d8fbba1a7d95621fe615646de7fcd5"
+        },
+        {
+          "sgc_id": "SGC-107753",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "7f606b07057152a45c0f80f169242154f01b81fe062ea6b77887d5cedc88ac2c"
+        },
+        {
+          "sgc_id": "SGC-112059",
+          "version_number": "1",
+          "gene_curie": "HGNC:1101",
+          "disease_curie": "MONDO:0012933",
+          "disease_title": "breast-ovarian cancer, familial, susceptibility to, 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "6998b53658d4ffdc6f283c0d3f37d0b79d5936f00dc0284be223371473696182"
+        }
+      ]
+    },
+    {
+      "variation_id": 17079,
+      "allele_id": 32118,
+      "selection_rule": "disease",
+      "source_line_sha256": "da28f123aef5f42ff377b917865f84511f6ab532400203a8a8f999b0767e2a97",
+      "catalogue_row_sha256": "95a0cecab599fb542a1b30bb31e9891b190c8718f092c084dfea27d8d45a23f5",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100356",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "4f373dc667ec5d8b9acf3504910f71b6b6ce8e1914bd17f9863724746bd60eb1"
+        },
+        {
+          "sgc_id": "SGC-104317",
+          "version_number": "2",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e42e699c14c84afbeb292fec10fd80af89e4781ef2840e3f8279d764e99611ef"
+        },
+        {
+          "sgc_id": "SGC-107748",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "5737768571f0251927db6918f403d9842484e87cf24df9672bb5c69ac80ba9d2"
+        },
+        {
+          "sgc_id": "SGC-124108",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "717d95286d967f445363f5a91bbcef31fdda3379a3f1fec0fafc687466c21330"
+        }
+      ]
+    },
+    {
+      "variation_id": 17085,
+      "allele_id": 32124,
+      "selection_rule": "disease",
+      "source_line_sha256": "c247512b7ded187838bfcee40c4d3f6dbc070084314d80ab5845d35272727af4",
+      "catalogue_row_sha256": "d602183756fa589a1c7035c62ff4e75f9b71c8971cbbe7b4d7db0c803a6f66bb",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100356",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "4f373dc667ec5d8b9acf3504910f71b6b6ce8e1914bd17f9863724746bd60eb1"
+        },
+        {
+          "sgc_id": "SGC-104317",
+          "version_number": "2",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e42e699c14c84afbeb292fec10fd80af89e4781ef2840e3f8279d764e99611ef"
+        },
+        {
+          "sgc_id": "SGC-107748",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "5737768571f0251927db6918f403d9842484e87cf24df9672bb5c69ac80ba9d2"
+        },
+        {
+          "sgc_id": "SGC-124108",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "717d95286d967f445363f5a91bbcef31fdda3379a3f1fec0fafc687466c21330"
+        }
+      ]
+    },
+    {
+      "variation_id": 17088,
+      "allele_id": 32127,
+      "selection_rule": "disease",
+      "source_line_sha256": "2562f80b743970df2b98614df2dc01f55a48a78dd77175cb6f2a6041313058c7",
+      "catalogue_row_sha256": "713d3da108dfaa52c86a610c5433282539557c2744baf7adf1f9fc6553ef3539",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-100355",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0010159",
+          "disease_title": "mismatch repair cancer syndrome 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "8669c3c5fca38ccb134cd74b290e7fdfecf29678406ab0026e566936a202f655"
+        },
+        {
+          "sgc_id": "SGC-100356",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "4f373dc667ec5d8b9acf3504910f71b6b6ce8e1914bd17f9863724746bd60eb1"
+        },
+        {
+          "sgc_id": "SGC-104317",
+          "version_number": "2",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e42e699c14c84afbeb292fec10fd80af89e4781ef2840e3f8279d764e99611ef"
+        },
+        {
+          "sgc_id": "SGC-105776",
+          "version_number": "2",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0010159",
+          "disease_title": "mismatch repair cancer syndrome 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "abb7a7b60f610d21b0b76eed382174a97f47c39d4e328e1fe62cf1dc6f9c4b36"
+        },
+        {
+          "sgc_id": "SGC-107748",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0012249",
+          "disease_title": "Lynch syndrome 2",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "5737768571f0251927db6918f403d9842484e87cf24df9672bb5c69ac80ba9d2"
+        },
+        {
+          "sgc_id": "SGC-113416",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0010159",
+          "disease_title": "mismatch repair cancer syndrome 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "be7102dc232fbe4f462b91a911fcc0547aaac61d96d99a776101e76a28d9b45a"
+        },
+        {
+          "sgc_id": "SGC-122964",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0010159",
+          "disease_title": "mismatch repair cancer syndrome 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "cc44b3016117fa5541e67d0ceb1e9a20dbfbce907279ff10e4e3d49bfe2d2463"
+        },
+        {
+          "sgc_id": "SGC-124108",
+          "version_number": "1",
+          "gene_curie": "HGNC:7127",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "717d95286d967f445363f5a91bbcef31fdda3379a3f1fec0fafc687466c21330"
+        }
+      ]
+    },
+    {
+      "variation_id": 1753,
+      "allele_id": 16792,
+      "selection_rule": "disease",
+      "source_line_sha256": "c724c4b167b296cfcdf03d7b4e3069b865b271f56fe4f5dea38e8666eabd7f4b",
+      "catalogue_row_sha256": "407b09d44b896dbaf5dc3da1f1307fa0f628a55163105a8c0b5d719d91005519",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-104070",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "dd77a35eb86fd1796d1050d142df19f57a08a0d139b99a0b8e13405d90f2e30a"
+        },
+        {
+          "sgc_id": "SGC-104989",
+          "version_number": "2",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "34ea02b413d381ece1ef060aba66b559364bf82a8657e75cb7cd2c93b75b3c3f"
+        },
+        {
+          "sgc_id": "SGC-107749",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "08ea733928def79b15e62c0e044793894817c699e4f54a6f50890a091ed3a9d3"
+        },
+        {
+          "sgc_id": "SGC-113447",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "ebf087c57b62f3a45aa58cebeaea1ec6168e5f6bbb273e648f7e4eb0960aa959"
+        },
+        {
+          "sgc_id": "SGC-124111",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1090c0e444864a3ac3573d5d4969bad72480491cdf62a9774bfd6cb244ff7060"
+        }
+      ]
+    },
+    {
+      "variation_id": 1755,
+      "allele_id": 16794,
+      "selection_rule": "disease",
+      "source_line_sha256": "d12ea8b2aaaf8ddcd01aca38e89e78f7e68fe191836b16bf03e8a0fa7bf3ea0b",
+      "catalogue_row_sha256": "f20252850908d9c1b17c0856ec36d6a4e852dc91017d903275d33e8a7e31aea1",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-104070",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "dd77a35eb86fd1796d1050d142df19f57a08a0d139b99a0b8e13405d90f2e30a"
+        },
+        {
+          "sgc_id": "SGC-104989",
+          "version_number": "2",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "34ea02b413d381ece1ef060aba66b559364bf82a8657e75cb7cd2c93b75b3c3f"
+        },
+        {
+          "sgc_id": "SGC-106520",
+          "version_number": "2",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0010159",
+          "disease_title": "mismatch repair cancer syndrome 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "f979be6ebcdf602448d0ec1688818fe53b84acaab681091fcc82a0727020aed1"
+        },
+        {
+          "sgc_id": "SGC-107749",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "08ea733928def79b15e62c0e044793894817c699e4f54a6f50890a091ed3a9d3"
+        },
+        {
+          "sgc_id": "SGC-107998",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0008018",
+          "disease_title": "Muir-Torre syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "ae37e8bdc711786c2d1fb98fe89b2909e66e5b26b4421123dd48321f97b3ea37"
+        },
+        {
+          "sgc_id": "SGC-113447",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "ebf087c57b62f3a45aa58cebeaea1ec6168e5f6bbb273e648f7e4eb0960aa959"
+        },
+        {
+          "sgc_id": "SGC-124111",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1090c0e444864a3ac3573d5d4969bad72480491cdf62a9774bfd6cb244ff7060"
+        }
+      ]
+    },
+    {
+      "variation_id": 1756,
+      "allele_id": 16795,
+      "selection_rule": "disease",
+      "source_line_sha256": "1a2948927661b52209e2bed1a3e1b71fd63931e8b50006eee8b12b3cc00691c1",
+      "catalogue_row_sha256": "9050b5d76361cfe7eee6224ce2c04ed5fe049f290b4df5851526458d7757e3c0",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-104070",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "dd77a35eb86fd1796d1050d142df19f57a08a0d139b99a0b8e13405d90f2e30a"
+        },
+        {
+          "sgc_id": "SGC-104989",
+          "version_number": "2",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "34ea02b413d381ece1ef060aba66b559364bf82a8657e75cb7cd2c93b75b3c3f"
+        },
+        {
+          "sgc_id": "SGC-107749",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "08ea733928def79b15e62c0e044793894817c699e4f54a6f50890a091ed3a9d3"
+        },
+        {
+          "sgc_id": "SGC-113447",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0007356",
+          "disease_title": "Lynch syndrome 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "ebf087c57b62f3a45aa58cebeaea1ec6168e5f6bbb273e648f7e4eb0960aa959"
+        },
+        {
+          "sgc_id": "SGC-124111",
+          "version_number": "1",
+          "gene_curie": "HGNC:7325",
+          "disease_curie": "MONDO:0005835",
+          "disease_title": "Lynch syndrome",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1090c0e444864a3ac3573d5d4969bad72480491cdf62a9774bfd6cb244ff7060"
+        }
+      ]
+    },
+    {
+      "variation_id": 3683,
+      "allele_id": 18722,
+      "selection_rule": "disease",
+      "source_line_sha256": "2e3d5704784dfa1df8952b84bdb5847fb9bfe47eda6ae33e63bd0386b672caab",
+      "catalogue_row_sha256": "604f0cb87bd45085d303ab27df8d7d362fb7a8c5764e26557281a202b96f6987",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106268",
+          "version_number": "2",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e6fb4887eaff12efbccb61facabf1bd5c561df67b36b93cc14b943864a9d8c89"
+        },
+        {
+          "sgc_id": "SGC-107835",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "1cd9aa013da65bd6f025c4c28f718c1f4baf22639bfe6a1f63edf86a13b80809"
+        },
+        {
+          "sgc_id": "SGC-113221",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "025b11c5013c297fa6cd3ff6b5f9f6e021e716be373c5a3dbf72cb48b6254396"
+        },
+        {
+          "sgc_id": "SGC-114999",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "f6427dd0f2e37a0b9f85ad8c177dfb1f686750ce231eb9f0d9e6ae4f58507f0d"
+        },
+        {
+          "sgc_id": "SGC-180007",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "7dabb91f89518b7542e31524f974bb02e508d87cf74d115081d122d4d5f803ef"
+        }
+      ]
+    },
+    {
+      "variation_id": 3685,
+      "allele_id": 18724,
+      "selection_rule": "disease",
+      "source_line_sha256": "2737619233dc75966923d63af189d2d101809388fb9f99d4786d2ff6ea6d521e",
+      "catalogue_row_sha256": "526b3dd04274ed097edfe52845a4fb5c14d746a90adddd87bad72d1fa17a3b12",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106268",
+          "version_number": "2",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e6fb4887eaff12efbccb61facabf1bd5c561df67b36b93cc14b943864a9d8c89"
+        },
+        {
+          "sgc_id": "SGC-107835",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "1cd9aa013da65bd6f025c4c28f718c1f4baf22639bfe6a1f63edf86a13b80809"
+        },
+        {
+          "sgc_id": "SGC-113221",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "025b11c5013c297fa6cd3ff6b5f9f6e021e716be373c5a3dbf72cb48b6254396"
+        },
+        {
+          "sgc_id": "SGC-114999",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "f6427dd0f2e37a0b9f85ad8c177dfb1f686750ce231eb9f0d9e6ae4f58507f0d"
+        },
+        {
+          "sgc_id": "SGC-180007",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "7dabb91f89518b7542e31524f974bb02e508d87cf74d115081d122d4d5f803ef"
+        }
+      ]
+    },
+    {
+      "variation_id": 3686,
+      "allele_id": 18725,
+      "selection_rule": "disease",
+      "source_line_sha256": "fb312ea0a0fff2f22f0feb6a979befaf593a566c44553fdaef824f09d3759707",
+      "catalogue_row_sha256": "ba39e87c99328e83e625b8e64f6167a6b80b160600bb84959252b1c5808b776e",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106268",
+          "version_number": "2",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "e6fb4887eaff12efbccb61facabf1bd5c561df67b36b93cc14b943864a9d8c89"
+        },
+        {
+          "sgc_id": "SGC-107835",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "1cd9aa013da65bd6f025c4c28f718c1f4baf22639bfe6a1f63edf86a13b80809"
+        },
+        {
+          "sgc_id": "SGC-113221",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "025b11c5013c297fa6cd3ff6b5f9f6e021e716be373c5a3dbf72cb48b6254396"
+        },
+        {
+          "sgc_id": "SGC-114999",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "f6427dd0f2e37a0b9f85ad8c177dfb1f686750ce231eb9f0d9e6ae4f58507f0d"
+        },
+        {
+          "sgc_id": "SGC-180007",
+          "version_number": "1",
+          "gene_curie": "HGNC:6547",
+          "disease_curie": "MONDO:0007750",
+          "disease_title": "hypercholesterolemia, familial, 1",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "7dabb91f89518b7542e31524f974bb02e508d87cf74d115081d122d4d5f803ef"
+        }
+      ]
+    },
+    {
+      "variation_id": 7105,
+      "allele_id": 22144,
+      "selection_rule": "disease",
+      "source_line_sha256": "2da8d6d509b8b883f09358569949f0590079a47476b32ea9c14e76cd774fc29f",
+      "catalogue_row_sha256": "99e8622e1ad13d9bbca7a7caae6bbf4912a927992835a484648cb6345a7e6c0a",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-112251",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "74fbf10ec9f26315625b92063a8bef66852c9923ed8c252164931fa7ba723563"
+        },
+        {
+          "sgc_id": "SGC-114918",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "c59040b96bbdb96a5f91a1f479e040676b32e535edb511ddf98621a6d28b1b7c"
+        },
+        {
+          "sgc_id": "SGC-115166",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "220a99e39c6328a271f0bd9701b4c6f466fa15a37a8ef766c97dc0d7026234bd"
+        },
+        {
+          "sgc_id": "SGC-179549",
+          "version_number": "2",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "00ea2cd5b78beaf7d7d084ea39a4c0e34943205fb514902304588fa99be3b77d"
+        },
+        {
+          "sgc_id": "SGC-179889",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0010178",
+          "disease_title": "congenital bilateral aplasia of vas deferens from CFTR mutation",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "ea92e97200bf665316dbd2f3d62c42bfb70067bac34c974879cd6a322beb8df7"
+        },
+        {
+          "sgc_id": "SGC-179890",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "deee2f26afb82f8f599bd93dc01c83b163f6375a1695a9b311dea1c895dfec9d"
+        }
+      ]
+    },
+    {
+      "variation_id": 7106,
+      "allele_id": 22145,
+      "selection_rule": "disease",
+      "source_line_sha256": "66f3c29651eb8acff4296976335a7051e5de26346e55c3fd46fefe7420b59cd4",
+      "catalogue_row_sha256": "b0ef626c9b158cfac796ae96dd9635340421e3b29751d6b6c8ad7994170642c2",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-112251",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "74fbf10ec9f26315625b92063a8bef66852c9923ed8c252164931fa7ba723563"
+        },
+        {
+          "sgc_id": "SGC-114918",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "c59040b96bbdb96a5f91a1f479e040676b32e535edb511ddf98621a6d28b1b7c"
+        },
+        {
+          "sgc_id": "SGC-115166",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "220a99e39c6328a271f0bd9701b4c6f466fa15a37a8ef766c97dc0d7026234bd"
+        },
+        {
+          "sgc_id": "SGC-179549",
+          "version_number": "2",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "00ea2cd5b78beaf7d7d084ea39a4c0e34943205fb514902304588fa99be3b77d"
+        },
+        {
+          "sgc_id": "SGC-179889",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0010178",
+          "disease_title": "congenital bilateral aplasia of vas deferens from CFTR mutation",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "ea92e97200bf665316dbd2f3d62c42bfb70067bac34c974879cd6a322beb8df7"
+        },
+        {
+          "sgc_id": "SGC-179890",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "deee2f26afb82f8f599bd93dc01c83b163f6375a1695a9b311dea1c895dfec9d"
+        }
+      ]
+    },
+    {
+      "variation_id": 7107,
+      "allele_id": 22146,
+      "selection_rule": "disease",
+      "source_line_sha256": "762de320c3152927b0a29f11158d28f183c81ca081b3bde79f03e171ca23fa9f",
+      "catalogue_row_sha256": "c48ea9e9152556a9ff38fe7247e1eb392ac5e8194cd3ab7d7c6d47916350cbc1",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-112251",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "74fbf10ec9f26315625b92063a8bef66852c9923ed8c252164931fa7ba723563"
+        },
+        {
+          "sgc_id": "SGC-114918",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "c59040b96bbdb96a5f91a1f479e040676b32e535edb511ddf98621a6d28b1b7c"
+        },
+        {
+          "sgc_id": "SGC-115166",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "220a99e39c6328a271f0bd9701b4c6f466fa15a37a8ef766c97dc0d7026234bd"
+        },
+        {
+          "sgc_id": "SGC-179549",
+          "version_number": "2",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "00ea2cd5b78beaf7d7d084ea39a4c0e34943205fb514902304588fa99be3b77d"
+        },
+        {
+          "sgc_id": "SGC-179889",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0010178",
+          "disease_title": "congenital bilateral aplasia of vas deferens from CFTR mutation",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "ea92e97200bf665316dbd2f3d62c42bfb70067bac34c974879cd6a322beb8df7"
+        },
+        {
+          "sgc_id": "SGC-179890",
+          "version_number": "1",
+          "gene_curie": "HGNC:1884",
+          "disease_curie": "MONDO:0009061",
+          "disease_title": "cystic fibrosis",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "deee2f26afb82f8f599bd93dc01c83b163f6375a1695a9b311dea1c895dfec9d"
+        }
+      ]
+    },
+    {
+      "variation_id": 15090,
+      "allele_id": 30129,
+      "selection_rule": "disease",
+      "source_line_sha256": "f827c8745d7df13b985d3357a5743233bec45f37cfa66d1a8bc9537403776772",
+      "catalogue_row_sha256": "82791896b3060a6ef93d7236eeabe51d272ca88b4922ad157adba2df48699f23",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-115209",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0019402",
+          "disease_title": "beta thalassemia",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "4bf017afda64bae990b5bf194e7e40333f7177a303383d2c5e676470c0385cf9"
+        }
+      ]
+    },
+    {
+      "variation_id": 15126,
+      "allele_id": 30165,
+      "selection_rule": "disease",
+      "source_line_sha256": "34cf4ba5e68bf1802912c11b8b3a1a7dde9191ebff5eaf767f5478c969fb99ea",
+      "catalogue_row_sha256": "aa932512ac2bbbfac5b001f1129eabb592ad24d62435752223e9dd2f244711b4",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-101271",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "54f096349090bcf0506bf1b4c3ffd7e0a723a93f7fdd55e463fc8cb7e6318a09"
+        },
+        {
+          "sgc_id": "SGC-105986",
+          "version_number": "4",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011381",
+          "disease_title": "dominant beta-thalassemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "557b59cd81a91ba1d57be0d6c9ffd8e8e9c60eed396841c54f0da2b1223a15bc"
+        },
+        {
+          "sgc_id": "SGC-106505",
+          "version_number": "2",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "b76cb6b7a5995ac2f0116afa0956ccfa0deda39766553d22df7372fed724ed01"
+        },
+        {
+          "sgc_id": "SGC-111208",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "5c3e6d6464c4c80f1ed548ab81031593688b328a85c539e7b8ba382270bf2148"
+        },
+        {
+          "sgc_id": "SGC-111209",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0007705",
+          "disease_title": "Heinz body anemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "44f9d8c633505018f30c7608acfba6d14fab1224077a1c8acb9ebe1a65323601"
+        },
+        {
+          "sgc_id": "SGC-112369",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011381",
+          "disease_title": "dominant beta-thalassemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "ea197160fcec12a370847cb42d2337c3dbba80f3b5a3f0fb9f370b865ebd6bb3"
+        },
+        {
+          "sgc_id": "SGC-112372",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "1f274d3401d81400ae49552c72ed063cb21e21ac9fa0af97651b21bd950bf8c2"
+        },
+        {
+          "sgc_id": "SGC-115209",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0019402",
+          "disease_title": "beta thalassemia",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "4bf017afda64bae990b5bf194e7e40333f7177a303383d2c5e676470c0385cf9"
+        },
+        {
+          "sgc_id": "SGC-175249",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0007705",
+          "disease_title": "Heinz body anemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "ecd7ebf322c01ae915e6b7872c06a74a8606badb30032f8f16f117098b3ff7d8"
+        },
+        {
+          "sgc_id": "SGC-175250",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0020989",
+          "disease_title": "hereditary persistence of fetal hemoglobin",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "c6319173581947d29961a19cf21da2856f7cbc98e927bbf311c836bb7eb2abde"
+        },
+        {
+          "sgc_id": "SGC-175252",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011381",
+          "disease_title": "dominant beta-thalassemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "0e22ecabecad00490b43abd3e62a3dfdbcdeedafaf7859d2a97f15bcad3dc2f9"
+        },
+        {
+          "sgc_id": "SGC-175253",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "58fc3d8c7aeda45fc876a64a9426af131b45cde2bdfa918af9ced33d915b5d09"
+        },
+        {
+          "sgc_id": "SGC-175254",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "c2bce9665a003965dbe32b5ae2a7d45fde4c48e2bd1280ed483b7a792bdfb09c"
+        },
+        {
+          "sgc_id": "SGC-179985",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011381",
+          "disease_title": "dominant beta-thalassemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "fd1a32c263d4ec855e53c2d4ea1d110e3d72690e8ed05dd315bf6ae042e3f196"
+        },
+        {
+          "sgc_id": "SGC-179986",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "5a95bca61d89ef22565e64ceb67cc54181945387b9d58d3bfc2b3ae4a1d542b4"
+        }
+      ]
+    },
+    {
+      "variation_id": 15152,
+      "allele_id": 30191,
+      "selection_rule": "disease",
+      "source_line_sha256": "16a78b3498af66ecea1bd4ff71aa0e72fefb6e3cdfd5f9358b574d7218eeea57",
+      "catalogue_row_sha256": "935323f5c498c49d9defa6912863ea33e8acac043fd0db46500430fa7d5afce6",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-101271",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Semidominant",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "54f096349090bcf0506bf1b4c3ffd7e0a723a93f7fdd55e463fc8cb7e6318a09"
+        },
+        {
+          "sgc_id": "SGC-106505",
+          "version_number": "2",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "b76cb6b7a5995ac2f0116afa0956ccfa0deda39766553d22df7372fed724ed01"
+        },
+        {
+          "sgc_id": "SGC-111208",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "5c3e6d6464c4c80f1ed548ab81031593688b328a85c539e7b8ba382270bf2148"
+        },
+        {
+          "sgc_id": "SGC-111209",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0007705",
+          "disease_title": "Heinz body anemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "44f9d8c633505018f30c7608acfba6d14fab1224077a1c8acb9ebe1a65323601"
+        },
+        {
+          "sgc_id": "SGC-112372",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "1f274d3401d81400ae49552c72ed063cb21e21ac9fa0af97651b21bd950bf8c2"
+        },
+        {
+          "sgc_id": "SGC-115209",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0019402",
+          "disease_title": "beta thalassemia",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "4bf017afda64bae990b5bf194e7e40333f7177a303383d2c5e676470c0385cf9"
+        },
+        {
+          "sgc_id": "SGC-175249",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0007705",
+          "disease_title": "Heinz body anemia",
+          "moi_title": "Autosomal dominant",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "ecd7ebf322c01ae915e6b7872c06a74a8606badb30032f8f16f117098b3ff7d8"
+        },
+        {
+          "sgc_id": "SGC-175253",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "58fc3d8c7aeda45fc876a64a9426af131b45cde2bdfa918af9ced33d915b5d09"
+        },
+        {
+          "sgc_id": "SGC-175254",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0013517",
+          "disease_title": "beta-thalassemia HBB/LCRB",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "c2bce9665a003965dbe32b5ae2a7d45fde4c48e2bd1280ed483b7a792bdfb09c"
+        },
+        {
+          "sgc_id": "SGC-179986",
+          "version_number": "1",
+          "gene_curie": "HGNC:4827",
+          "disease_curie": "MONDO:0011382",
+          "disease_title": "sickle cell disease",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "5a95bca61d89ef22565e64ceb67cc54181945387b9d58d3bfc2b3ae4a1d542b4"
+        }
+      ]
+    },
+    {
+      "variation_id": 19,
+      "allele_id": 15058,
+      "selection_rule": "disease",
+      "source_line_sha256": "1ef2192b14633cbd19dd2c26bfe936e790f0be92c6549bf3feb0d60243fd2237",
+      "catalogue_row_sha256": "21736784f41f875c54b156ae3b066c36a39fc60e1c9ce340798f1fe941b55277",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-107557",
+          "version_number": "2",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "647d4709d272be2d018a818d5bb949b2ca5d1731373bfa1abd778b06447e6e97"
+        },
+        {
+          "sgc_id": "SGC-108406",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "fe680fbb92c33592a0579efc37e25a8e37d399a6d84d51489dbb27125aa2dae4"
+        },
+        {
+          "sgc_id": "SGC-111216",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "5b7c87b3d293c21012fda1aff49bd3e2d2df0c645128730e95db33b61fceff56"
+        },
+        {
+          "sgc_id": "SGC-114979",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "ecb3052a37bd1d6d7e1b203c3ede1b6f70327a50a1608553b9b22f83c1cf89e9"
+        },
+        {
+          "sgc_id": "SGC-123120",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "423445a0539d41064cc8fde4894b21b515a768a3af7739704eab0c4d5410c681"
+        },
+        {
+          "sgc_id": "SGC-175266",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "b3127a542417ef4b0e60235869a8c5c3331deecdc047580003712c7e69af8fff"
+        }
+      ]
+    },
+    {
+      "variation_id": 407073,
+      "allele_id": 395090,
+      "selection_rule": "disease",
+      "source_line_sha256": "0341cc28a41250ddf9771d722896e88c77e0ae41b091c8c9bcd78aa975b9512f",
+      "catalogue_row_sha256": "a40aad39b374b85e9ac8413edb12e54043f123623ca2d8bfd1b479104d9643fb",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-107557",
+          "version_number": "2",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "647d4709d272be2d018a818d5bb949b2ca5d1731373bfa1abd778b06447e6e97"
+        },
+        {
+          "sgc_id": "SGC-108406",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "fe680fbb92c33592a0579efc37e25a8e37d399a6d84d51489dbb27125aa2dae4"
+        },
+        {
+          "sgc_id": "SGC-111216",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "5b7c87b3d293c21012fda1aff49bd3e2d2df0c645128730e95db33b61fceff56"
+        },
+        {
+          "sgc_id": "SGC-114979",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "ecb3052a37bd1d6d7e1b203c3ede1b6f70327a50a1608553b9b22f83c1cf89e9"
+        },
+        {
+          "sgc_id": "SGC-123120",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "423445a0539d41064cc8fde4894b21b515a768a3af7739704eab0c4d5410c681"
+        },
+        {
+          "sgc_id": "SGC-175266",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "b3127a542417ef4b0e60235869a8c5c3331deecdc047580003712c7e69af8fff"
+        }
+      ]
+    },
+    {
+      "variation_id": 407079,
+      "allele_id": 395689,
+      "selection_rule": "disease",
+      "source_line_sha256": "073a963fd7ef4a63849888a6015ab68452c34ad5bb8ddb2d5b9eb60b49ae65a5",
+      "catalogue_row_sha256": "a09595e574dba50fdedd7d3674d8ee82a17f3d39a19ccd705ced4567df8bd2ec",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-107557",
+          "version_number": "2",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "647d4709d272be2d018a818d5bb949b2ca5d1731373bfa1abd778b06447e6e97"
+        },
+        {
+          "sgc_id": "SGC-108406",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Genomics England PanelApp",
+          "source_record_sha256": "fe680fbb92c33592a0579efc37e25a8e37d399a6d84d51489dbb27125aa2dae4"
+        },
+        {
+          "sgc_id": "SGC-111216",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "5b7c87b3d293c21012fda1aff49bd3e2d2df0c645128730e95db33b61fceff56"
+        },
+        {
+          "sgc_id": "SGC-114979",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Laboratory for Molecular Medicine",
+          "source_record_sha256": "ecb3052a37bd1d6d7e1b203c3ede1b6f70327a50a1608553b9b22f83c1cf89e9"
+        },
+        {
+          "sgc_id": "SGC-123120",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "423445a0539d41064cc8fde4894b21b515a768a3af7739704eab0c4d5410c681"
+        },
+        {
+          "sgc_id": "SGC-175266",
+          "version_number": "1",
+          "gene_curie": "HGNC:4886",
+          "disease_curie": "MONDO:0021001",
+          "disease_title": "hemochromatosis type 1",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "b3127a542417ef4b0e60235869a8c5c3331deecdc047580003712c7e69af8fff"
+        }
+      ]
+    },
+    {
+      "variation_id": 576,
+      "allele_id": 15615,
+      "selection_rule": "disease",
+      "source_line_sha256": "437d97201c846d9bf0cfd114b771506a27a1b13168269bd8873dac5da02b730d",
+      "catalogue_row_sha256": "3bc91179ed0c062205601016dc99269c03a2c3755a5ebcce04107bbd3d18f9f2",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106573",
+          "version_number": "4",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "5dd0f03dd6a06a0bf770a302081b82750b53c97d4c8cdef2b75fe93566f5852d"
+        },
+        {
+          "sgc_id": "SGC-109801",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "55ffe35eb300ddb463295ee836c1bbd911def470e370efc5ef746f5b0f5b444e"
+        },
+        {
+          "sgc_id": "SGC-115247",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "747f52cee1294c7460c0dadc60dba2b3c7fcf9e05138f17b660ee4cbacac160d"
+        },
+        {
+          "sgc_id": "SGC-121907",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1f0d7a53f440dbd7e7cb129043d90b0f61db2b90ac0177b1d9917952e2db9abc"
+        },
+        {
+          "sgc_id": "SGC-177566",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "8d48c24fdbe9e67f28d722433f908b9aaa21e8f1f1b03e13f6542cac0e9196cf"
+        }
+      ]
+    },
+    {
+      "variation_id": 577,
+      "allele_id": 15616,
+      "selection_rule": "disease",
+      "source_line_sha256": "0bab362df575a707c9614a13c37367a4b067d637e38e9647f30faccb8d2cc712",
+      "catalogue_row_sha256": "166a22cff84a12b61471372bbcdda0de27c24a0b55dcad135e8fba74169b8f50",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106573",
+          "version_number": "4",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "5dd0f03dd6a06a0bf770a302081b82750b53c97d4c8cdef2b75fe93566f5852d"
+        },
+        {
+          "sgc_id": "SGC-109801",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "55ffe35eb300ddb463295ee836c1bbd911def470e370efc5ef746f5b0f5b444e"
+        },
+        {
+          "sgc_id": "SGC-115247",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "747f52cee1294c7460c0dadc60dba2b3c7fcf9e05138f17b660ee4cbacac160d"
+        },
+        {
+          "sgc_id": "SGC-121907",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1f0d7a53f440dbd7e7cb129043d90b0f61db2b90ac0177b1d9917952e2db9abc"
+        },
+        {
+          "sgc_id": "SGC-177566",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "8d48c24fdbe9e67f28d722433f908b9aaa21e8f1f1b03e13f6542cac0e9196cf"
+        }
+      ]
+    },
+    {
+      "variation_id": 578,
+      "allele_id": 15617,
+      "selection_rule": "disease",
+      "source_line_sha256": "489ecabfd5ca0c841c3c5e54c4baacb67cc5871be1831a41a4ac23ff9efe602c",
+      "catalogue_row_sha256": "ec7f472950ce940c99ba405f23cc84a31e3b1ec30f83531199e881bcae9e8311",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-106573",
+          "version_number": "4",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "5dd0f03dd6a06a0bf770a302081b82750b53c97d4c8cdef2b75fe93566f5852d"
+        },
+        {
+          "sgc_id": "SGC-109801",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "55ffe35eb300ddb463295ee836c1bbd911def470e370efc5ef746f5b0f5b444e"
+        },
+        {
+          "sgc_id": "SGC-115247",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Myriad Women's Health",
+          "source_record_sha256": "747f52cee1294c7460c0dadc60dba2b3c7fcf9e05138f17b660ee4cbacac160d"
+        },
+        {
+          "sgc_id": "SGC-121907",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "1f0d7a53f440dbd7e7cb129043d90b0f61db2b90ac0177b1d9917952e2db9abc"
+        },
+        {
+          "sgc_id": "SGC-177566",
+          "version_number": "1",
+          "gene_curie": "HGNC:8582",
+          "disease_curie": "MONDO:0009861",
+          "disease_title": "phenylketonuria",
+          "moi_title": "Autosomal recessive",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "8d48c24fdbe9e67f28d722433f908b9aaa21e8f1f1b03e13f6542cac0e9196cf"
+        }
+      ]
+    },
+    {
+      "variation_id": 11209,
+      "allele_id": 26248,
+      "selection_rule": "disease",
+      "source_line_sha256": "57e2ab9a3a48ddf2c21c8169bcbdda25fdaca0913cb84e66a78140483f70aa42",
+      "catalogue_row_sha256": "fe8d3885a3275399b06e17c941314b2973627af73363eb343a8eb11a42776e5d",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-101029",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "1288abc2a845ba5b172398d855bc1fbca3f92b7dd4c7d70e74c78b199ff2d4c9"
+        },
+        {
+          "sgc_id": "SGC-112443",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "59296f6937d99ffb4bd1f56dd3fff6ee8b7b50a94a8176257d9514048baf52f3"
+        },
+        {
+          "sgc_id": "SGC-123570",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "f2137658e86c86a89b040e34be9ddcbf21c8cb41e692359d364d740b5e13c57b"
+        },
+        {
+          "sgc_id": "SGC-179926",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "302b92a53acbb1cc27e6939150e9f98c5184600393ff14942756d75a3dd101ab"
+        }
+      ]
+    },
+    {
+      "variation_id": 11210,
+      "allele_id": 26249,
+      "selection_rule": "disease",
+      "source_line_sha256": "9fe717ff8bc745d1dc2a127db168c0ce20d097dc7fa95e320863de0b6f0bc399",
+      "catalogue_row_sha256": "211abecc48a3745d304231b50d418ac339e52a8efdbfbf237759e3a983e7564d",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-101029",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "1288abc2a845ba5b172398d855bc1fbca3f92b7dd4c7d70e74c78b199ff2d4c9"
+        },
+        {
+          "sgc_id": "SGC-112443",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "59296f6937d99ffb4bd1f56dd3fff6ee8b7b50a94a8176257d9514048baf52f3"
+        },
+        {
+          "sgc_id": "SGC-123570",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "f2137658e86c86a89b040e34be9ddcbf21c8cb41e692359d364d740b5e13c57b"
+        },
+        {
+          "sgc_id": "SGC-179926",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "302b92a53acbb1cc27e6939150e9f98c5184600393ff14942756d75a3dd101ab"
+        }
+      ]
+    },
+    {
+      "variation_id": 11211,
+      "allele_id": 26250,
+      "selection_rule": "disease",
+      "source_line_sha256": "305a36840aff3268d4f665545d5988e49e10232964f7e45b6994c0cbaac5d539",
+      "catalogue_row_sha256": "573dc3ca4160daa6dd5608422d98207551c87e0b3e0b67041ec9833c9aa5391a",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-101027",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010311",
+          "disease_title": "Becker muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "60a7cc1e30f28fee54033ca2e2e2013bc6b5cd49c9ae1bee7039ceb4f71df8fd"
+        },
+        {
+          "sgc_id": "SGC-101029",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "Ambry Genetics",
+          "source_record_sha256": "1288abc2a845ba5b172398d855bc1fbca3f92b7dd4c7d70e74c78b199ff2d4c9"
+        },
+        {
+          "sgc_id": "SGC-112443",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "59296f6937d99ffb4bd1f56dd3fff6ee8b7b50a94a8176257d9514048baf52f3"
+        },
+        {
+          "sgc_id": "SGC-123570",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "G2P",
+          "source_record_sha256": "f2137658e86c86a89b040e34be9ddcbf21c8cb41e692359d364d740b5e13c57b"
+        },
+        {
+          "sgc_id": "SGC-179926",
+          "version_number": "1",
+          "gene_curie": "HGNC:2928",
+          "disease_curie": "MONDO:0010679",
+          "disease_title": "Duchenne muscular dystrophy",
+          "moi_title": "X-linked recessive",
+          "classification_title": "Definitive",
+          "submitter_title": "Natera",
+          "source_record_sha256": "302b92a53acbb1cc27e6939150e9f98c5184600393ff14942756d75a3dd101ab"
+        }
+      ]
+    },
+    {
+      "variation_id": 10085,
+      "allele_id": 25124,
+      "selection_rule": "disease",
+      "source_line_sha256": "65f3321b8df2c1ae6b42aa68181d009b51b669fc1eaeddefe77b17d32420312b",
+      "catalogue_row_sha256": "ed2f55e25f06d55d3aff096325c9f077c0c47f5f81f34fb31f91bbbb39ab8135",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-105063",
+          "version_number": "2",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "f2e333649db6b632923f64af329b2e1349a425463be88ba313ac55e8afc28ae9"
+        },
+        {
+          "sgc_id": "SGC-109724",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "4563f12a2288b425705d00fa1c6a325537e5805c9067a3c14d23806f5951ce71"
+        },
+        {
+          "sgc_id": "SGC-178862",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "6205404619e87fc1796ffad6cdc75eff4b29cbe27c2885ab6ef5f69fa478f2ff"
+        }
+      ]
+    },
+    {
+      "variation_id": 10086,
+      "allele_id": 25125,
+      "selection_rule": "disease",
+      "source_line_sha256": "5ba862c864c897e91bb47fc893cb5052f5431f6d65e7139c6ddc4662b00cd0e0",
+      "catalogue_row_sha256": "495c01e5bf835f5e983b45b1431d4ee789248b9a46e2545f61f8fea07ecc9e15",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-105063",
+          "version_number": "2",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "f2e333649db6b632923f64af329b2e1349a425463be88ba313ac55e8afc28ae9"
+        },
+        {
+          "sgc_id": "SGC-109724",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "4563f12a2288b425705d00fa1c6a325537e5805c9067a3c14d23806f5951ce71"
+        },
+        {
+          "sgc_id": "SGC-178862",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "6205404619e87fc1796ffad6cdc75eff4b29cbe27c2885ab6ef5f69fa478f2ff"
+        }
+      ]
+    },
+    {
+      "variation_id": 10088,
+      "allele_id": 25127,
+      "selection_rule": "disease",
+      "source_line_sha256": "8236aba006283732b1ce4a62831fb1ae03de8be228ed481fd90a4f70a1735707",
+      "catalogue_row_sha256": "20f54966b74049aa209da38cf8977295b1e35db81fba30c75386a7bae116d8e3",
+      "inheritance_records": [
+        {
+          "sgc_id": "SGC-105063",
+          "version_number": "2",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Definitive",
+          "submitter_title": "ClinGen",
+          "source_record_sha256": "f2e333649db6b632923f64af329b2e1349a425463be88ba313ac55e8afc28ae9"
+        },
+        {
+          "sgc_id": "SGC-109724",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "Labcorp Genetics (formerly Invitae)",
+          "source_record_sha256": "4563f12a2288b425705d00fa1c6a325537e5805c9067a3c14d23806f5951ce71"
+        },
+        {
+          "sgc_id": "SGC-178862",
+          "version_number": "1",
+          "gene_curie": "HGNC:3546",
+          "disease_curie": "MONDO:0010602",
+          "disease_title": "hemophilia A",
+          "moi_title": "X-linked",
+          "classification_title": "Strong",
+          "submitter_title": "PanelApp Australia",
+          "source_record_sha256": "6205404619e87fc1796ffad6cdc75eff4b29cbe27c2885ab6ef5f69fa478f2ff"
+        }
+      ]
+    },
+    {
+      "variation_id": 16898,
+      "allele_id": 31937,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "b3dbd11afdb47ba860dfd9bc5530676804b16dbb6087b1ccc61fd53360024eb7",
+      "catalogue_row_sha256": "9c7103bffe8ab557f98320d4f97b43b77e0aebaeb38b091425fbaae8f8da98a0",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 16899,
+      "allele_id": 31938,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "b5e0cdfa3634b7d9205a28bf0a6d80afa9a736aabb8461cb59a58b4a5389339b",
+      "catalogue_row_sha256": "50a47da6667f6ff4c5a22dbfe6baac384eb75790968e5cb2302b116a5fed5186",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 16900,
+      "allele_id": 31939,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "d17ee9fb4f33d0de82dcb605a347b85dd278179f2b9c76b14d14517aa0e37a20",
+      "catalogue_row_sha256": "9f031c73fab63b060af49eab9e44ea62c3d934cb69ca7c049a7e5685459c7e1f",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 432,
+      "allele_id": 15471,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "cea38dd0000b35802159867d4f4a346388ce73473258d22efe709d194a186492",
+      "catalogue_row_sha256": "5901e29d2a636022b9495990089e48398abf1e9b0308b32f7110c53edee7c324",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 435,
+      "allele_id": 15474,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "b3ebe44d22df7c628a11afbddd9669d8060aa392d9f845b6964fb60d6817dd63",
+      "catalogue_row_sha256": "d3bf627136642917aa997c1603fea1e992ac6c16fe0c38fd365d6ab10a7b22ff",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 88974,
+      "allele_id": 94529,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "5d56d41bbfeb79ec354a8978a0d84204dc90d6d68736c09976aa8de774201e72",
+      "catalogue_row_sha256": "d9db440b76d22d60563951cf89436282adfc2c3ec35437e2a04ccdeef97ab24d",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 37346,
+      "allele_id": 40587,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "3794fc087c4e02d1b7a143211bb1d160e41719ded48fae24b71c34efd246029c",
+      "catalogue_row_sha256": "e8ba8b75e135614af27e08a7c12ff99fbb2dc233fffe9274f5d00990b375873e",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 2211,
+      "allele_id": 17250,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "2907f16cca943b511c1ff2b4aedf2832e187fa60b8c35ebc6ddc5be656816fd0",
+      "catalogue_row_sha256": "0afd49cfa441b494e39648e5e62bd39408fdb878a537acb9afb98298bfc9434b",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 2212,
+      "allele_id": 17251,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "e88ba6ed31a0ae83697385678f1cc9636d5fa8e90dc5e34027e19e8dfbf88548",
+      "catalogue_row_sha256": "84ae1d9f4466a44311bb5e4a5d6a338ead26576cc0e4acdcfb65b58c3310a6b8",
+      "inheritance_records": []
+    },
+    {
+      "variation_id": 37344,
+      "allele_id": 38302,
+      "selection_rule": "pharmacogenomic",
+      "source_line_sha256": "e406fde3dad4646ad9389ab2d672fdca64e4cd49879ad41ee517c4d266f60ac8",
+      "catalogue_row_sha256": "f9d5359574e8381009de76706565ae955d4db6082e567638075d90638c06e53b",
+      "inheritance_records": []
+    }
+  ]
+}

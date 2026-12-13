@@ -1,0 +1,171 @@
+variation_id,allele_id,hgnc_id,disease_curie,disease_title,moi_curie,moi_title,classification_curie,classification_title,submitter_curie,submitter_title,sgc_id,version_number
+17660,32699,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100827,1
+17660,32699,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107752,1
+17660,32699,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112057,1
+17662,32701,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100827,1
+17662,32701,HGNC:1100,MONDO:0054748,"Fanconi anemia, complementation group S",HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105431,2
+17662,32701,HGNC:1100,MONDO:0700268,BRCA1-related cancer predisposition,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106891,2
+17662,32701,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107752,1
+17662,32701,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112057,1
+17662,32701,HGNC:1100,MONDO:0054748,"Fanconi anemia, complementation group S",HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000112,G2P,SGC-124300,1
+17665,32704,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100827,1
+17665,32704,HGNC:1100,MONDO:0700268,BRCA1-related cancer predisposition,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106891,2
+17665,32704,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107752,1
+17665,32704,HGNC:1100,MONDO:0011450,"breast-ovarian cancer, familial, susceptibility to, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112057,1
+9317,24356,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100829,1
+9317,24356,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107753,1
+9317,24356,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112059,1
+9318,24357,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100829,1
+9318,24357,HGNC:1101,MONDO:0700269,BRCA2-related cancer predisposition,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106882,2
+9318,24357,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107753,1
+9318,24357,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112059,1
+9319,24358,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100829,1
+9319,24358,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107753,1
+9319,24358,HGNC:1101,MONDO:0012933,"breast-ovarian cancer, familial, susceptibility to, 2",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112059,1
+17079,32118,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100356,1
+17079,32118,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104317,2
+17079,32118,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107748,1
+17079,32118,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124108,1
+17085,32124,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100356,1
+17085,32124,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104317,2
+17085,32124,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107748,1
+17085,32124,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124108,1
+17088,32127,HGNC:7127,MONDO:0010159,mismatch repair cancer syndrome 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100355,1
+17088,32127,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-100356,1
+17088,32127,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104317,2
+17088,32127,HGNC:7127,MONDO:0010159,mismatch repair cancer syndrome 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105776,2
+17088,32127,HGNC:7127,MONDO:0012249,Lynch syndrome 2,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107748,1
+17088,32127,HGNC:7127,MONDO:0010159,mismatch repair cancer syndrome 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113416,1
+17088,32127,HGNC:7127,MONDO:0010159,mismatch repair cancer syndrome 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-122964,1
+17088,32127,HGNC:7127,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124108,1
+1753,16792,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-104070,1
+1753,16792,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104989,2
+1753,16792,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107749,1
+1753,16792,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113447,1
+1753,16792,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124111,1
+1755,16794,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-104070,1
+1755,16794,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104989,2
+1755,16794,HGNC:7325,MONDO:0010159,mismatch repair cancer syndrome 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106520,2
+1755,16794,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107749,1
+1755,16794,HGNC:7325,MONDO:0008018,Muir-Torre syndrome,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107998,1
+1755,16794,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113447,1
+1755,16794,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124111,1
+1756,16795,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-104070,1
+1756,16795,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-104989,2
+1756,16795,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107749,1
+1756,16795,HGNC:7325,MONDO:0007356,Lynch syndrome 1,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113447,1
+1756,16795,HGNC:7325,MONDO:0005835,Lynch syndrome,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-124111,1
+3683,18722,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106268,2
+3683,18722,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107835,1
+3683,18722,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113221,1
+3683,18722,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114999,1
+3683,18722,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-180007,1
+3685,18724,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106268,2
+3685,18724,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107835,1
+3685,18724,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113221,1
+3685,18724,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114999,1
+3685,18724,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-180007,1
+3686,18725,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106268,2
+3686,18725,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-107835,1
+3686,18725,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-113221,1
+3686,18725,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114999,1
+3686,18725,HGNC:6547,MONDO:0007750,"hypercholesterolemia, familial, 1",HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-180007,1
+7105,22144,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112251,1
+7105,22144,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114918,1
+7105,22144,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115166,1
+7105,22144,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-179549,2
+7105,22144,HGNC:1884,MONDO:0010178,congenital bilateral aplasia of vas deferens from CFTR mutation,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179889,1
+7105,22144,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179890,1
+7106,22145,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112251,1
+7106,22145,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114918,1
+7106,22145,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115166,1
+7106,22145,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-179549,2
+7106,22145,HGNC:1884,MONDO:0010178,congenital bilateral aplasia of vas deferens from CFTR mutation,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179889,1
+7106,22145,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179890,1
+7107,22146,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112251,1
+7107,22146,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114918,1
+7107,22146,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115166,1
+7107,22146,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-179549,2
+7107,22146,HGNC:1884,MONDO:0010178,congenital bilateral aplasia of vas deferens from CFTR mutation,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179889,1
+7107,22146,HGNC:1884,MONDO:0009061,cystic fibrosis,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179890,1
+15090,30129,HGNC:4827,MONDO:0019402,beta thalassemia,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115209,1
+15126,30165,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101271,1
+15126,30165,HGNC:4827,MONDO:0011381,dominant beta-thalassemia,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105986,4
+15126,30165,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106505,2
+15126,30165,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111208,1
+15126,30165,HGNC:4827,MONDO:0007705,Heinz body anemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111209,1
+15126,30165,HGNC:4827,MONDO:0011381,dominant beta-thalassemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112369,1
+15126,30165,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112372,1
+15126,30165,HGNC:4827,MONDO:0019402,beta thalassemia,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115209,1
+15126,30165,HGNC:4827,MONDO:0007705,Heinz body anemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175249,1
+15126,30165,HGNC:4827,MONDO:0020989,hereditary persistence of fetal hemoglobin,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175250,1
+15126,30165,HGNC:4827,MONDO:0011381,dominant beta-thalassemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175252,1
+15126,30165,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175253,1
+15126,30165,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175254,1
+15126,30165,HGNC:4827,MONDO:0011381,dominant beta-thalassemia,HP:0000006,Autosomal dominant,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179985,1
+15126,30165,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179986,1
+15152,30191,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0032113,Semidominant,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101271,1
+15152,30191,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106505,2
+15152,30191,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111208,1
+15152,30191,HGNC:4827,MONDO:0007705,Heinz body anemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111209,1
+15152,30191,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112372,1
+15152,30191,HGNC:4827,MONDO:0019402,beta thalassemia,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115209,1
+15152,30191,HGNC:4827,MONDO:0007705,Heinz body anemia,HP:0000006,Autosomal dominant,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175249,1
+15152,30191,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175253,1
+15152,30191,HGNC:4827,MONDO:0013517,beta-thalassemia HBB/LCRB,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175254,1
+15152,30191,HGNC:4827,MONDO:0011382,sickle cell disease,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179986,1
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-107557,2
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-108406,1
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111216,1
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114979,1
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123120,1
+19,15058,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175266,1
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-107557,2
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-108406,1
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111216,1
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114979,1
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123120,1
+407073,395090,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175266,1
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-107557,2
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000104,Genomics England PanelApp,SGC-108406,1
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-111216,1
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000107,Laboratory for Molecular Medicine,SGC-114979,1
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123120,1
+407079,395689,HGNC:4886,MONDO:0021001,hemochromatosis type 1,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-175266,1
+576,15615,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106573,4
+576,15615,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109801,1
+576,15615,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115247,1
+576,15615,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-121907,1
+576,15615,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-177566,1
+577,15616,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106573,4
+577,15616,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109801,1
+577,15616,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115247,1
+577,15616,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-121907,1
+577,15616,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-177566,1
+578,15617,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-106573,4
+578,15617,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109801,1
+578,15617,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000108,Myriad Women's Health,SGC-115247,1
+578,15617,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-121907,1
+578,15617,HGNC:8582,MONDO:0009861,phenylketonuria,HP:0000007,Autosomal recessive,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-177566,1
+11209,26248,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101029,1
+11209,26248,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112443,1
+11209,26248,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123570,1
+11209,26248,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001419,X-linked recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179926,1
+11210,26249,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101029,1
+11210,26249,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112443,1
+11210,26249,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123570,1
+11210,26249,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001419,X-linked recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179926,1
+11211,26250,HGNC:2928,MONDO:0010311,Becker muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101027,1
+11211,26250,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000101,Ambry Genetics,SGC-101029,1
+11211,26250,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-112443,1
+11211,26250,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000112,G2P,SGC-123570,1
+11211,26250,HGNC:2928,MONDO:0010679,Duchenne muscular dystrophy,HP:0001419,X-linked recessive,GENCC:100001,Definitive,GENCC:000123,Natera,SGC-179926,1
+10085,25124,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105063,2
+10085,25124,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109724,1
+10085,25124,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-178862,1
+10086,25125,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105063,2
+10086,25125,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109724,1
+10086,25125,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-178862,1
+10088,25127,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100001,Definitive,GENCC:000102,ClinGen,SGC-105063,2
+10088,25127,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000106,Labcorp Genetics (formerly Invitae),SGC-109724,1
+10088,25127,HGNC:3546,MONDO:0010602,hemophilia A,HP:0001417,X-linked,GENCC:100002,Strong,GENCC:000111,PanelApp Australia,SGC-178862,1
