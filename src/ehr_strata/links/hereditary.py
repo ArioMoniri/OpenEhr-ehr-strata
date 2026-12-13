@@ -50,11 +50,27 @@ Matching
   SNOMED CT problem matches nothing. One edge is proposed per GenCC
   submission row, with that row as evidence. Conditions are taken from the
   per-condition table only, never from ClinVar's phenotype fields (ADR-0012).
-* ``patient_to_relative`` (:class:`RelativeLinkSource`): from an entry in
-  Tier 2 of the proband's EHR whose subject is a relative with the link's
-  relationship code, to each record in Tier 2 of that relative's EHR. Only
-  links whose disclosure flag is exactly ``True`` give edges; see
-  :class:`RelativeLink`.
+
+  Conditions are matched per variant, not per gene: only the rows of the
+  variant's own catalogue row count. GenCC curates gene and condition, but
+  the per-condition table keeps a GenCC submission for a variant only when
+  ClinVar reports that condition for that variant, so a condition of another
+  variant of the same gene is not one any source states for this variant.
+  A variant result whose subject is a relative is never a destination: the
+  edge is about the patient's own result.
+
+  ``gencc_classification`` is the CURIE of the GenCC curation's
+  classification of the gene and condition. It is provenance of that
+  curation, kept so a reader can find the submission, and is never rendered
+  as text about the patient.
+* ``patient_to_relative`` (:class:`RelativeLinkSource`): from each entry a
+  ``RelativeLink`` names in ``proband_entries`` (by versioned object ID and
+  entry path) that is in Tier 2 of the proband's EHR, has a relative as its
+  subject and carries the link's relationship code, to each record in Tier 2
+  of the relative's EHR whose subject is the relative themself. Only open
+  links give edges: ``disclosure_allowed`` exactly ``True`` for every link of
+  the pair, and nothing malformed under the same link ID or pair; see
+  :class:`RelativeLinkSource` and the amendment to ADR-0012.
 
 ``drug_to_variant`` is not proposed. The pharmacogenomic rows of the
 committed catalogue name a drug only in ClinVar's free-text
@@ -82,9 +98,16 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import ValidationError
 
-from ehr_strata.contracts import CanonicalRecord, Coded, Edge, TierAssignment
+from ehr_strata.contracts import (
+    CanonicalRecord,
+    Coded,
+    Edge,
+    EntryRef,
+    RelativeLink,
+    TierAssignment,
+)
 from ehr_strata.data.variants import Variant, VariantCondition, load_catalogue, load_conditions
 
 __all__ = [
@@ -96,7 +119,6 @@ __all__ = [
     "WEIGHT",
     "ConditionVariantLinkSource",
     "FamilyHistoryLinkSource",
-    "RelativeLink",
     "RelativeLinkSource",
 ]
 
@@ -327,7 +349,7 @@ class ConditionVariantLinkSource:
         results = [
             (r, self._variants_of(r))
             for r in records
-            if _in_tier2(r, assignments) and _is_variant_result(r)
+            if _in_tier2(r, assignments) and _is_variant_result(r) and not r.subject_is_relative
         ]
         for problem in _problems(records, assignments):
             matches = sorted(
@@ -365,71 +387,76 @@ class ConditionVariantLinkSource:
                             )
 
 
-class RelativeLink(BaseModel, frozen=True, extra="forbid"):
-    """One link between a proband and a relative, with its disclosure flag.
+def _link_id_of(entry: object) -> str | None:
+    """Return the link ID an entry names, if it names one as a non-blank string."""
+    if isinstance(entry, RelativeLink):
+        value: object = entry.__dict__.get("link_id")
+    elif isinstance(entry, Mapping):
+        value = entry.get("link_id")
+    else:
+        return None
+    return value if isinstance(value, str) and value.strip() else None
 
-    Relative links are not on ``CanonicalRecord``. The hereditary generator
-    (issue 12) records them per relative (ADR-0012), and the caller passes
-    them to :class:`RelativeLinkSource` when it builds it. This is the shape
-    the source reads; an entry of any other shape gives no edge.
-    """
 
-    link_id: str = Field(min_length=1)
-    """Identifier of the link; recorded in the edge's evidence."""
-    proband_ehr_id: UUID
-    """The EHR that holds the family history entry about the relative."""
-    relative_ehr_id: UUID
-    """The relative's own EHR."""
-    relationship_terminology: str
-    relationship_code: str
-    """The relationship as coded in ``PARTY_RELATED.relationship`` of the
-    proband's entries about this relative."""
-    disclosure_allowed: bool = Field(strict=True)
-    """``True`` only if the relative consented to disclosure. Strict: ``1``,
-    ``"true"`` or ``None`` are refused, never read as ``True``."""
-
-    @field_validator("link_id", "relationship_terminology", "relationship_code")
-    @classmethod
-    def _not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("must not be blank")
-        return value
-
-    @model_validator(mode="after")
-    def _two_ehrs(self) -> Self:
-        if self.proband_ehr_id == self.relative_ehr_id:
-            raise ValueError("proband and relative are the same EHR")
-        return self
+def _pair_of(entry: object) -> tuple[UUID, UUID] | None:
+    """Return the (proband, relative) EHR pair an entry names, if it names one."""
+    if isinstance(entry, RelativeLink):
+        fields: Mapping[str, object] = entry.__dict__
+    elif isinstance(entry, Mapping):
+        fields = entry
+    else:
+        return None
+    try:
+        return (UUID(str(fields["proband_ehr_id"])), UUID(str(fields["relative_ehr_id"])))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
 
 
 def _parse_link(entry: object) -> RelativeLink | None:
-    """Return ``entry`` as a :class:`RelativeLink`, or ``None`` if it is not one."""
-    if isinstance(entry, RelativeLink):
-        return entry
-    if not isinstance(entry, Mapping):
-        return None
+    """Return ``entry`` validated as a :class:`RelativeLink`, or ``None``.
+
+    A ``RelativeLink`` is validated again from its dump, so one made with
+    ``model_construct`` (which skips validation) is refused like a mapping
+    would be.
+    """
     try:
-        return RelativeLink.model_validate(dict(entry))
-    except ValidationError:
+        if isinstance(entry, RelativeLink):
+            # warnings=False: a constructed link may hold values of the wrong
+            # type; validation, not the serialiser, is what refuses them.
+            return RelativeLink.model_validate(entry.model_dump(mode="json", warnings=False))
+        if isinstance(entry, Mapping):
+            return RelativeLink.model_validate(dict(entry))
+    except (ValidationError, TypeError, ValueError, AttributeError):
         return None
+    return None
 
 
 class RelativeLinkSource:
     """Proposes ``patient_to_relative`` edges for disclosed relative links only.
 
-    For every relative link whose ``disclosure_allowed`` is ``True``, an edge
-    goes from each entry in Tier 2 of the proband's EHR whose subject is a
-    relative with the link's relationship code (the proband's family history
-    entry about that relative) to each record in Tier 2 of the relative's
-    EHR. Records of the relative outside Tier 2 are never reached. Evidence:
-    ``{"relative_link": <link_id>, "relationship": "<terminology>:<code>",
-    "disclosure": "allowed"}``. Weight :data:`WEIGHT`.
+    For every open relative link, an edge goes from each entry the link
+    names in ``proband_entries`` that is given, is in Tier 2 of the proband's
+    EHR, has a relative as its subject and carries the link's relationship
+    code, to each record of the relative's EHR that is in Tier 2 and whose
+    subject is the relative themself (``subject_is_relative`` false): the
+    relative's own variant results, never the relative's family history
+    about third people, and nothing outside Tier 2. The relationship code is
+    a guard, not a selector: two siblings with the same code are told apart
+    by the entries each link names. Evidence: ``{"relative_link": <link_id>,
+    "relationship": "<terminology>:<code>", "disclosure": "allowed"}``.
+    Weight :data:`WEIGHT`.
 
-    The default is closed. An entry that is not a :class:`RelativeLink` or a
-    mapping that validates as one (no flag, a flag other than the boolean
-    ``True`` or ``False``, a missing or unknown field, the same EHR twice) is
-    dropped when the source is built, and so is every entry of a ``link_id``
-    given twice with different content. A dropped entry gives no edge.
+    The default is closed. When the source is built:
+
+    * an entry that does not validate as a :class:`RelativeLink` (no flag, a
+      flag other than the boolean ``True`` or ``False``, a missing or unknown
+      field, no named entries, the same EHR twice, an object that is neither
+      a mapping nor a ``RelativeLink``) gives no edge. If it names a link ID
+      (a non-blank string), every entry with that link ID is closed; if it
+      names a proband and a relative EHR, every link for that pair is closed;
+    * a link ID given twice with different content is closed;
+    * every link for a (proband, relative) pair is closed if any link for
+      that pair has ``disclosure_allowed`` other than ``True``.
 
     The edge joins records of two EHRs. Which EHR's ``replace_edges`` call
     carries it is the caller's decision (#31, ADR-0020), taken the same way
@@ -439,7 +466,7 @@ class RelativeLinkSource:
     name: str = "hereditary_relative"
 
     def __init__(self, relative_links: Iterable[object]) -> None:
-        """Keep the well-formed, disclosed links among ``relative_links``.
+        """Keep the open links among ``relative_links``.
 
         Args:
             relative_links: :class:`RelativeLink` objects or mappings of the
@@ -447,27 +474,38 @@ class RelativeLinkSource:
                 generator's manifest beforehand.
         """
         seen: dict[str, RelativeLink] = {}
-        conflicting: set[str] = set()
+        closed_ids: set[str] = set()
+        closed_pairs: set[tuple[UUID, UUID]] = set()
         for index, entry in enumerate(relative_links):
             link = _parse_link(entry)
             if link is None:
                 _LOG.warning("relative link entry %d is malformed and gives no edge", index)
+                link_id = _link_id_of(entry)
+                if link_id is not None:
+                    closed_ids.add(link_id)
+                pair = _pair_of(entry)
+                if pair is not None:
+                    closed_pairs.add(pair)
                 continue
+            if link.disclosure_allowed is not True:
+                closed_pairs.add((link.proband_ehr_id, link.relative_ehr_id))
             earlier = seen.setdefault(link.link_id, link)
             if earlier != link:
-                conflicting.add(link.link_id)
-        for link_id in sorted(conflicting):
-            _LOG.warning("relative link %s is given twice with other content", link_id)
+                closed_ids.add(link.link_id)
+        for link_id in sorted(closed_ids & set(seen)):
+            _LOG.warning("relative link %s is closed: given twice with other content", link_id)
         self._links: tuple[RelativeLink, ...] = tuple(
             link
             for link_id, link in sorted(seen.items())
-            if link_id not in conflicting and link.disclosure_allowed is True
+            if link_id not in closed_ids
+            and (link.proband_ehr_id, link.relative_ehr_id) not in closed_pairs
+            and link.disclosure_allowed is True
         )
 
     def propose(
         self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
     ) -> Iterator[Edge]:
-        """Yield one edge per disclosed link, proband entry and relative's record."""
+        """Yield one edge per open link, named proband entry and relative's own record."""
         tier2 = [r for r in records if _in_tier2(r, assignments)]
         for link in self._links:
             relationship = (link.relationship_terminology, link.relationship_code)
@@ -475,10 +513,16 @@ class RelativeLinkSource:
                 r
                 for r in tier2
                 if r.provenance.ehr_id == link.proband_ehr_id
+                and EntryRef.of_record(r) in link.proband_entries
+                and r.subject_is_relative
                 and r.relationship is not None
                 and _key(r.relationship) == relationship
             ]
-            own = [r for r in tier2 if r.provenance.ehr_id == link.relative_ehr_id]
+            own = [
+                r
+                for r in tier2
+                if r.provenance.ehr_id == link.relative_ehr_id and not r.subject_is_relative
+            ]
             for src in about:
                 for dst in own:
                     yield Edge(

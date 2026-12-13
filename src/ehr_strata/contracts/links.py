@@ -12,7 +12,10 @@ passes.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Final, Protocol, runtime_checkable
+from typing import Final, Protocol, Self, runtime_checkable
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ehr_strata.contracts.index import Edge, EdgeType
 from ehr_strata.contracts.records import CanonicalRecord
@@ -24,7 +27,9 @@ __all__ = [
     "SYMMETRIC_EDGE_TYPES",
     "Edge",
     "EdgeType",
+    "EntryRef",
     "LinkSource",
+    "RelativeLink",
 ]
 
 SYMMETRIC_EDGE_TYPES: Final[frozenset[EdgeType]] = frozenset(
@@ -127,3 +132,66 @@ class LinkSource(Protocol):
                 edge.
         """
         ...
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
+
+
+class EntryRef(BaseModel, frozen=True, extra="forbid"):
+    """One entry of a composition, for every version of it (ADR-0012 amendment).
+
+    The key of an override (ADR-0019): the versioned object ID, without the
+    system ID and version, and the entry path. It holds as long as the entry
+    path does, whatever version of the composition a record comes from.
+    """
+
+    versioned_object_id: UUID
+    entry_path: str = Field(min_length=1)
+
+    _entry_path = field_validator("entry_path")(_not_blank)
+
+    @classmethod
+    def of_record(cls, record: CanonicalRecord) -> Self:
+        """Return the reference of ``record``'s entry."""
+        object_id = record.provenance.composition_uid.split("::", 1)[0]
+        return cls(versioned_object_id=UUID(object_id), entry_path=record.provenance.entry_path)
+
+
+class RelativeLink(BaseModel, frozen=True, extra="forbid"):
+    """A link from a proband to one relative, with its disclosure flag (ADR-0012).
+
+    Relative links are not on ``CanonicalRecord``. The hereditary generator
+    (issue 12) records one per relative; the caller gives them to the source
+    of ``patient_to_relative`` edges when it builds it (ADR-0020).
+
+    ``proband_entries`` names exactly which entries of the proband's EHR are
+    about this relative; only they are the source end of an edge. Two
+    relatives with the same relationship code (two siblings) are told apart
+    by them, never by the code. ``relationship_terminology`` and
+    ``relationship_code`` are what those entries carry in
+    ``PARTY_RELATED.relationship``; a named entry that carries another is
+    a contradiction and gives no edge. ``disclosure_allowed`` is ``True``
+    only if the relative consented to disclosure; it is strict, so ``1``,
+    ``"true"`` or ``None`` are refused rather than read as ``True``.
+    """
+
+    link_id: str = Field(min_length=1)
+    proband_ehr_id: UUID
+    relative_ehr_id: UUID
+    proband_entries: frozenset[EntryRef] = Field(min_length=1)
+    relationship_terminology: str = Field(min_length=1)
+    relationship_code: str = Field(min_length=1)
+    disclosure_allowed: bool = Field(strict=True)
+
+    _strings = field_validator("link_id", "relationship_terminology", "relationship_code")(
+        _not_blank
+    )
+
+    @model_validator(mode="after")
+    def _two_ehrs(self) -> Self:
+        if self.proband_ehr_id == self.relative_ehr_id:
+            raise ValueError("proband and relative are the same EHR")
+        return self
