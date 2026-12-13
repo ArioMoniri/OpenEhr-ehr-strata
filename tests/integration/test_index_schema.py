@@ -24,11 +24,11 @@ from typing import Any, get_args
 
 import asyncpg
 import pytest
-from ehr_strata.index import migrations
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from ehr_strata.contracts import EdgeType, Quantity, QuantityPredicate
+from ehr_strata.index import migrations
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -1064,7 +1064,7 @@ async def test_an_edge_names_its_source_and_carries_evidence(
     db: asyncpg.Connection, changes: dict[str, Any]
 ) -> None:
     with pytest.raises(asyncpg.CheckViolationError):
-        await insert(db, "public.edges", edge_row(0, 1, **changes))
+        await insert(db, "public.edges", edge_row(**({"src_tier": 0, "dst_tier": 1} | changes)))
 
 
 @pytest.mark.parametrize("column", ["ehr_id", "source", "evidence", "weight", "edge_type"])
