@@ -12,9 +12,9 @@ from importlib import resources
 from typing import get_args
 
 import pytest
-from ehr_strata.index import migrations
 
 from ehr_strata.contracts import EdgeType
+from ehr_strata.index import migrations
 
 FILE_NAME = re.compile(r"^(?P<version>[0-9]{4})_(?P<name>[a-z0-9_]+)\.sql$")
 
