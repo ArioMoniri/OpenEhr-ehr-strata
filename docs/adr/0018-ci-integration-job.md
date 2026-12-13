@@ -92,6 +92,18 @@ was not measured, because the saving it could bring is too small to matter.
 If Docker Hub rate limits become frequent, the mirror is the fallback, not a
 cache.
 
+### What the artefact contains
+Checked with one forced failure on 2026-12-13: a temporary commit (588a6a4,
+pull request #79, reverted in the next commit) added an integration test that
+always fails. In Integration run 49120373665 only `make test-int` failed
+(1 failed, 261 passed); the six `ci.yml` checks passed. The steps after it ran
+as intended: container state, service logs, the write to `compose-logs/`, the
+upload and `make down`. The run had one artefact, `compose-logs-1`, 53,907
+bytes as a zip, kept until 2026-12-20. Downloaded through the REST API and
+listed by name, the zip held exactly one file, `services.log` (474,350 bytes
+uncompressed), the output of `docker compose logs`: no volume, no workspace
+file, nothing else.
+
 ### What the job does not run
 Tests marked `source_data` and anything that needs a downloaded model are not
 run; they need large downloads and have their own make targets.
