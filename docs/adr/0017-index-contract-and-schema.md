@@ -380,5 +380,63 @@ schema and passes the conformance suite. What it settled:
   until it commits, so no end can leave a tier between the check and the
   insert.
 
+## Amendment (issue #94): the store refuses tiers outside the set and unstorable strings
+
+Found while implementing #33, measured on the real database before the
+change. `PostgresIndexStore` picked a schema with `TIER_SCHEMAS[tier]` and
+checked the scope with `tier == 2` only:
+
+| input | `strata_reader` | `strata_reader_t2`, `strata_writer` |
+|---|---|---|
+| `search`, `tier=-1` | `PermissionError` from the database (it read `tier2`) | pydantic `ValidationError` when `tier2` rows match, `[]` when none do |
+| `neighbours`, `to_tier=-1` | `TierAccessError` from the database | `[]` (`dst_tier = -1` matches no edge) |
+| `tier=-2`, `-3` | `tier1`, `tier0` read: `ValidationError` on a row, `[]` without | the same |
+| `tier=3` | `IndexError` | the same |
+| `True`, `False` | read as Tier 1 and Tier 0, the hits labelled with that tier | the same |
+| `1.0`, `"1"`, `None` | `TypeError` | the same |
+| NUL in a filter value or record ID | `asyncpg.CharacterNotInRepertoireError` | the same |
+| lone surrogate in either | `asyncpg.DataError` | the same |
+
+No role read Tier 2 rows it had no grant for: the database refused. But the
+application check was bypassed, the refusal was the wrong exception, and for
+a role with the scope the kind of failure for `-1` told whether matching Tier
+2 rows exist. The in-memory reference store read `True`, `False`, `1.0` and
+`2.0` as tiers 1, 0, 1 and 2 and answered the others with `KeyError`.
+
+What the store does now, and what every `IndexStore` implementation must do
+(the conformance suite checks it for both):
+
+- **A tier is one of the ints 0, 1 and 2.** Every method that takes a tier
+  (`search`, `neighbours`, and on the asyncpg store `search_sql` and
+  `iter_records`, where `None` still means every tier) raises `ValueError`
+  for anything else before any SQL is built or any connection is used. The
+  type is compared exactly, so `True`, `False`, `1.0` and `2.0` are refused
+  although they compare equal to a tier. The answer is the same whatever is
+  stored and whatever the scope, so it says nothing about Tier 2.
+- **Tier 2 without the scope is `TierAccessError` on every route.** The
+  scope is checked right after the tier and before anything else in the
+  request, so no filter, text, edge type or record ID turns the answer into a
+  `ValueError`, a pydantic error or the database's `PermissionError`.
+  `search_sql` reads nothing and does not check the scope; it checks the rest.
+- **Strings the index cannot hold are `ValueError`.** PostgreSQL text holds
+  neither NUL nor a lone surrogate, so no stored value can match one. The
+  store refuses, before the database is reached: any compared string of a
+  filter, as `ehr_strata.retrieval.filters.compared_fields` lists them (the
+  store calls `check_filters`, so the field list is one and the error is
+  `FilterValueError`); the record IDs and edge types `neighbours` sends; the
+  record ID `get_record` looks up. The words of a lexical query are not
+  checked: the store sends only the `[a-z0-9]+` words of `q.text`, which can
+  hold neither. `display` and `path` of a filter's code are not compared and
+  not checked.
+- **Valid input is unchanged.** The checks add no SQL; the statements for a
+  valid tier and storable strings are byte-identical to the earlier ones
+  (the tests that pin them pass unchanged).
+
+`ehr_strata.retrieval.filters` keeps its own check, which reports a bad value
+earlier and with the filter's position in the request. The bullet "The store
+does not check" in ADR-0022 described the state before this amendment.
+`ehr_strata.index` now imports `ehr_strata.retrieval.filters`, which imports
+only `ehr_strata.contracts`, so there is no import cycle.
+
 ## Status
 Proposed.
