@@ -24,7 +24,9 @@ from ehr_strata.contracts.links import (
     DIRECTED_EDGE_TYPES,
     HEREDITARY_EDGE_TYPES,
     SYMMETRIC_EDGE_TYPES,
+    EntryRef,
     LinkSource,
+    RelativeLink,
 )
 from ehr_strata.contracts.records import CanonicalRecord, Coded, Provenance, Quantity, RmLink
 from ehr_strata.contracts.retrieval import (
@@ -68,6 +70,7 @@ __all__ = [
     "EdgeType",
     "EhrAccessError",
     "Embedder",
+    "EntryRef",
     "Hit",
     "IndexDimensionError",
     "IndexNotReadyError",
@@ -80,6 +83,7 @@ __all__ = [
     "Quantity",
     "QuantityOperator",
     "QuantityPredicate",
+    "RelativeLink",
     "RetrievalMode",
     "RetrievalRequest",
     "Retriever",

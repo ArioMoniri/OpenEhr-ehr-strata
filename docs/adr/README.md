@@ -19,7 +19,7 @@ by the issue that pins the version.
 | 0009 | API and MCP: FastAPI and the official `mcp` SDK 2.x | Proposed |
 | 0010 | Licence policy and recorded exceptions | Accepted 2026-12-13 |
 | 0011 | Terminology in published data (SNOMED CT, LOINC) | Accepted 2026-12-13 |
-| 0012 | Hereditary data: families as separate EHRs, ClinVar and GenCC catalogue | Proposed |
+| 0012 | Hereditary data: families as separate EHRs, ClinVar and GenCC catalogue; amended: relative links name the proband entries they cover, how hereditary edges are matched | Proposed |
 | 0013 | Time-dependent tiering: materialised `as_of` and Tier 0 bands | Accepted by the fellow 2026-12-13; to be shown to the supervisor |
 | 0014 | GPU use: optional, Lambda `gpu_1x_a10` | Proposed |
 | 0015 | Record and rule contracts: `RmLink`, `OverrideRef`, model invariants, rule file vocabulary, `jsonschema` 4.26.0 | Proposed |

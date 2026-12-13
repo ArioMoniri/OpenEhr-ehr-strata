@@ -174,6 +174,24 @@ Keep a Changelog; the project has not made a release yet.
   limited to one EHR, does not depend on the data it may not see, over every
   scope, `max_tier`, `k_per_tier` and ablation.
   Decisions are in ADR-0022; SPEC section 7 updated (#32).
+- Link sources for composition context, FOLDER and ITEM_TAG in
+  `ehr_strata.links`: `SameCompositionSource` links entries of one
+  composition that are in different sets of tiers; `SameFolderSource` links
+  compositions of one EHR filed in the same episode FOLDER, a direct
+  sub-folder of the configured `episode_parent`, or below it;
+  `folder_paths_by_composition` turns a directory read through the client into
+  folder paths (names below the root joined by `/`, the form
+  `get_directory(path=)` takes); `ItemTagSource` links entries of one EHR
+  that carry the same tag key and value, with the tags read beforehand by
+  `read_item_tags`, and with tags disabled proposes nothing and logs that
+  once. All three pass the conformance suite; edge weights are configuration,
+  never counts. `item_tag` edges cannot be rebuilt from the index alone. A
+  folder whose name holds `/` (EHRbase accepts one) is left out of the folder
+  paths with its sub-folders, so it cannot join an episode; EHRbase refuses
+  sibling folders with the same name, and a test pins that. The conventions
+  (folder path format, episode folders, "only across tiers", public evidence,
+  literal tag target paths, the quadratic size of a group) are an amendment
+  to ADR-0020 and a comment on `folder_paths` in SPEC section 7 (#29).
 - `strata` command line with `strata templates upload` (standard-library
   `argparse`, no new dependency): uploads every OPT in
   `third_party/ckm/templates/` to EHRbase, idempotently; a template already
@@ -220,3 +238,21 @@ Keep a Changelog; the project has not made a release yet.
   read gives no record; a property test runs damaged hereditary entries
   through the shipped tier rules. Decisions in ADR-0021, usage in
   `docs/flattener.md` (#16).
+- Hereditary link sources in `ehr_strata.links.hereditary`:
+  `FamilyHistoryLinkSource` (`condition_to_family_history`, a problem and a
+  family history entry of the same EHR that carry the same code),
+  `ConditionVariantLinkSource` (`condition_to_variant`, a problem whose MONDO
+  code, or a code mapped to MONDO by a map given as data, is a GenCC condition
+  of a catalogue variant's own row, the variant named by its catalogue `name`
+  in the flattener's "Variant" text item (at0101) of the patient's own Tier 2
+  result in the same EHR; one edge per GenCC submission row, identifiers only
+  as evidence) and `RelativeLinkSource` (`patient_to_relative`, from the
+  proband entries a relative link names to the relative's own Tier 2 records,
+  only while every link of the pair has `disclosure_allowed` exactly `True`;
+  anything malformed closes its link ID and pair, and an entry named by
+  links to two relatives closes both). `RelativeLink` and
+  `EntryRef` are new contracts in `ehr_strata.contracts`; the ADR-0012
+  amendment records them, the variant naming convention (also referenced in
+  `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
+  `drug_to_variant` is not proposed: the catalogue names drugs only in
+  free text (#30).
