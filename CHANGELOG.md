@@ -79,3 +79,27 @@ Keep a Changelog; the project has not made a release yet.
   Tier 2 check against what the conditions mean, over records whose
   archetype IDs sit on the edges of the patterns. Amendments to ADR-0015 and
   ADR-0016; SPEC sections 6 and 7 updated (#69).
+- openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
+  for EHR, template, composition (canonical JSON and FLAT), revision history,
+  single versions with their commit audit, contributions, AQL with paging,
+  directory and, behind `item_tags_enabled`, the experimental composition
+  tags; typed errors whose text is the method, the path template and the
+  status, with the URL and EHRbase's message as attributes only; a timeout on
+  every request; bounded retries for reads only; request logging without
+  payloads. Tested against the EHRbase of the Compose stack. What EHRbase
+  2.40.0 really answers is recorded in `docs/openehr-client.md`. Adds
+  EHRbase's test template `minimal_observation` under
+  `third_party/ehrbase/test-templates/`. ADR-0002 (feature notes), ADR-0004
+  (validation), ADR-0008 (query, overlap, keyset paging, reconciliation), SPEC
+  sections 4 and 7 and `docs/TEST_STRATEGY.md` are amended with what the
+  client's tests found (#4).
+- Integration workflow (`.github/workflows/integration.yml`, check
+  `Integration tests`): on every pull request and push to `main` it starts
+  the stack with `make up`, runs `make test-int`, prints the container state
+  and logs on failure and uploads them as the artefact `compose-logs-<n>`
+  (7 days), and always runs `make down`. No secret, read-only token, actions
+  pinned by commit; `actions/upload-artifact` v7.0.2 is new. The runner is
+  switched to Docker's containerd image store
+  (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
+  pulls every image by digest from Docker Hub, three attempts, then from
+  `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
