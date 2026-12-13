@@ -20,5 +20,10 @@ ISC licences. A CI job fails on anything else unless it is listed here.
 Both exceptions were approved by the fellow on 2026-12-13. The project proforma
 names Terraform; OpenTofu reads the same configuration language.
 
+A further development-only exception is pathspec (MPL-2.0), a dependency of mypy
+in the same position as hypothesis, never imported by the package and never
+shipped; `config/licence_allowlist.toml` lists both, and `make licences` refuses
+them outside the development set.
+
 ## Evidence
 Licence fields on PyPI and repository LICENSE files, read 2026-12-13.

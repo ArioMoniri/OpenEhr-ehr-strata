@@ -1,0 +1,63 @@
+# Licence allow-list for scripts/check_licences.py (`make licences`).
+#
+# The policy is ADR-0010 (docs/adr/0010-licence-policy.md). This file changes
+# only together with that ADR; tests/unit/test_check_licences.py compares the
+# two.
+
+[permissive]
+# Allowed for every dependency, runtime or development: the licences named in
+# ADR-0010 (MIT, BSD, Apache-2.0, PostgreSQL, PSF, ISC) as SPDX identifiers.
+# Python-2.0 and Python-2.0.1 are the SPDX names of the PSF licence stack that
+# CPython itself is released under.
+spdx = [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "PostgreSQL",
+    "PSF-2.0",
+    "Python-2.0",
+    "Python-2.0.1",
+    "ISC",
+]
+
+[legacy_names]
+# Distributions published before PEP 639 name their licence in free text or in
+# a trove classifier. Each entry translates one such name, compared without
+# regard to case, to an SPDX identifier. A name that is not listed here is
+# never guessed: the distribution is refused.
+#
+# The unversioned "BSD" names do not say which BSD text applies. They are read
+# as BSD-3-Clause; the 2-clause text grants the same rights with one condition
+# fewer, and both are allowed above.
+"MIT License" = "MIT"
+"License :: OSI Approved :: MIT License" = "MIT"
+"BSD" = "BSD-3-Clause"
+"BSD License" = "BSD-3-Clause"
+"License :: OSI Approved :: BSD License" = "BSD-3-Clause"
+"Apache 2.0" = "Apache-2.0"
+"Apache License 2.0" = "Apache-2.0"
+"Apache Software License" = "Apache-2.0"
+"License :: OSI Approved :: Apache Software License" = "Apache-2.0"
+"License :: OSI Approved :: ISC License (ISCL)" = "ISC"
+"License :: OSI Approved :: PostgreSQL License" = "PostgreSQL"
+"License :: OSI Approved :: Python Software Foundation License" = "PSF-2.0"
+# Not permissive; listed so that the report and the exceptions below can name
+# the licence by its SPDX identifier.
+"License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)" = "MPL-2.0"
+
+# Development-only exceptions. Each one names a distribution, the licence the
+# exception was granted for and the reason, and is recorded in ADR-0010. An
+# exception never applies to a distribution in the runtime closure of
+# `project.dependencies`, nor to the same distribution under another licence.
+# There is no runtime exception table, and the script rejects unknown tables.
+
+[[development_exception]]
+name = "hypothesis"
+licence = "MPL-2.0"
+reason = "Test-only dependency, never imported by the package or shipped with it (ADR-0010)."
+
+[[development_exception]]
+name = "pathspec"
+licence = "MPL-2.0"
+reason = "Pulled in by mypy, a development tool we invoke; never imported by the package or shipped with it (ADR-0010)."
