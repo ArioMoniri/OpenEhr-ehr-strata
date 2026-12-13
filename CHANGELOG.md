@@ -165,3 +165,14 @@ Keep a Changelog; the project has not made a release yet.
 - `docs/templates/TEMPLATE_SPEC.md`: the composition templates still to be
   built in Archetype Designer, with every archetype and path checked against
   the manifest (#5).
+- CI hardening: the rules for every workflow refuse a `${{ }}` expression in
+  a `run:` line unless it reads only `matrix`, `runner`, `strategy` or a
+  fixed set of `github` values (`run_id`, `run_number`, `run_attempt`,
+  `workflow`, `sha`, `event_name`); anything a contributor can set, such as
+  `github.event.*` or `github.head_ref`, has to go through `env:`. The
+  integration workflow test fixes the one command that writes to
+  `compose-logs/`. `scripts/pull_images.py` gives every docker command a
+  120 second time limit and has a test that an image without a digest fails
+  `main()`. ADR-0018 records the limit, `docker/setup-docker-action` as a
+  rejected candidate, and what the artefact of a forced failure contained
+  (#74).

@@ -14,6 +14,10 @@ below the limit. This script needs no account and no secret:
    pull-through cache of Docker Hub, and tagged with the name ``compose.yaml``
    uses, so that ``docker compose up`` finds it and pulls nothing.
 
+Every docker command has a time limit (``COMMAND_TIMEOUT_SECONDS``); one that
+hangs is killed and counts as a failed attempt. An image that is not pinned
+by tag and digest stops the script before anything is pulled.
+
 Step 3 does not widen what is trusted. Every image in ``compose.yaml`` is
 pinned by digest, the mirror is asked for that digest and never for a tag, and
 Docker checks the content it receives against the digest it asked for. The
@@ -40,6 +44,13 @@ DEFAULT_ATTEMPTS = 3
 DEFAULT_DELAY_SECONDS = 5.0
 # Each pause is this many times the one before: 5 s, then 15 s.
 BACKOFF_FACTOR = 3
+# Time limit of every docker command, so that a pull that hangs fails and is
+# retried instead of using up the job's timeout. The slowest cold pull
+# measured on a hosted runner took 6.5 s (5.4 s for the EHRbase image); see
+# ADR-0018 for the measurements and the reason for this number.
+COMMAND_TIMEOUT_SECONDS = 120.0
+# The exit status reported for a command that hit the time limit, as timeout(1).
+TIMED_OUT = 124
 
 _REFERENCE = re.compile(
     r"^(?P<repository>[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*)"
@@ -200,9 +211,18 @@ def ensure_image(
 
 
 def _run(command: list[str]) -> tuple[int, str]:
-    completed = subprocess.run(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False
-    )
+    """Run ``command`` with the time limit; a command that hits it is killed and fails."""
+    try:
+        completed = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return TIMED_OUT, f"{' '.join(command)} timed out after {COMMAND_TIMEOUT_SECONDS:g} s"
     return completed.returncode, completed.stdout
 
 
