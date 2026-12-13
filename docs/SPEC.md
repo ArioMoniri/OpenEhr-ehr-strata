@@ -172,6 +172,8 @@ CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
 
 Python 3.12+ type notation. These are the contracts that the contract tests
 pin; implementation issues must not change them without an ADR.
+The invariants the record and tier models enforce beyond their types, and the
+vocabulary of the rule file, are in ADR-0015.
 
 ```python
 Tier = Literal[0, 1, 2]
@@ -198,6 +200,11 @@ class Quantity(BaseModel, frozen=True):
     units: str                    # UCUM
     path: str
 
+class RmLink(BaseModel, frozen=True):          # the RM LINK class
+    meaning: str                  # LINK.meaning (DV_TEXT)
+    type: str                     # LINK.type (DV_TEXT)
+    target: str                   # LINK.target (DV_EHR_URI)
+
 class CanonicalRecord(BaseModel, frozen=True):
     record_id: str                # sha256(versioned_object_id + entry_path), stable across versions
     provenance: Provenance
@@ -215,10 +222,16 @@ class CanonicalRecord(BaseModel, frozen=True):
     links: tuple[RmLink, ...]     # RM LINK objects found on the entry or composition
     folder_paths: tuple[str, ...] # FOLDER paths that reference the composition
 
+class OverrideRef(BaseModel, frozen=True):
+    override_id: str
+    author: str
+    time: datetime
+    reason: str
+
 class TierAssignment(BaseModel, frozen=True):
     record_id: str
     tiers: frozenset[Tier]        # empty means unassigned
-    band: Band | None             # only for tier 0
+    band: Band | None             # set if and only if 0 is in tiers; see combine_bands
     rules_fired: tuple[str, ...]  # rule IDs from tier_model.yaml
     rules_version: str
     as_of: datetime
@@ -226,6 +239,10 @@ class TierAssignment(BaseModel, frozen=True):
 
 def assign(record: CanonicalRecord, rules: RuleSet, as_of: datetime,
            overrides: OverrideSet = EMPTY) -> TierAssignment: ...   # pure
+
+# Every rule that assigns tier 0 states a band. When several fire for a record:
+# "current" if any says "current", otherwise "past"; None with no tier 0 rule.
+def combine_bands(bands: Iterable[Band]) -> Band | None: ...        # pure
 
 EdgeType = Literal["rm_link", "shared_code", "same_composition", "same_folder",
                    "item_tag", "condition_to_family_history",
