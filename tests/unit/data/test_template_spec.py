@@ -10,7 +10,8 @@ through ``third_party/ckm/mirror_manifest.json``:
   table states;
 - under a ``#### `<archetype ID>``` heading, every path in a table (a first
   cell that is a backticked path starting with ``/``) is a node path of that
-  archetype, so no path or at-code is invented;
+  archetype, and every at-code in the row is defined by that archetype, so
+  no path or at-code is invented;
 - every tier rule the document names exists in ``rules/tier_model.yaml``.
 """
 
@@ -23,7 +24,7 @@ from typing import Any
 import pytest
 import yaml
 
-from support.ckm import ARCHETYPE_ID, load_manifest, sections, table_rows, unquote
+from support.ckm import ARCHETYPE_ID, AT_CODE, load_manifest, sections, table_rows, unquote
 
 SPEC = Path("docs/templates/TEMPLATE_SPEC.md")
 TEMPLATES = [
@@ -93,6 +94,11 @@ def test_every_path_exists_in_its_archetype(spec: str, manifest: dict[str, Any])
             if not path.startswith("/"):
                 continue
             assert path in paths, f"{archetype_id}: {path} is not a node path"
+            # Every at-code the row names (in the path or the constraint) is
+            # defined by this archetype.
+            codes = set(AT_CODE.findall(" ".join(cells)))
+            undefined = codes - set(entry["term_codes"])
+            assert not undefined, f"{archetype_id} {path}: {sorted(undefined)}"
             checked += 1
     assert checked >= 60
 

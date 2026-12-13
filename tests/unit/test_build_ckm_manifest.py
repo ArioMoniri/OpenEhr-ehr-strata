@@ -152,8 +152,13 @@ def test_committed_manifest_is_in_the_scripts_format(repo_root: Path, script: Mo
     assert script.render(json.loads(text)) == text
     manifest = json.loads(text)
     assert manifest["commit"] == script.MIRROR_COMMIT
-    # The detailed set is what the committed OPTs and the template spec name.
-    expected = script.detailed_archetypes(
+    # The detailed set is what the committed OPTs and the template spec name,
+    # of the archetypes that are in the mirror (the spec also names some that
+    # are not, to say so).
+    named = script.detailed_archetypes(
         repo_root / "third_party/ckm/templates", repo_root / "docs/templates/TEMPLATE_SPEC.md"
     )
-    assert set(manifest["detailed"]) == expected
+    assert set(manifest["detailed"]) == named & set(manifest["archetypes"])
+    assert {
+        archetype_id for archetype_id, entry in manifest["archetypes"].items() if "nodes" in entry
+    } == set(manifest["detailed"])

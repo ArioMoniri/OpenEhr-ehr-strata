@@ -122,8 +122,9 @@ def english_texts(adl: str) -> dict[str, str]:
     return {}
 
 
-def _code_key(code: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in code[2:].split("."))
+def _code_key(code: str) -> tuple[tuple[int, ...], str]:
+    # Numeric order; the code itself breaks ties such as at0.1 and at0000.1.
+    return tuple(int(part) for part in code[2:].split(".")), code
 
 
 def _without_comment(line: str) -> tuple[str, str]:
