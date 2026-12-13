@@ -22,7 +22,6 @@
       "description": "Observation or instruction from the last N days.",
       "assign": [0],
       "band": "current",
-      "priority": 10,
       "when": {
         "all": [
           {"any": [{"rm_type": "OBSERVATION"}, {"rm_type": "INSTRUCTION"}]},
@@ -91,7 +90,6 @@
       "description": "Unknown archetype, recent: Tier 0.",
       "assign": [0],
       "band": "current",
-      "priority": -10,
       "when": {
         "all": [
           {"unknown_archetype": true},
@@ -104,7 +102,6 @@
       "description": "Unknown archetype, not recent: unassigned and reported.",
       "assign": [],
       "report": true,
-      "priority": -10,
       "when": {
         "all": [
           {"unknown_archetype": true},

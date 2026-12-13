@@ -7,6 +7,8 @@ Criterion 4: the models round-trip through JSON without loss.
 from __future__ import annotations
 
 import json
+import pickle
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal, get_args
 
@@ -15,7 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 
-from ehr_strata.contracts import Band, OverrideRef, Tier, TierAssignment
+from ehr_strata.contracts import Band, OverrideRef, Tier, TierAssignment, combine_bands
 
 pytestmark = pytest.mark.contract
 
@@ -117,6 +119,125 @@ def test_membership_is_a_set() -> None:
 def test_tiers_outside_the_model_are_rejected(tiers: set[object]) -> None:
     with pytest.raises(ValidationError):
         TierAssignment(**assignment_kwargs(tiers=tiers, band=None))
+
+
+def as_list(tiers: Iterable[object]) -> object:
+    return list(tiers)
+
+
+def as_generator(tiers: Iterable[object]) -> object:
+    return (tier for tier in tiers)
+
+
+def as_dict_keys(tiers: Iterable[object]) -> object:
+    return dict.fromkeys(tiers).keys()
+
+
+def as_iterator(tiers: Iterable[object]) -> object:
+    return iter(list(tiers))
+
+
+CONTAINERS = [as_list, tuple, set, frozenset, as_generator, as_dict_keys, as_iterator]
+
+
+@pytest.mark.parametrize("container", CONTAINERS, ids=lambda f: f.__name__)
+@pytest.mark.parametrize("bad", [True, False, 1.5, 0.5, "1", None, 3])
+def test_tiers_reject_non_tier_members_in_any_container(
+    container: Callable[[Iterable[object]], object], bad: object
+) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        TierAssignment(**assignment_kwargs(tiers=container([1, bad]), band=None))
+    assert {error["loc"][0] for error in excinfo.value.errors()} == {"tiers"}
+
+
+@pytest.mark.parametrize("container", CONTAINERS, ids=lambda f: f.__name__)
+def test_tiers_accept_any_iterable_of_tiers(
+    container: Callable[[Iterable[object]], object],
+) -> None:
+    assignment = TierAssignment(**assignment_kwargs(tiers=container([2, 0, 1])))
+    assert assignment.tiers == frozenset({0, 1, 2})
+    assert all(type(tier) is int for tier in assignment.tiers)
+
+
+def test_integral_float_tier_becomes_an_integer() -> None:
+    assignment = TierAssignment(**assignment_kwargs(tiers=[1.0], band=None))
+    assert assignment.tiers == frozenset({1})
+    assert all(type(tier) is int for tier in assignment.tiers)
+
+
+@pytest.mark.parametrize("tiers", ["01", b"\x00", {0: "x"}, 0, None])
+def test_tiers_must_be_a_collection_of_tiers(tiers: object) -> None:
+    with pytest.raises(ValidationError):
+        TierAssignment(**assignment_kwargs(tiers=tiers))
+
+
+def test_assignment_is_hashable_and_picklable() -> None:
+    first = TierAssignment(**assignment_kwargs())
+    second = TierAssignment(**assignment_kwargs(tiers=[1, 0]))
+    assert hash(first) == hash(second)
+    assert {first, second} == {first}
+    assert pickle.loads(pickle.dumps(first)) == first
+
+
+# --- Combining the bands of the tier 0 rules that fired --------------------
+
+
+def test_combine_bands_of_nothing_is_none() -> None:
+    assert combine_bands([]) is None
+    assert combine_bands(()) is None
+    assert combine_bands(iter(())) is None
+
+
+@pytest.mark.parametrize(
+    ("bands", "expected"),
+    [
+        (["current"], "current"),
+        (["past"], "past"),
+        (["past", "past"], "past"),
+        (["past", "current"], "current"),
+        (["current", "past"], "current"),
+        (["past", "past", "current", "past"], "current"),
+    ],
+)
+def test_combine_bands_current_wins(bands: list[Band], expected: Band) -> None:
+    assert combine_bands(bands) == expected
+    assert combine_bands(band for band in bands) == expected
+    assert combine_bands(set(bands)) == expected
+
+
+@pytest.mark.parametrize("bands", [["recent"], ["current", "CURRENT"], [None], ["past", 0]])
+def test_combine_bands_rejects_unknown_bands(bands: list[Any]) -> None:
+    with pytest.raises(ValueError, match="band"):
+        combine_bands(bands)
+
+
+@pytest.mark.property
+@given(st.data())
+def test_combine_bands_is_order_independent(data: st.DataObject) -> None:
+    bands: list[Band] = data.draw(st.lists(st.sampled_from(["current", "past"]), max_size=8))
+    shuffled = data.draw(st.permutations(bands))
+    result = combine_bands(bands)
+    assert combine_bands(shuffled) == result
+    assert combine_bands(reversed(bands)) == result
+    # Depends only on which bands occur, not on how often.
+    assert combine_bands(set(bands)) == result
+    assert result == (None if not bands else "current" if "current" in bands else "past")
+
+
+@pytest.mark.property
+@given(
+    st.lists(st.sampled_from(["current", "past"]), max_size=5),
+    st.lists(st.sampled_from(["current", "past"]), max_size=5),
+)
+def test_combine_bands_can_be_applied_in_stages(left: list[Band], right: list[Band]) -> None:
+    staged = [band for band in (combine_bands(left), combine_bands(right)) if band is not None]
+    assert combine_bands(staged) == combine_bands(left + right)
+
+
+def test_combined_band_fits_the_assignment_rule() -> None:
+    # With tier 0 rules fired there is a band; with none there is no band.
+    TierAssignment(**assignment_kwargs(tiers={0}, band=combine_bands(["past", "current"])))
+    TierAssignment(**assignment_kwargs(tiers={1}, band=combine_bands([])))
 
 
 # --- Band is set if and only if tier 0 is a member (ADR-0013) --------------
@@ -286,13 +407,12 @@ def test_tier_assignment_round_trips_through_json(assignment: TierAssignment) ->
 
 
 def test_tiers_serialise_in_ascending_order() -> None:
-    # A set has no order; a stable one keeps golden files and diffs stable.
-    for tiers in ([2, 0, 1], [1, 0], [2, 1], [0, 1, 2]):
-        band = "past" if 0 in tiers else None
-        assignment = TierAssignment(**assignment_kwargs(tiers=tiers, band=band))
-        dumped = json.loads(assignment.model_dump_json())
-        assert dumped["tiers"] == sorted(tiers)
-        assert assignment.model_dump(mode="json")["tiers"] == sorted(tiers)
+    # A frozenset of small integers happens to iterate in ascending order in
+    # CPython, so a validated model cannot show whether the serialiser sorts.
+    # model_construct skips validation and lets an ordered container through.
+    assignment = TierAssignment.model_construct(**assignment_kwargs(tiers=(2, 0, 1)))
+    assert assignment.model_dump(mode="json")["tiers"] == [0, 1, 2]
+    assert json.loads(assignment.model_dump_json())["tiers"] == [0, 1, 2]
 
 
 def test_unassigned_serialises_as_an_empty_list() -> None:

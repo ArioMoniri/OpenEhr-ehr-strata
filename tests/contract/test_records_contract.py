@@ -10,7 +10,9 @@ Criterion 4: the models round-trip through JSON without loss.
 
 from __future__ import annotations
 
+import copy
 import math
+import pickle
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal
@@ -175,6 +177,76 @@ def test_qualifiers_cannot_be_mutated_in_place() -> None:
     assert record.qualifiers == {"course_label": "at0094", "active": "at0026"}
 
 
+# --- Records are values: picklable, copyable, hashable ----------------------
+
+
+def test_record_survives_pickle() -> None:
+    record = CanonicalRecord(**record_kwargs())
+    restored = pickle.loads(pickle.dumps(record))
+    assert restored == record
+    assert restored.qualifiers == {"course_label": "at0094", "active": "at0026"}
+    with pytest.raises(TypeError):
+        restored.qualifiers["active"] = "at0027"
+
+
+def test_record_can_be_deep_copied() -> None:
+    record = CanonicalRecord(**record_kwargs())
+    for clone in (copy.deepcopy(record), record.model_copy(deep=True), copy.copy(record)):
+        assert clone == record
+        assert clone.qualifiers == record.qualifiers
+        with pytest.raises(TypeError):
+            clone.qualifiers["active"] = "at0027"
+
+
+def test_record_hash_is_stable_and_equal_for_equal_records() -> None:
+    first = CanonicalRecord(**record_kwargs())
+    # Same content, qualifiers given in another order.
+    second = CanonicalRecord(
+        **record_kwargs(qualifiers={"active": "at0026", "course_label": "at0094"})
+    )
+    assert first == second
+    assert hash(first) == hash(first)
+    assert hash(first) == hash(second)
+    assert hash(pickle.loads(pickle.dumps(first))) == hash(first)
+    assert hash(copy.deepcopy(first)) == hash(first)
+
+
+def test_records_can_be_members_of_a_set() -> None:
+    first = CanonicalRecord(**record_kwargs())
+    same = CanonicalRecord(**record_kwargs())
+    other = CanonicalRecord(**record_kwargs(qualifiers={"active": "at0027"}))
+    assert first != other
+    assert {first, same, other} == {first, other}
+    assert len({first, same, other}) == 2
+    assert {first: "x"}[same] == "x"
+
+
+def test_qualifiers_behave_as_a_read_only_mapping() -> None:
+    qualifiers = CanonicalRecord(**record_kwargs()).qualifiers
+    assert isinstance(qualifiers, Mapping)
+    assert len(qualifiers) == 2
+    assert list(qualifiers) == ["course_label", "active"]
+    assert qualifiers["active"] == "at0026"
+    assert qualifiers.get("missing") is None
+    assert "active" in qualifiers
+    assert qualifiers != {"active": "at0026"}
+    assert qualifiers != [("course_label", "at0094"), ("active", "at0026")]
+    assert "at0094" in repr(qualifiers)
+    with pytest.raises(TypeError):
+        del qualifiers["active"]  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError):
+        qualifiers.extra = 1  # type: ignore[attr-defined]
+
+
+def test_qualifiers_do_not_alias_the_input() -> None:
+    source = {"active": "at0026"}
+    record = CanonicalRecord(**record_kwargs(qualifiers=source))
+    source["active"] = "at0027"
+    assert record.qualifiers == {"active": "at0026"}
+    assert record.model_dump()["qualifiers"] == {"active": "at0026"}
+    assert type(record.model_dump()["qualifiers"]) is dict
+
+
 @pytest.mark.parametrize(
     ("model", "kwargs"),
     [
@@ -218,6 +290,9 @@ def test_provenance_rejects_empty_or_null(field: str, value: object) -> None:
         "8849182C-82AD-4088-A07F-48EAD4180515::ehrbase-node-1::12",
         # VERSION_TREE_ID with a branch: trunk.branch_number.branch_version
         "8849182c-82ad-4088-a07f-48ead4180515::local.ehrbase.org::2.1.3",
+        # A system id may contain single colons, for example host and port.
+        "8849182c-82ad-4088-a07f-48ead4180515::host:8080::1",
+        "8849182c-82ad-4088-a07f-48ead4180515::urn:oid:1.2.3::4",
     ],
 )
 def test_composition_uid_accepts_object_version_id(uid: str) -> None:
@@ -238,6 +313,11 @@ def test_composition_uid_accepts_object_version_id(uid: str) -> None:
         " 8849182c-82ad-4088-a07f-48ead4180515::local.ehrbase.org::1",
         "8849182c-82ad-4088-a07f-48ead4180515::local.ehrbase.org::1\n",
         "8849182c-82ad-4088-a07f-48ead4180515::local ehrbase::1",
+        "8849182c-82ad-4088-a07f-48ead4180515::host\t8080::1",
+        "8849182c-82ad-4088-a07f-48ead4180515::a::b::1",  # system id contains "::"
+        "8849182c-82ad-4088-a07f-48ead4180515:::host::1",
+        "8849182c-82ad-4088-a07f-48ead4180515::host:::1",
+        "8849182c-82ad-4088-a07f-48ead4180515::host:8080",
     ],
 )
 def test_composition_uid_rejects_other_shapes(uid: str) -> None:

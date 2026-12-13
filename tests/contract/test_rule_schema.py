@@ -390,7 +390,7 @@ def test_setting_reference_needs_the_setting(name: str) -> None:
     validate_rule_document(document)
 
 
-# --- assign, band, report, priority ----------------------------------------
+# --- assign, band, report ----------------------------------------
 
 
 @pytest.mark.parametrize("assign", [[3], [-1], ["0"], [0, 0], [1.5], [None], 0, None, [True]])
@@ -401,7 +401,10 @@ def test_assign_must_be_a_set_of_tiers(assign: object) -> None:
 
 @pytest.mark.parametrize("assign", [[0], [1], [2], [0, 1], [1, 2], [2, 1, 0]])
 def test_assign_forms_that_pass(assign: list[int]) -> None:
-    validate_rule_document(minimal(assign=assign))
+    if 0 in assign:
+        validate_rule_document(minimal(assign=assign, band="past"))
+    else:
+        validate_rule_document(minimal(assign=assign))
 
 
 def test_empty_assign_needs_report() -> None:
@@ -411,29 +414,116 @@ def test_empty_assign_needs_report() -> None:
 
 
 def test_report_is_allowed_on_an_assigning_rule() -> None:
-    validate_rule_document(minimal(assign=[0], report=True))
-    validate_rule_document(minimal(assign=[0], report=False))
+    validate_rule_document(minimal(assign=[1], report=True))
+    validate_rule_document(minimal(assign=[1], report=False))
     assert problems_of(minimal(report="yes"))
 
 
-def test_band_is_only_for_rules_that_assign_tier_zero() -> None:
-    validate_rule_document(minimal(assign=[0], band="current"))
-    validate_rule_document(minimal(assign=[0, 1], band="past"))
-    validate_rule_document(minimal(assign=[0]))
-    assert problems_of(minimal(assign=[1], band="current"))
-    assert problems_of(minimal(assign=[], report=True, band="past"))
-    assert problems_of(minimal(assign=[0], band="recent"))
+@pytest.mark.parametrize("assign", [[0], [0, 1], [2, 0], [0, 1, 2]])
+@pytest.mark.parametrize("band", ["current", "past"])
+def test_rule_that_assigns_tier_zero_states_its_band(assign: list[int], band: str) -> None:
+    validate_rule_document(minimal(assign=assign, band=band))
 
 
-@pytest.mark.parametrize("priority", [0, 5, -5])
-def test_priority_is_an_optional_integer(priority: int) -> None:
-    validate_rule_document(minimal(priority=priority))
+@pytest.mark.parametrize("assign", [[0], [0, 1], [2, 0], [0, 1, 2]])
+def test_rule_that_assigns_tier_zero_without_band_fails(assign: list[int]) -> None:
+    problems = problems_of(minimal(assign=assign))
+    assert len(problems) == 1
+    assert "rules[0]" in problems[0]
+    assert "'band'" in problems[0]
 
 
-@pytest.mark.parametrize("priority", [1.5, "high", None, True])
-def test_priority_must_be_an_integer(priority: object) -> None:
+@pytest.mark.parametrize("assign", [[1], [2], [1, 2]])
+@pytest.mark.parametrize("band", ["current", "past"])
+def test_band_is_forbidden_without_tier_zero(assign: list[int], band: str) -> None:
+    problems = problems_of(minimal(assign=assign, band=band))
+    assert len(problems) == 1
+    assert "rules[0].band" in problems[0]
+
+
+def test_band_is_forbidden_on_a_report_only_rule() -> None:
+    problems = problems_of(minimal(assign=[], report=True, band="past"))
+    assert any("rules[0].band" in problem for problem in problems)
+
+
+@pytest.mark.parametrize("band", ["recent", "", None, 0, ["current"]])
+def test_band_must_be_current_or_past(band: object) -> None:
+    problems = problems_of(minimal(assign=[0], band=band))
+    assert any("rules[0].band" in problem for problem in problems)
+
+
+def test_every_tier_zero_rule_in_the_valid_example_has_a_band() -> None:
+    for rule in load("valid_all_predicates.json")["rules"]:
+        assert ("band" in rule) == (0 in rule["assign"]), rule["id"]
+
+
+@pytest.mark.parametrize("priority", [0, 5, "high"])
+def test_priority_is_not_part_of_the_rule_vocabulary(priority: object) -> None:
+    # Removed: it had no defined meaning. A rule set must not rely on order.
+    assert "priority" not in load_rule_schema()["$defs"]["rule"]["properties"]
     problems = problems_of(minimal(priority=priority))
-    assert any("rules[0].priority" in problem for problem in problems)
+    assert len(problems) == 1
+    assert "priority" in problems[0]
+
+
+def test_rule_vocabulary_is_exactly_the_agreed_keys() -> None:
+    rule = load_rule_schema()["$defs"]["rule"]
+    assert set(rule["properties"]) == {"id", "description", "assign", "band", "report", "when"}
+    assert set(rule["required"]) == {"id", "description", "assign", "when"}
+
+
+# --- Integers must be integers, not floats with an integral value ----------
+
+
+@pytest.mark.parametrize(
+    ("document", "place"),
+    [
+        (minimal(assign=[1.0]), "rules[0].assign[0]"),
+        (minimal(assign=[2, 1.0]), "rules[0].assign[1]"),
+        (minimal(assign=[0.0], band="past"), "rules[0].assign[0]"),
+        (
+            minimal(when={"within_days": {"field": "entry_time", "days": 30.0}}),
+            "rules[0].when.within_days.days",
+        ),
+        (
+            minimal(when={"all": [{"not": {"within_days": {"field": "entry_time", "days": 7.0}}}]}),
+            "rules[0].when.all[0].not.within_days.days",
+        ),
+        (minimal() | {"settings": {"recent_days": 30.0}}, "settings.recent_days"),
+        (minimal() | {"settings": {"episode_window_days": 14.0}}, "settings.episode_window_days"),
+    ],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_float_with_integral_value_is_not_an_integer(document: dict[str, Any], place: str) -> None:
+    # JSON Schema counts 1.0 as an integer; a rule file must not.
+    jsonschema.Draft202012Validator(load_rule_schema()).validate(document)
+    problems = problems_of(document)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{place}: ")
+    assert "integer" in problems[0]
+
+
+def test_non_integral_number_is_reported_once() -> None:
+    problems = problems_of(minimal(assign=[1.5]))
+    assert len([problem for problem in problems if "rules[0].assign[0]" in problem]) == 1
+
+
+@pytest.mark.parametrize("rule_id", ["T1-PERSISTENT\n", "T1\n", "T\n"])
+def test_rule_id_with_trailing_newline_fails(rule_id: str) -> None:
+    # Python's "$" also matches before a final newline, so the schema pattern
+    # alone lets these through; the helper checks the whole string.
+    jsonschema.Draft202012Validator(load_rule_schema()).validate(minimal(id=rule_id))
+    problems = problems_of(minimal(id=rule_id))
+    assert len(problems) == 1
+    assert problems[0].startswith("rules[0].id: ")
+
+
+def test_id_that_differs_only_by_a_trailing_newline_is_malformed_not_duplicate() -> None:
+    document = minimal()
+    document["rules"].append(dict(document["rules"][0], id="T1-PERSISTENT\n"))
+    problems = problems_of(document)
+    assert len(problems) == 1
+    assert problems[0].startswith("rules[1].id: ")
 
 
 def test_description_cannot_be_empty() -> None:
@@ -485,6 +575,7 @@ def test_description_cannot_be_empty() -> None:
         {"within_days": {"field": "entry_time", "days": "7"}},
         {"within_days": {"field": "entry_time", "days": "$other_setting"}},
         {"within_days": {"field": "entry_time", "days": True}},
+        {"within_days": {"field": "entry_time", "days": 30.0}},
     ],
     ids=lambda c: json.dumps(c),
 )
