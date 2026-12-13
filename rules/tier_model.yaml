@@ -1,0 +1,267 @@
+# ehr-strata tier rules, version 0.1 (SPEC section 6, ADR-0013, ADR-0016).
+#
+# This file is data: changing a rule needs no code change. Its vocabulary is
+# fixed by rules/tier_model.schema.json (ADR-0015); what each predicate means
+# is in ADR-0016. src/ehr_strata/tiers/tier_model.yaml is a byte-for-byte copy
+# that ships in the package; a test fails if the two differ.
+#
+# How a rule set is read:
+#   - Every rule is evaluated for every record. The tiers of a record are the
+#     union of what the rules that fire assign; the order of the rules does
+#     not matter.
+#   - A rule that assigns Tier 0 states a band (ADR-0013). The record is
+#     "current" if any Tier 0 rule that fired says so, otherwise "past".
+#   - An archetype is "known" when some rule in this file names it. The list
+#     of entry archetypes the project uses is under T0-EVENT-IN-EPISODE.
+#   - A record no rule assigns a tier to is returned unassigned, never dropped.
+#     With this file every record fires at least one rule, so an unassigned
+#     record always names the reporting rule that explains it.
+#
+# Every archetype ID and at-code below is listed in SPEC section 6 or ADR-0005
+# and was read from the ADL files of the openEHR CKM mirror at commit 1801d13
+# (2026-12-10). None is invented. The one wildcard, "family_history.v*",
+# stands for any version of an archetype the project uses in v2. The at-codes are those of
+# CLUSTER.problem_qualifier.v2 (revision 2.1.1):
+#   course label   at0077: Acute at0081, Acute-on-chronic at0094, Chronic at0079
+#   active         at0003: Active at0026, Inactive at0027
+#   episodicity    at0001: New at0034, Ongoing at0035
+#
+# For clinical review (the values are proposals, not findings): the two
+# windows under "settings"; that an active or acute-on-chronic problem stays
+# "current" however long ago it was recorded, until it has a date of
+# resolution or is Inactive; and that hereditary entries are in Tier 2 only.
+
+version: "0.1"
+
+settings:
+  # Days back from as_of that still count as recent.
+  recent_days: 30
+  # Length in days of the current episode window, counted back from as_of.
+  episode_window_days: 14
+
+rules:
+  # --- Tier 0: acute and episodic ------------------------------------------
+
+  - id: T0-EVENT-IN-EPISODE
+    description: >-
+      Entry of a known archetype in an event composition whose entry time or
+      composition start lies inside the current episode window, unless it has
+      a date of resolution or is Inactive (at0027).
+    assign: [0]
+    band: current
+    when:
+      all:
+        - composition_category: event
+        # The entry archetypes of the project's templates (ADR-0005). Naming
+        # them here is what makes them known; an archetype named by no rule is
+        # handled by the two UNKNOWN-ARCHETYPE rules at the end of the file.
+        - &known_entry_archetype
+          any:
+            - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+            - archetype: openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
+            - archetype: openEHR-EHR-EVALUATION.medication_summary.v1
+            - archetype: openEHR-EHR-INSTRUCTION.medication_order.v3
+            - archetype: openEHR-EHR-INSTRUCTION.service_request.v1
+            - archetype: openEHR-EHR-ACTION.medication.v1
+            - archetype: openEHR-EHR-OBSERVATION.laboratory_test_result.v1
+            - archetype: openEHR-EHR-OBSERVATION.blood_pressure.v2
+            - archetype: openEHR-EHR-OBSERVATION.pulse.v2
+            - archetype: openEHR-EHR-OBSERVATION.body_temperature.v2
+            - archetype: openEHR-EHR-OBSERVATION.pulse_oximetry.v1
+            - archetype: openEHR-EHR-OBSERVATION.respiration.v2
+            - archetype: openEHR-EHR-OBSERVATION.body_weight.v2
+            - archetype: openEHR-EHR-OBSERVATION.height.v2
+        # Hereditary entries are in Tier 2 only (see the Tier 2 rules), so
+        # every rule outside Tier 2 excludes them with this condition.
+        - &not_hereditary
+          not:
+            any:
+              - subject_is_relative: true
+              - archetype: openEHR-EHR-EVALUATION.family_history.v*
+              - qualifier:
+                  name: "contains:openEHR-EHR-CLUSTER.genomic_variant_result.v1"
+                  in: ["true"]
+        - &in_episode_window
+          any:
+            - within_days: {field: entry_time, days: $episode_window_days}
+            - within_days: {field: composition_start, days: $episode_window_days}
+        # Not over: no date of resolution (the "resolved" predicate) and not
+        # marked Inactive (at0027).
+        - &not_resolved
+          not:
+            any:
+              - resolved: true
+              - qualifier: {name: active, in: [at0027]}
+
+  - id: T0-ACTIVE-PROBLEM
+    description: >-
+      Problem/diagnosis that is Active (at0026), has no date of resolution,
+      and is not on the persistent problem list. It is current whatever its age.
+    assign: [0]
+    band: current
+    when:
+      all:
+        - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+        - qualifier: {name: active, in: [at0026]}
+        - *not_resolved
+        - not: {composition_category: persistent}
+        - *not_hereditary
+
+  - id: T0-RECENT-OBSERVATION-OR-INSTRUCTION
+    description: >-
+      Observation or instruction whose entry time is within the last
+      recent_days days, in a composition of any category.
+    assign: [0]
+    band: current
+    when:
+      all:
+        - any:
+            - rm_type: OBSERVATION
+            - rm_type: INSTRUCTION
+        - within_days: {field: entry_time, days: $recent_days}
+        - *not_hereditary
+
+  - id: T0-PAST-EVENT
+    description: >-
+      Entry of a known archetype in an event composition that is outside the
+      current episode window, or has a date of resolution or is Inactive
+      (at0027): past episodic data,
+      Tier 0 band past (ADR-0013).
+    assign: [0]
+    band: past
+    when:
+      all:
+        - composition_category: event
+        - *known_entry_archetype
+        - *not_hereditary
+        - any:
+            - not: *in_episode_window
+            - not: *not_resolved
+
+  - id: T0-T1-ACUTE-ON-CHRONIC
+    description: >-
+      Problem/diagnosis with course label Acute-on-chronic (at0094) that has
+      no date of resolution and is not Inactive (at0027): an acute flare of a chronic disease, in Tier 0
+      and Tier 1 at once, in a composition of any category.
+    assign: [0, 1]
+    band: current
+    when:
+      all:
+        - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+        - qualifier: {name: course_label, in: [at0094]}
+        - *not_resolved
+        - *not_hereditary
+
+  # --- Tier 1: chronic and persistent --------------------------------------
+
+  - id: T1-PERSISTENT
+    description: >-
+      Entry of a known archetype in a persistent composition (problem list,
+      medication list, adverse reaction risk, care plan).
+    assign: [1]
+    when:
+      all:
+        - composition_category: persistent
+        - *known_entry_archetype
+        - *not_hereditary
+
+  - id: T1-CHRONIC-OR-ONGOING-PROBLEM
+    description: >-
+      Problem/diagnosis with course label Chronic (at0079) or Acute-on-chronic
+      (at0094), or with episodicity Ongoing (at0035), in a composition of any
+      category. The chronic disease stays in Tier 1 after a flare has resolved.
+    assign: [1]
+    when:
+      all:
+        - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+        - any:
+            - qualifier: {name: course_label, in: [at0079, at0094]}
+            - qualifier: {name: episodicity, in: [at0035]}
+        - *not_hereditary
+
+  - id: T1-LONG-TERM-MEDICATION
+    description: >-
+      Medication order in a persistent composition (the medication list).
+      INSTRUCTION.medication_order.v3 has no coded element that marks an order
+      as long-term, so the rule rests on the composition category and not on
+      a path inside the entry.
+    assign: [1]
+    when:
+      all:
+        - archetype: openEHR-EHR-INSTRUCTION.medication_order.v3
+        - composition_category: persistent
+        - *not_hereditary
+
+  # --- Tier 2: hereditary ---------------------------------------------------
+  # Tier 2 has its own index and its own access scope (invariant I4). An entry
+  # that one of these rules matches is in no other tier.
+
+  - id: T2-FAMILY-HISTORY
+    description: >-
+      Family history entry: EVALUATION.family_history in any version. The
+      project uses v2; the wildcard keeps an entry of another version out of
+      the unknown-archetype rule and so out of Tier 0.
+    assign: [2]
+    when:
+      archetype: openEHR-EHR-EVALUATION.family_history.v*
+
+  - id: T2-GENOMIC-VARIANT
+    description: >-
+      Entry that contains a CLUSTER.genomic_variant_result.v1. A record names
+      only the archetype of its ENTRY, so the flattener marks such an entry
+      with the qualifier "contains:<cluster archetype ID>" = "true" (ADR-0016).
+    assign: [2]
+    when:
+      qualifier:
+        name: "contains:openEHR-EHR-CLUSTER.genomic_variant_result.v1"
+        in: ["true"]
+
+  - id: T2-RELATIVE-SUBJECT
+    description: >-
+      Any entry whose subject is a relative (ENTRY.subject is PARTY_RELATED),
+      whatever its archetype.
+    assign: [2]
+    when:
+      subject_is_relative: true
+
+  # --- Not assigned, but never silently ------------------------------------
+  # A record these rules match and no other rule assigns a tier to is listed
+  # in the unassigned report (invariant I5) with the rule that says why.
+
+  - id: EPISODIC-COMPOSITION-NO-RULE
+    description: >-
+      Entry of a known archetype in a composition of category episodic.
+      Version 0.1 has no tier rule for that category; such an entry gets a
+      tier only from a rule that reads the entry itself.
+    assign: []
+    report: true
+    when:
+      all:
+        - composition_category: episodic
+        - *known_entry_archetype
+        - *not_hereditary
+
+  - id: UNKNOWN-ARCHETYPE-RECENT
+    description: >-
+      Entry whose archetype no rule in this file names, with an entry time
+      within the last recent_days days: Tier 0, current.
+    assign: [0]
+    band: current
+    when:
+      all:
+        - unknown_archetype: true
+        - within_days: {field: entry_time, days: $recent_days}
+        - *not_hereditary
+
+  - id: UNKNOWN-ARCHETYPE-OLD
+    description: >-
+      Entry whose archetype no rule in this file names and that is not recent
+      or has no entry time: no tier, listed in the unassigned report.
+    assign: []
+    report: true
+    when:
+      all:
+        - unknown_archetype: true
+        - not:
+            within_days: {field: entry_time, days: $recent_days}
+        - *not_hereditary
