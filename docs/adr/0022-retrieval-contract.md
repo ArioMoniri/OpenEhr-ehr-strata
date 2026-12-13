@@ -324,10 +324,18 @@ time must carry a UTC offset (`ensure_aware`, `ValueError` otherwise). The
 weights are a `TimeWeighting`; the functions validate it again with the
 contract itself (`TimeWeighting.model_validate`), so one built with
 `model_construct` around the contract is refused with the contract's own
-`ValidationError`, and no other rule is added. Ages and distances are in
-days (`timedelta / timedelta(days=1)`, a float); two instants in different
-offsets that are the same instant weigh the same. With `h` the half-life,
-`wr` the recency and `wp` the primacy weight:
+`ValidationError`, and no other rule is added; each public call validates
+it once. Every instant is read as an instant, not as a wall clock: Python
+subtracts and compares two datetimes that share one tzinfo object by their
+wall clocks, ignoring offset and fold (in `Europe/London` on 27 October
+2024, 01:15 with `fold=1` is half an hour after 01:45 with `fold=0`, not
+before it). So `as_of`, every entry time and the anchor are first turned
+into whole microseconds since the UTC epoch (`t - 1970-01-01T00:00Z`, which
+uses `utcoffset()`, fold included, and unlike `astimezone(UTC)` cannot
+overflow at the ends of the datetime range); comparisons are on those
+integers, and ages and distances are their differences in days, a float.
+The same instant written in any offset or zone weighs the same. With `h`
+the half-life, `wr` the recency and `wp` the primacy weight:
 
 1. **Entries after `as_of` are clamped:** `t' = min(t, as_of)`. They are
    weighted as if at `as_of`, the newest possible. A request may set `as_of`
@@ -355,8 +363,26 @@ offsets that are the same instant weigh the same. With `h` the half-life,
    (project rule 6, the comparisons of the conformance suite). The anchor
    is the minimum, not a span: adding an entry dated no earlier than `t0`,
    or an undated one, changes no other entry's weight; only an entry
-   earlier than every other moves the anchor. A min-max normalisation was
-   rejected because any later record would change every weight.
+   earlier than every other moves the anchor, and then it multiplies every
+   other primacy by one constant, `2 ** (-(t0_old - t0_new) / h)`: with
+   primacy only the order is kept, but with both weights above zero the
+   order can change, since recency is not scaled with it. A min-max
+   normalisation was rejected because any later record would change every
+   weight. Primacy uses the request's `half_life_days`, the same half-life
+   as recency; the contract describes that field as the half-life of the
+   recency decay only, and its wording is tracked separately.
+
+   **What the candidate set is.** A retriever passes one set per searched
+   tier: the tier's candidates within the caller's scope, after the
+   filters, before the `k_per_tier` cut-off and so independent of `k`;
+   never the candidates of several tiers at once, unless `index.merge_tier2`
+   merges Tier 2 into a shared index (project rule 6). A Tier 2 entry, or
+   one of a withheld tier or of another EHR, must not move the primacy
+   anchor of Tiers 0 and 1: the result without the Tier 2 scope must not
+   depend on Tier 2 (above). A set taken after the cut-off would make every
+   score depend on `k`, and a set of all tiers would make the scores of
+   one tier depend on the others. The functions cannot see where a set came
+   from; this is an obligation on the caller, which #37 meets.
 4. **Undated entries** get `r = p = NEUTRAL_WEIGHT = 0.5`: what a dated
    entry has one half-life from the anchor, the middle of the range of
    either weight. So an undated entry ranks with dated entries about one
@@ -364,16 +390,32 @@ offsets that are the same instant weigh the same. With `h` the half-life,
    (primacy): below fresher or earlier ones and above older or later ones,
    neither on top by accident nor buried. The value does not depend on the
    set. Undated entries do not count towards `t0`.
+
+   **Known behaviour that needs a clinical opinion.** At the defaults
+   (`recency=1`, `primacy=0`) an undated entry, with `f = 0.75`, outranks
+   every dated entry older than one half-life. With primacy much larger
+   than recency an undated entry can outrank the newest dated one: an entry
+   at `as_of`, far from the earliest, has `f` near `(1 + wr) / (1 + wr +
+   wp)`, the undated one `(1 + (wr + wp) / 2) / (1 + wr + wp)`, which is
+   larger once `wp > wr`. And beyond about 53 half-lives at the default
+   weights the decay is below the rounding of `1 + wr * r` (`2 ** -53`), so
+   all such entries tie with one another. These are consequences of the
+   formulas, not of a clinical judgement; whether undated entries should
+   rank differently, or the half-life default differ, is a question for
+   the clinical reviewer, and the evaluation (#46) can report it.
 5. **The time factor** `f = (1 + wr * r + wp * p) / (1 + wr + wp)`, in
    `(0, 1]`. Both weights act at once as a weighted mean of `1`, `r` and
    `p`; the constant 1 keeps the weights meaningful in size and not only in
    ratio: with recency only an entry at `as_of` keeps its relevance and an
    entry infinitely old keeps `1 / (1 + wr)` of it (one half at the default
    `recency=1`). With both weights zero `f` is exactly 1 for every entry,
-   dated or not, so the time term is constant and reorders nothing; this is
-   a retriever may use it for the `no_time` ablation. The three coefficients are
-   divided by `max(1, wr, wp)` before summing, which leaves the quotient
-   unchanged and keeps it finite for every finite weight.
+   dated or not, so the time term is constant and reorders nothing, and a
+   retriever may use this for the `no_time` ablation. The three
+   coefficients are divided by `max(1, wr, wp)` before summing, which
+   leaves the quotient unchanged and keeps it finite for every finite
+   weight. No factor exceeds 1: each product is at most its coefficient,
+   and the numerator is summed in the same order as the total, so rounding
+   cannot carry it above; no clamp is applied.
 6. **The score** is `relevance * f`: **multiplicative**. The relevance is
    a finite ranking signal of at least zero (a fused rank score, a
    similarity mapped to `[0, 1]`); a negative, non-finite or boolean
@@ -389,11 +431,12 @@ offsets that are the same instant weigh the same. With `h` the half-life,
 
 All of this is a ranking signal: it orders items for reading and says
 nothing about what an entry means clinically (project rule 4). The unit
-tests and the property tests (`tests/property/test_scoring.py`: monotone
-in time with recency only, earliest highest with primacy only, constant
-with both zero, finite and bounded for every finite input, invariant under
-the order of the set, under the offset an instant is written in, under
-clamping, and under adding a later-dated entry) pin the formulas; each
+tests and the property tests (`tests/property/test_scoring_properties.py`:
+monotone in time with recency only, earliest highest with primacy only,
+constant with both zero, finite and bounded for every finite input,
+invariant under the order of the set, under the offset or zone an instant
+is written in, under clamping, and under adding a later-dated entry) pin
+the formulas; each
 property test was checked against implementations broken on purpose.
 
 ## Alternatives

@@ -271,5 +271,8 @@ Keep a Changelog; the project has not made a release yet.
   from the earliest entry of an explicitly passed candidate set, a neutral
   weight of one half for undated entries, entries after `as_of` clamped to
   it, and a multiplicative time factor in `(0, 1]` that is exactly 1 with
-  both weights zero. Pure functions with unit and property tests. Decisions
-  are in ADR-0022, section "Time weighting" (#34).
+  both weights zero. Instants are compared and subtracted as instants, so
+  offsets and daylight saving folds of one zone weigh correctly. One
+  candidate set per searched tier, within the scope and before the
+  `k_per_tier` cut-off. Pure functions with unit and property tests.
+  Decisions are in ADR-0022, section "Time weighting" (#34).
