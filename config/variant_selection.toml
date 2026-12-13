@@ -27,6 +27,11 @@ origin_simple = ["germline"]
 # are each exactly one of the listed values. Per gene the first `per_gene`
 # lines by ascending VariationID are kept. A line matching two rules belongs
 # to the first.
+#
+# join_inheritance says whether the mode of inheritance is joined from GenCC
+# for the rule's rows. It is false for drug-response rows: GenCC curates
+# gene-disease relationships, so a match there would attach the inheritance of
+# a disease of the same gene to a drug response.
 
 [rules.disease]
 genes = ["BRCA1", "BRCA2", "MLH1", "MSH2", "LDLR", "CFTR", "HBB", "HFE", "PAH", "DMD", "F8"]
@@ -37,6 +42,7 @@ review_status = [
     "practice guideline",
 ]
 per_gene = 3
+join_inheritance = true
 
 [rules.pharmacogenomic]
 genes = ["CYP2C19", "CYP2D6", "DPYD", "TPMT", "SLCO1B1", "VKORC1"]
@@ -47,6 +53,7 @@ review_status = [
     "practice guideline",
 ]
 per_gene = 3
+join_inheritance = false
 
 [inheritance]
 # GenCC submissions with one of these classification_title values are used

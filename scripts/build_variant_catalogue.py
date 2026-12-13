@@ -8,11 +8,15 @@ synthetic family generator. This script is the only way it is produced:
 2. Stream the ClinVar ``variant_summary`` file and keep the lines the rules
    select. Every catalogue value is copied from the selected line unchanged.
 3. Join the mode of inheritance from the GenCC submissions export, by gene
-   (HGNC ID) and condition (MONDO ID). This step is separate and has its own
-   provenance; without a GenCC file the two inheritance columns stay empty.
-4. Write the catalogue (to ``data/`` and, with the same bytes, into the
-   package) and ``data/variant_catalogue.provenance.json`` with the source
-   checksums and the SHA-256 of the exact source line behind every row.
+   (HGNC ID) and condition (MONDO ID), for the rules that ask for it
+   (``join_inheritance``). Each matching submission becomes one row of the
+   per-condition table, so a mode stays paired with its condition. This step
+   is separate and has its own provenance; without a GenCC file the table is
+   empty and the two inheritance columns of the catalogue stay empty.
+4. Write the catalogue and the per-condition table (to ``data/`` and, with
+   the same bytes, into the package) and
+   ``data/variant_catalogue.provenance.json`` with the source checksums and
+   the SHA-256 of the exact source line or record behind every row.
 
 Usage::
 
@@ -51,8 +55,13 @@ from ehr_strata.data.variants.catalogue import (
     CATALOGUE_FILE_NAME,
     CLINVAR_SOURCE_COLUMNS,
     COLUMNS,
+    CONDITION_COLUMNS,
+    CONDITIONS_FILE_NAME,
+    GENCC_SOURCE_COLUMNS,
     Variant,
+    VariantCondition,
     load_catalogue,
+    load_conditions,
     row_sha256,
 )
 
@@ -62,19 +71,27 @@ DEFAULT_CATALOGUES = (
     REPO_ROOT / "data" / CATALOGUE_FILE_NAME,
     REPO_ROOT / "src" / "ehr_strata" / "data" / "variants" / CATALOGUE_FILE_NAME,
 )
+DEFAULT_CONDITIONS = (
+    REPO_ROOT / "data" / CONDITIONS_FILE_NAME,
+    REPO_ROOT / "src" / "ehr_strata" / "data" / "variants" / CONDITIONS_FILE_NAME,
+)
 DEFAULT_PROVENANCE = REPO_ROOT / "data" / "variant_catalogue.provenance.json"
 METADATA_SUFFIX = ".meta.json"
 USER_AGENT = "variant-catalogue-build/1 (python-urllib)"
 
 # ClinVar columns the selection reads, beyond those copied into the catalogue.
 CLINVAR_FILTER_COLUMNS = ("OriginSimple",)
-GENCC_COLUMNS = (
+GENCC_COLUMNS = tuple(GENCC_SOURCE_COLUMNS.values())
+# Fields of a GenCC record repeated in each provenance entry.
+PROVENANCE_GENCC_FIELDS = (
     "sgc_id",
     "version_number",
     "gene_curie",
     "disease_curie",
-    "classification_title",
+    "disease_title",
     "moi_title",
+    "classification_title",
+    "submitter_title",
 )
 # PhenotypeIDS writes MONDO identifiers as "MONDO:MONDO:0000000"; GenCC writes
 # "MONDO:0000000". Only this prefix is rewritten, and only for the join key.
@@ -91,6 +108,7 @@ class Rule:
     clinical_significance: frozenset[str]
     review_status: frozenset[str]
     per_gene: int
+    join_inheritance: bool
 
 
 @dataclass(frozen=True)
@@ -123,6 +141,14 @@ class GenccRecord:
     record_sha256: str
 
 
+def _flag(rule: str, table: Mapping[str, Any]) -> bool:
+    """Read ``join_inheritance``, which every rule must state as true or false."""
+    value = table.get("join_inheritance")
+    if not isinstance(value, bool):
+        raise ValueError(f"rule {rule}: join_inheritance must be true or false")
+    return value
+
+
 def load_selection_config(path: Path) -> SelectionConfig:
     """Read the selection config."""
     with path.open("rb") as handle:
@@ -134,6 +160,7 @@ def load_selection_config(path: Path) -> SelectionConfig:
             clinical_significance=frozenset(table["clinical_significance"]),
             review_status=frozenset(table["review_status"]),
             per_gene=int(table["per_gene"]),
+            join_inheritance=_flag(name, table),
         )
         for name, table in raw["rules"].items()
     )
@@ -303,9 +330,28 @@ def inheritance_records(
     return sorted(matches, key=lambda record: record.fields["sgc_id"])
 
 
-def _inheritance_values(records: Sequence[GenccRecord]) -> tuple[str, str]:
-    modes = sorted({record.fields["moi_title"] for record in records})
-    return "|".join(modes), "|".join(record.fields["sgc_id"] for record in records)
+def summary_values(conditions: Sequence[VariantCondition]) -> tuple[str, str]:
+    """Return the catalogue's two summary columns for a variant's conditions."""
+    modes = sorted({condition.moi_title for condition in conditions})
+    return "|".join(modes), "|".join(condition.sgc_id for condition in conditions)
+
+
+def _condition(variation_id: str, allele_id: str, record: GenccRecord) -> VariantCondition:
+    values = {column: record.fields[source] for column, source in GENCC_SOURCE_COLUMNS.items()}
+    return VariantCondition.model_validate(
+        {"variation_id": variation_id, "allele_id": allele_id, **values}
+    )
+
+
+def _csv_bytes(
+    columns: Sequence[str], rows: Sequence[Variant] | Sequence[VariantCondition]
+) -> bytes:
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([str(getattr(row, column)) for column in columns])
+    return buffer.getvalue().encode("utf-8")
 
 
 # --- Build -----------------------------------------------------------------
@@ -358,6 +404,7 @@ def build_catalogue(
     gencc_path: Path | None,
     config_path: Path,
     catalogue_paths: Sequence[Path],
+    conditions_paths: Sequence[Path],
     provenance_path: Path,
     source_metadata: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -369,6 +416,7 @@ def build_catalogue(
             inheritance columns empty.
         config_path: Selection config.
         catalogue_paths: Where to write the catalogue; all get the same bytes.
+        conditions_paths: Where to write the per-condition table; likewise.
         provenance_path: Where to write the provenance record.
         source_metadata: Per source (``clinvar``, ``gencc``), facts about the
             download that the file itself cannot give: ``last_modified`` and
@@ -380,17 +428,36 @@ def build_catalogue(
     header_line = next(lines)
     selected = select_rows(_chain(header_line, lines), config)
     gencc = read_gencc(gencc_path) if gencc_path is not None else []
+    joins = {rule.name: rule.join_inheritance for rule in config.rules}
 
     variants: list[Variant] = []
+    conditions: list[VariantCondition] = []
     row_records: list[dict[str, Any]] = []
     for row in selected:
-        matches = inheritance_records(
-            row.values["hgnc_id"],
-            row.values["phenotype_ids"],
-            gencc,
-            config.inheritance_classifications,
+        matches = (
+            inheritance_records(
+                row.values["hgnc_id"],
+                row.values["phenotype_ids"],
+                gencc,
+                config.inheritance_classifications,
+            )
+            if joins[row.rule]
+            else []
         )
-        mode, source = _inheritance_values(matches)
+        own = [
+            _condition(row.values["variation_id"], row.values["allele_id"], match)
+            for match in matches
+        ]
+        for condition, match in zip(own, matches, strict=True):
+            altered = [
+                column
+                for column, source in GENCC_SOURCE_COLUMNS.items()
+                if str(getattr(condition, column)) != match.fields[source]
+            ]
+            if altered:
+                raise ValueError(f"{condition.sgc_id}: {altered} would not be written verbatim")
+        conditions.extend(own)
+        mode, source = summary_values(own)
         values = {
             **row.values,
             "selection_rule": row.rule,
@@ -413,8 +480,7 @@ def build_catalogue(
                 "catalogue_row_sha256": row_sha256(variant),
                 "inheritance_records": [
                     {
-                        "sgc_id": match.fields["sgc_id"],
-                        "version_number": match.fields["version_number"],
+                        **{name: match.fields[name] for name in PROVENANCE_GENCC_FIELDS},
                         "source_record_sha256": match.record_sha256,
                     }
                     for match in matches
@@ -422,19 +488,17 @@ def build_catalogue(
             }
         )
 
-    buffer = io.StringIO(newline="")
-    writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(COLUMNS)
-    for variant in variants:
-        writer.writerow([str(getattr(variant, column)) for column in COLUMNS])
-    catalogue_bytes = buffer.getvalue().encode("utf-8")
+    catalogue_bytes = _csv_bytes(COLUMNS, variants)
     for path in catalogue_paths:
         path.write_bytes(catalogue_bytes)
+    conditions_bytes = _csv_bytes(CONDITION_COLUMNS, conditions)
+    for path in conditions_paths:
+        path.write_bytes(conditions_bytes)
 
     clinvar_entry = _source_entry(config.clinvar_url, clinvar_path, metadata.get("clinvar"))
     clinvar_entry["header_sha256"] = _line_sha256(header_line)
     provenance: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_by": "scripts/build_variant_catalogue.py",
         "note": (
             "Variant definitions only, no individual-level data. Every catalogue value is "
@@ -458,6 +522,12 @@ def build_catalogue(
             "row_count": len(variants),
             "columns": list(COLUMNS),
         },
+        "conditions": {
+            "path": _shown_path(conditions_paths[0]),
+            "sha256": hashlib.sha256(conditions_bytes).hexdigest(),
+            "row_count": len(conditions),
+            "columns": list(CONDITION_COLUMNS),
+        },
         "rows": row_records,
     }
     provenance_path.write_text(
@@ -477,6 +547,7 @@ def _chain(first: str, rest: Iterable[str]) -> Iterator[str]:
 def verify_against_sources(
     *,
     catalogue_path: Path,
+    conditions_path: Path,
     provenance_path: Path,
     clinvar_path: Path,
     gencc_path: Path | None,
@@ -485,18 +556,26 @@ def verify_against_sources(
 
     For every row the source line with the recorded SHA-256 must exist in the
     ClinVar file and every copied column must equal the field of that line.
-    The inheritance columns must equal what the recorded GenCC records say,
-    and those records must be for the row's gene and one of its conditions.
+    Every row of the per-condition table must be one recorded GenCC record,
+    found in the GenCC file by its SHA-256, with every copied column equal to
+    the field of that record, for the row's gene and one of its conditions.
+    The table must hold exactly the recorded records, in order, and the two
+    summary columns of the catalogue must follow from it.
 
     Returns:
         A list of problems; empty when the catalogue is faithful.
     """
     problems: list[str] = []
     variants = load_catalogue(catalogue_path)
+    conditions = load_conditions(conditions_path)
     provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
     records = provenance["rows"]
     if len(records) != len(variants):
         return [f"{len(variants)} catalogue rows but {len(records)} provenance rows"]
+    recorded = sum(len(record["inheritance_records"]) for record in records)
+    if recorded != len(conditions):
+        return [f"{len(conditions)} condition rows but {recorded} provenance records"]
+    remaining = iter(conditions)
 
     lines = iter_lines(clinvar_path)
     header_line = next(lines)
@@ -528,29 +607,32 @@ def verify_against_sources(
             if str(getattr(variant, column)) != fields[index[source]]:
                 problems.append(f"{label}: {column} is not the {source} value of its source line")
 
-        matches: list[GenccRecord] = []
-        for item in record["inheritance_records"]:
+        own = [next(remaining) for _ in record["inheritance_records"]]
+        if summary_values(own) != (variant.mode_of_inheritance, variant.inheritance_source):
+            problems.append(f"{label}: the inheritance columns differ from the condition table")
+        conditions_of_line = mondo_ids(fields[index["PhenotypeIDS"]])
+        for condition, item in zip(own, record["inheritance_records"], strict=True):
+            where = f"{label}, condition row {condition.sgc_id}"
+            if (condition.variation_id, condition.allele_id) != (
+                variant.variation_id,
+                variant.allele_id,
+            ):
+                problems.append(f"{where}: belongs to another variant")
             match = gencc_by_hash.get(item["source_record_sha256"])
             if match is None:
-                problems.append(f"{label}: GenCC record {item['sgc_id']} is not in the GenCC file")
-            else:
-                matches.append(match)
-        if len(matches) != len(record["inheritance_records"]):
-            continue
-        conditions = mondo_ids(fields[index["PhenotypeIDS"]])
-        for match in matches:
+                problems.append(f"{where}: GenCC record {item['sgc_id']} is not in the GenCC file")
+                continue
+            for column, source in GENCC_SOURCE_COLUMNS.items():
+                if str(getattr(condition, column)) != match.fields[source]:
+                    problems.append(f"{where}: {column} is not the {source} value of its record")
+            for name in PROVENANCE_GENCC_FIELDS:
+                if item[name] != match.fields[name]:
+                    problems.append(f"{where}: provenance {name} is not the value of its record")
             if (
                 match.fields["gene_curie"] != fields[index["HGNC_ID"]]
-                or match.fields["disease_curie"] not in conditions
+                or match.fields["disease_curie"] not in conditions_of_line
             ):
-                problems.append(
-                    f"{label}: GenCC record {match.fields['sgc_id']} is for another gene or disease"
-                )
-        if _inheritance_values(matches) != (
-            variant.mode_of_inheritance,
-            variant.inheritance_source,
-        ):
-            problems.append(f"{label}: the inheritance columns differ from the GenCC records")
+                problems.append(f"{where}: the GenCC record is for another gene or disease")
     return problems
 
 
@@ -623,6 +705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.verify:
         problems = verify_against_sources(
             catalogue_path=DEFAULT_CATALOGUES[0],
+            conditions_path=DEFAULT_CONDITIONS[0],
             provenance_path=arguments.provenance,
             clinvar_path=clinvar,
             gencc_path=gencc,
@@ -640,6 +723,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         gencc_path=gencc,
         config_path=arguments.config,
         catalogue_paths=DEFAULT_CATALOGUES,
+        conditions_paths=DEFAULT_CONDITIONS,
         provenance_path=arguments.provenance,
         source_metadata=metadata,
     )
