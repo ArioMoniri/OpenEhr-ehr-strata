@@ -1,4 +1,4 @@
-# ehr-strata tier rules, version 0.1 (SPEC section 6, ADR-0013, ADR-0016).
+# ehr-strata tier rules, version 0.2 (SPEC section 6, ADR-0013, ADR-0016).
 #
 # This file is data: changing a rule needs no code change. Its vocabulary is
 # fixed by rules/tier_model.schema.json (ADR-0015); what each predicate means
@@ -11,16 +11,27 @@
 #     not matter.
 #   - A rule that assigns Tier 0 states a band (ADR-0013). The record is
 #     "current" if any Tier 0 rule that fired says so, otherwise "past".
-#   - An archetype is "known" when some rule in this file names it. The list
-#     of entry archetypes the project uses is under T0-EVENT-IN-EPISODE.
+#   - An archetype is "known" when it matches a pattern of known_archetypes,
+#     and in no other way. The composition rules apply to known archetypes
+#     (unknown_archetype: false) and the two UNKNOWN-ARCHETYPE rules to the
+#     rest, so both read the one list. A rule may name only an archetype that
+#     the list covers or that a Tier 2 rule names; any other is an error when
+#     the file is loaded.
+#   - A record that a Tier 2 rule matches is in Tier 2 only. Loading checks
+#     this from the form of the rules: every rule that assigns Tier 0 or 1
+#     contains the negation of every Tier 2 condition (*not_hereditary).
 #   - A record no rule assigns a tier to is returned unassigned, never dropped.
 #     With this file every record fires at least one rule, so an unassigned
 #     record always names the reporting rule that explains it.
 #
 # Every archetype ID and at-code below is listed in SPEC section 6 or ADR-0005
 # and was read from the ADL files of the openEHR CKM mirror at commit 1801d13
-# (2026-12-10). None is invented. The one wildcard, "family_history.v*",
-# stands for any version of an archetype the project uses in v2. The at-codes are those of
+# (2026-12-10). None is invented. The wildcards stand for every version
+# ("family_history.v*") and every specialisation ("family_history-*.v*") of an
+# archetype the project uses: in the mirror a specialised archetype's ID is
+# its parent's concept, "-" and its own, as in
+# openEHR-EHR-OBSERVATION.fluid_output-blood.v0, which specialises
+# openEHR-EHR-OBSERVATION.fluid_output.v1 (ADR-0016). The at-codes are those of
 # CLUSTER.problem_qualifier.v2 (revision 2.1.1):
 #   course label   at0077: Acute at0081, Acute-on-chronic at0094, Chronic at0079
 #   active         at0003: Active at0026, Inactive at0027
@@ -31,13 +42,31 @@
 # "current" however long ago it was recorded, until it has a date of
 # resolution or is Inactive; and that hereditary entries are in Tier 2 only.
 
-version: "0.1"
+version: "0.2"
 
 settings:
   # Days back from as_of that still count as recent.
   recent_days: 30
   # Length in days of the current episode window, counted back from as_of.
   episode_window_days: 14
+
+# The entry archetypes of the project's templates (ADR-0005). An entry of any
+# other archetype is handled by the two UNKNOWN-ARCHETYPE rules at the end.
+known_archetypes:
+  - openEHR-EHR-EVALUATION.problem_diagnosis.v1
+  - openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
+  - openEHR-EHR-EVALUATION.medication_summary.v1
+  - openEHR-EHR-INSTRUCTION.medication_order.v3
+  - openEHR-EHR-INSTRUCTION.service_request.v1
+  - openEHR-EHR-ACTION.medication.v1
+  - openEHR-EHR-OBSERVATION.laboratory_test_result.v1
+  - openEHR-EHR-OBSERVATION.blood_pressure.v2
+  - openEHR-EHR-OBSERVATION.pulse.v2
+  - openEHR-EHR-OBSERVATION.body_temperature.v2
+  - openEHR-EHR-OBSERVATION.pulse_oximetry.v1
+  - openEHR-EHR-OBSERVATION.respiration.v2
+  - openEHR-EHR-OBSERVATION.body_weight.v2
+  - openEHR-EHR-OBSERVATION.height.v2
 
 rules:
   # --- Tier 0: acute and episodic ------------------------------------------
@@ -52,35 +81,26 @@ rules:
     when:
       all:
         - composition_category: event
-        # The entry archetypes of the project's templates (ADR-0005). Naming
-        # them here is what makes them known; an archetype named by no rule is
-        # handled by the two UNKNOWN-ARCHETYPE rules at the end of the file.
+        # An entry archetype listed under known_archetypes.
         - &known_entry_archetype
-          any:
-            - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
-            - archetype: openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
-            - archetype: openEHR-EHR-EVALUATION.medication_summary.v1
-            - archetype: openEHR-EHR-INSTRUCTION.medication_order.v3
-            - archetype: openEHR-EHR-INSTRUCTION.service_request.v1
-            - archetype: openEHR-EHR-ACTION.medication.v1
-            - archetype: openEHR-EHR-OBSERVATION.laboratory_test_result.v1
-            - archetype: openEHR-EHR-OBSERVATION.blood_pressure.v2
-            - archetype: openEHR-EHR-OBSERVATION.pulse.v2
-            - archetype: openEHR-EHR-OBSERVATION.body_temperature.v2
-            - archetype: openEHR-EHR-OBSERVATION.pulse_oximetry.v1
-            - archetype: openEHR-EHR-OBSERVATION.respiration.v2
-            - archetype: openEHR-EHR-OBSERVATION.body_weight.v2
-            - archetype: openEHR-EHR-OBSERVATION.height.v2
+          unknown_archetype: false
         # Hereditary entries are in Tier 2 only (see the Tier 2 rules), so
-        # every rule outside Tier 2 excludes them with this condition.
+        # every rule outside Tier 2 excludes them with this condition. It is
+        # the three Tier 2 conditions, written out once; loading the file
+        # fails if a rule that assigns Tier 0 or 1 lacks it.
         - &not_hereditary
           not:
             any:
-              - subject_is_relative: true
-              - archetype: openEHR-EHR-EVALUATION.family_history.v*
-              - qualifier:
-                  name: "contains:openEHR-EHR-CLUSTER.genomic_variant_result.v1"
-                  in: ["true"]
+              - &relative_subject
+                subject_is_relative: true
+              - &family_history
+                any:
+                  - archetype: openEHR-EHR-EVALUATION.family_history.v*
+                  - archetype: openEHR-EHR-EVALUATION.family_history-*.v*
+              - &contains_genomic_variant
+                any:
+                  - contains_archetype: openEHR-EHR-CLUSTER.genomic_variant_result.v*
+                  - contains_archetype: openEHR-EHR-CLUSTER.genomic_variant_result-*.v*
         - &in_episode_window
           any:
             - within_days: {field: entry_time, days: $episode_window_days}
@@ -198,31 +218,26 @@ rules:
 
   - id: T2-FAMILY-HISTORY
     description: >-
-      Family history entry: EVALUATION.family_history in any version. The
-      project uses v2; the wildcard keeps an entry of another version out of
-      the unknown-archetype rule and so out of Tier 0.
+      Family history entry: EVALUATION.family_history in any version and any
+      specialisation. The project uses v2; the wildcards keep an entry of
+      another version or a specialisation out of Tier 0 and Tier 1.
     assign: [2]
-    when:
-      archetype: openEHR-EHR-EVALUATION.family_history.v*
+    when: *family_history
 
   - id: T2-GENOMIC-VARIANT
     description: >-
-      Entry that contains a CLUSTER.genomic_variant_result.v1. A record names
-      only the archetype of its ENTRY, so the flattener marks such an entry
-      with the qualifier "contains:<cluster archetype ID>" = "true" (ADR-0016).
+      Entry that contains a CLUSTER.genomic_variant_result in any version and
+      any specialisation, at any depth (CanonicalRecord.contained_archetypes).
+      The project uses v1, inside OBSERVATION.laboratory_test_result.v1.
     assign: [2]
-    when:
-      qualifier:
-        name: "contains:openEHR-EHR-CLUSTER.genomic_variant_result.v1"
-        in: ["true"]
+    when: *contains_genomic_variant
 
   - id: T2-RELATIVE-SUBJECT
     description: >-
       Any entry whose subject is a relative (ENTRY.subject is PARTY_RELATED),
       whatever its archetype.
     assign: [2]
-    when:
-      subject_is_relative: true
+    when: *relative_subject
 
   # --- Not assigned, but never silently ------------------------------------
   # A record these rules match and no other rule assigns a tier to is listed
@@ -231,7 +246,7 @@ rules:
   - id: EPISODIC-COMPOSITION-NO-RULE
     description: >-
       Entry of a known archetype in a composition of category episodic.
-      Version 0.1 has no tier rule for that category; such an entry gets a
+      Version 0.2 has no tier rule for that category; such an entry gets a
       tier only from a rule that reads the entry itself.
     assign: []
     report: true
@@ -243,7 +258,7 @@ rules:
 
   - id: UNKNOWN-ARCHETYPE-RECENT
     description: >-
-      Entry whose archetype no rule in this file names, with an entry time
+      Entry whose archetype is not in known_archetypes, with an entry time
       within the last recent_days days: Tier 0, current.
     assign: [0]
     band: current
@@ -255,7 +270,7 @@ rules:
 
   - id: UNKNOWN-ARCHETYPE-OLD
     description: >-
-      Entry whose archetype no rule in this file names and that is not recent
+      Entry whose archetype is not in known_archetypes and that is not recent
       or has no entry time: no tier, listed in the unassigned report.
     assign: []
     report: true
