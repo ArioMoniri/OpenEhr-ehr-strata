@@ -52,6 +52,7 @@ markers = [
     "golden: compares against golden files on the running stack",
     "smoke: end-to-end smoke test against the running stack",
     "eval_smoke: 50-patient evaluation smoke run",
+    "source_data: needs downloaded source files (make verify-catalogue); fails without them",
 ]
 
 [tool.coverage.run]
