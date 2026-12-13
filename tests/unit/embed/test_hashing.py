@@ -47,6 +47,11 @@ KNOWN_ANSWERS = [
         64,
         "6a798120715b1ce7c02ae9ca00ddc12a3937e1f0fa207445e78f5097613513ad",
     ),
+    (
+        "\u0130stanbul I\u015eIK \u0131\u015f\u0131k Stra\u00dfe",
+        256,
+        "70511d0fabf93d36287bed5cdc17ad0a715d864a0cd5f90f7265b74e7e8b6441",
+    ),
 ]
 
 
@@ -138,6 +143,37 @@ def test_case_and_unicode_form_do_not_matter() -> None:
     assert embedder.embed(["Serum POTASSIUM"]) == embedder.embed(["serum potassium"])
     # "\u00fc" composed, and "u" followed by a combining diaeresis.
     assert embedder.embed(["\u00f6yk\u00fcs\u00fc"]) == embedder.embed(["o\u0308yku\u0308su\u0308"])
+
+
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        # Capital dotted I: lower() would give "i" + U+0307 and split the word.
+        ["\u0130stanbul", "istanbul", "ISTANBUL", "Istanbul", "i\u0307stanbul"],
+        # Dotless and dotted i in both cases: all four letters fold to "i".
+        ["I\u015eIK", "\u0131\u015f\u0131k", "i\u015fik", "\u0130\u015e\u0130K"],
+        ["D\u0130YABET", "diyabet", "DIYABET", "d\u0131yabet"],
+        # Full case folding, not lower(): sharp s.
+        ["Stra\u00dfe", "STRASSE", "strasse"],
+    ],
+)
+def test_case_folding_is_the_same_for_every_spelling(spellings: list[str]) -> None:
+    vectors = HashingEmbedder().embed(spellings)
+    assert all(vector == vectors[0] for vector in vectors), spellings
+
+
+def test_capital_dotted_i_does_not_split_a_word() -> None:
+    embedder = HashingEmbedder()
+    assert embedder.embed(["\u0130stanbul"]) != embedder.embed(["i stanbul"])
+
+
+def test_other_diacritics_are_kept() -> None:
+    embedder = HashingEmbedder()
+    (umlaut,) = embedder.embed(["g\u00f6z"])
+    (plain,) = embedder.embed(["goz"])
+    assert umlaut != plain
+    # A combining dot above is removed only after "i".
+    assert embedder.embed(["z\u0307"]) != embedder.embed(["z"])
 
 
 def test_punctuation_and_spacing_do_not_matter() -> None:

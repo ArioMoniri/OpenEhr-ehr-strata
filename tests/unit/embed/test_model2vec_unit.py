@@ -96,7 +96,19 @@ def test_model_id_names_repository_and_revision() -> None:
 
 
 @pytest.mark.parametrize(
-    "revision", ["main", "v1.0", "", OTHER_REVISION[:12], OTHER_REVISION.upper(), "g" * 40]
+    "revision",
+    [
+        "main",
+        "v1.0",
+        "",
+        OTHER_REVISION[:12],
+        OTHER_REVISION.upper(),
+        "g" * 40,
+        OTHER_REVISION + "0",
+        OTHER_REVISION + "\n",
+        OTHER_REVISION + "/../main",
+        " " + OTHER_REVISION,
+    ],
 )
 def test_revision_must_be_a_full_commit_sha(revision: str) -> None:
     loader = Loader(FakeModel())
@@ -163,6 +175,12 @@ def test_missing_library_gives_an_error_that_names_the_extra(
     # A None entry makes `import model2vec` raise ImportError whether or not
     # the library is installed.
     monkeypatch.setitem(sys.modules, "model2vec", None)
-    with pytest.raises(Model2VecUnavailableError, match=r"ehr-strata\[model2vec\]") as caught:
+    with pytest.raises(Model2VecUnavailableError) as caught:
         load_static_model(DEFAULT_REPO_ID, DEFAULT_REVISION)
     assert isinstance(caught.value, ImportError)
+    message = str(caught.value)
+    # It names what is missing and where the pins are, and does not point at
+    # an extra, which may not be declared (ADR-0006).
+    assert "model2vec" in message and "huggingface-hub" in message
+    assert "ADR-0006" in message
+    assert "ehr-strata[" not in message and "pip install" not in message

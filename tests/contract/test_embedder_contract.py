@@ -140,10 +140,12 @@ def test_empty_input_gives_an_empty_list(embedder: Embedder) -> None:
     assert embedder.embed(()) == []
 
 
-def test_empty_string_is_embeddable(embedder: Embedder) -> None:
-    (vector,) = embedder.embed([""])
-    assert len(vector) == embedder.dim
-    assert norm(vector) == pytest.approx(1.0, abs=1e-9)
+@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
+def test_text_without_content_is_the_first_basis_vector(embedder: Embedder, text: str) -> None:
+    # The guarantee of contracts/embedding.py, exactly: never a zero vector.
+    # It protects the store; callers still do not embed or index empty text
+    # and retrieval rejects an empty query (ADR-0006).
+    assert embedder.embed([text]) == [[1.0] + [0.0] * (embedder.dim - 1)]
 
 
 def test_batch_equals_one_by_one(embedder: Embedder, tolerance: float) -> None:

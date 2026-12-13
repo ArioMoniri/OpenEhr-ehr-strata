@@ -161,10 +161,19 @@ def family_history() -> CanonicalRecord:
     )
 
 
+CATALOGUE_VARIATION_ID = "17660"
+
+
 def catalogue_row() -> dict[str, str]:
-    """The first row of the variant catalogue, read from the file itself."""
+    """One row of the variant catalogue, chosen by its ClinVar variation id."""
     with VARIANT_CATALOGUE.open(newline="", encoding="utf-8") as handle:
-        return next(csv.DictReader(handle))
+        rows = [
+            row for row in csv.DictReader(handle) if row["variation_id"] == CATALOGUE_VARIATION_ID
+        ]
+    assert len(rows) == 1, (
+        f"variation {CATALOGUE_VARIATION_ID} must be in the catalogue exactly once"
+    )
+    return rows[0]
 
 
 def genomic_variant() -> CanonicalRecord:
@@ -415,6 +424,19 @@ def test_non_finite_number_is_rejected(value: float) -> None:
         format_number(value)
 
 
+@pytest.mark.parametrize("value", [10**400, -(10**400)], ids=["positive", "negative"])
+def test_integer_beyond_the_float_range_is_rejected(value: int) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        format_number(value)
+
+
+def test_integer_is_rounded_like_a_float() -> None:
+    assert format_number(42) == "42"
+    # Above 2**53 an integer is not exact as a float; like every number it is
+    # written to twelve significant digits.
+    assert format_number(2**53 + 1) == "9007199254740000"
+
+
 # --- length bound ------------------------------------------------------------
 
 
@@ -444,6 +466,36 @@ def test_truncated_text_is_flagged_and_keeps_whole_tokens() -> None:
     # It keeps as much as fits: one more token would exceed the limit.
     next_token = full.split()[len(kept)]
     assert len(" ".join([*kept, next_token, TRUNCATION_SUFFIX])) > 120
+
+
+def test_truncation_does_not_separate_a_value_from_its_unit() -> None:
+    rec = record(
+        "Entry",
+        entry_time=None,
+        quantities=(
+            quantity("Systolic", 128.0, "mm[Hg]"),
+            quantity("Body mass index", 31.4, "kg/m2"),
+        ),
+    )
+    full = "Entry; Systolic 128 mm[Hg]; Body mass index 31.4 kg/m2"
+    assert serialise(rec) == full
+    second = "Body mass index 31.4 kg/m2"
+    cut_after_first = "Entry; Systolic 128 mm[Hg]; [truncated]"
+    # Whatever the limit, a quantity is written whole or not at all.
+    for max_chars in range(len(TRUNCATION_SUFFIX), len(full) + 1):
+        text = serialise(rec, max_chars=max_chars)
+        assert len(text) <= max_chars
+        body = text.removesuffix(TRUNCATION_SUFFIX).rstrip()
+        assert body in ("", "Entry;", "Entry; Systolic 128 mm[Hg];", full), (max_chars, text)
+    # One character short of the whole text: the second quantity goes as a
+    # whole, although "Body mass index 31.4" would still fit.
+    assert serialise(rec, max_chars=len(full) - 1) == cut_after_first
+    assert len(cut_after_first + " Body mass index 31.4") <= len(full) - 1
+    assert second not in serialise(rec, max_chars=len(full) - 1)
+    # The first quantity fits exactly, with the flag, at this limit and not
+    # one character below it.
+    assert serialise(rec, max_chars=len(cut_after_first)) == cut_after_first
+    assert serialise(rec, max_chars=len(cut_after_first) - 1) == "Entry; [truncated]"
 
 
 def test_text_that_fits_exactly_is_not_truncated() -> None:
@@ -528,6 +580,41 @@ def test_truncation_only_drops_whole_trailing_tokens(rec: CanonicalRecord, max_c
         assert text == TRUNCATION_SUFFIX or text.endswith(" " + TRUNCATION_SUFFIX)
         kept = text.removesuffix(TRUNCATION_SUFFIX).split()
         assert kept == full.split()[: len(kept)]
+
+
+@st.composite
+def records_without_quantities(draw: st.DrawFn) -> CanonicalRecord:
+    return record(
+        draw(NAME),
+        entry_time=draw(st.none() | AWARE),
+        codes=tuple(draw(st.lists(CODED, max_size=4))),
+        text_items=tuple(draw(st.lists(st.tuples(TEXT, TEXT), max_size=6))),
+    )
+
+
+@pytest.mark.property
+@given(records_without_quantities(), st.integers(len("[truncated]"), 400))
+def test_truncation_keeps_as_many_tokens_as_fit(rec: CanonicalRecord, max_chars: int) -> None:
+    # Without quantities every token may be cut off on its own, so the token
+    # after the last one kept must be the one that no longer fits.
+    full = serialise(rec, max_chars=1_000_000)
+    text = serialise(rec, max_chars=max_chars)
+    if len(full) > max_chars:
+        kept = text.removesuffix(TRUNCATION_SUFFIX).split()
+        following = full.split()[len(kept)]
+        assert len(" ".join([*kept, following, TRUNCATION_SUFFIX])) > max_chars
+
+
+@pytest.mark.property
+@given(records(), st.integers(len("[truncated]"), 400))
+def test_truncated_text_is_kept_whole_at_its_own_length(
+    rec: CanonicalRecord, max_chars: int
+) -> None:
+    # A limit equal to the length of a truncated text is an exact fit and
+    # must give the same text again, with or without quantities.
+    text = serialise(rec, max_chars=max_chars)
+    if len(serialise(rec, max_chars=1_000_000)) > max_chars:
+        assert serialise(rec, max_chars=len(text)) == text
 
 
 @pytest.mark.property
