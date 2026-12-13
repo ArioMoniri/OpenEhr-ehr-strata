@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from ehr_strata.openehr import (
     AqlResult,
     CompositionDeletedError,
@@ -505,6 +506,30 @@ async def test_invalid_compositions_are_typed_validation_errors(
         {"ehr_id": str(ehr.ehr_id)},
     )
     assert stored.rows == ()
+
+
+async def test_a_wrong_data_value_type_is_not_rejected(
+    client: OpenEhrClient, ehr: Ehr, template_id: str, opt_xml: str
+) -> None:
+    """Pin a gap in EHRbase 2.40.0's validation that builders must not rely on.
+
+    The template constrains the element's value to DV_TEXT, yet a DV_QUANTITY
+    there is stored. Validation by committing to EHRbase (ADR-0004) does not
+    catch this kind of mistake.
+    """
+    assert "<rm_type_name>DV_TEXT</rm_type_name>" in opt_xml
+    composition = await _canonical(client, _marker("typed"))
+    (text,) = _text_values(composition)
+    quantity = {"_type": "DV_QUANTITY", "magnitude": 1.0, "units": "mm"}
+    text.clear()
+    text.update(quantity)
+
+    stored = await client.create_composition(ehr.ehr_id, composition, return_body=True)
+
+    assert stored.body is not None
+    assert _text_values(stored.body) == []
+    element = stored.body["content"][0]["data"]["events"][0]["data"]["items"][0]
+    assert element["value"] == quantity
 
 
 async def test_a_client_supplied_uid_is_accepted_only_as_version_one(

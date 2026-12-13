@@ -41,3 +41,11 @@ Keep a Changelog; the project has not made a release yet.
   CLINVAR=<file> GENCC=<file>` checks the committed files against the
   downloaded sources (new pytest marker `source_data`, excluded from
   `make test`) (#11).
+- openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
+  for EHR, template, composition (canonical JSON and FLAT), revision history,
+  AQL with paging, directory and, behind `item_tags_enabled`, the experimental
+  composition tags; typed errors carrying the status and EHRbase's message;
+  bounded retries for reads only; request logging without payloads. Tested
+  against the EHRbase of the Compose stack. What EHRbase 2.40.0 really answers
+  is recorded in `docs/openehr-client.md`. Adds EHRbase's test template
+  `minimal_observation` under `third_party/ckm/test-templates/` (#4).

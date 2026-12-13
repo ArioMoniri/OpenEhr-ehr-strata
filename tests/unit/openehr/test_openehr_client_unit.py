@@ -18,7 +18,9 @@ from uuid import UUID
 
 import httpx2
 import pytest
+
 from ehr_strata.openehr import (
+    AuthError,
     CompositionFormat,
     ItemTag,
     ItemTagsDisabledError,
@@ -385,7 +387,7 @@ async def test_credentials_stay_out_of_errors_and_logs(caplog: pytest.LogCapture
     recorder = Recorder(httpx2.Response(401, json={"error": "Unauthorized", "message": "no"}))
     client = _client(recorder, auth_headers=lambda: {"Authorization": "Bearer top-secret-token"})
 
-    with caplog.at_level(logging.DEBUG), pytest.raises(Exception) as raised:
+    with caplog.at_level(logging.DEBUG), pytest.raises(AuthError) as raised:
         await client.get_ehr(EHR_ID)
 
     assert recorder.last.headers["Authorization"] == "Bearer top-secret-token"
