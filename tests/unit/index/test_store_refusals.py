@@ -108,6 +108,24 @@ async def test_tier2_without_the_scope_is_refused_on_every_route() -> None:
 
 
 @pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+async def test_tier2_without_the_scope_is_checked_before_the_request_values(bad: str) -> None:
+    # The scope is checked before the filters and the strings neighbours sends,
+    # so an unstorable value never turns the answer about Tier 2 into a ValueError.
+    s = store(tier2_scope=False)
+    f = StructuredFilter(
+        quantity=QuantityPredicate(name="Result", operator=">", magnitude=1.0, units="u" + bad)
+    )
+    for q in QUERIES:
+        unstorable = q.model_copy(update={"filters": (f,)})
+        with pytest.raises(TierAccessError):
+            await s.search(2, unstorable)
+    with pytest.raises(TierAccessError):
+        await s.neighbours(["r" + bad], 2, None)
+    with pytest.raises(TierAccessError):
+        await s.neighbours(["r"], 2, ["x" + bad])  # type: ignore[list-item]
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
 async def test_an_unstorable_string_is_refused_before_the_database(bad: str) -> None:
     f = StructuredFilter(
         quantity=QuantityPredicate(name="Result", operator=">", magnitude=1.0, units="u" + bad)
