@@ -225,6 +225,26 @@ def test_unknown_archetype_means_named_by_no_rule_in_the_set() -> None:
     assert "UNKNOWN" in fired(other) and "NOT-UNKNOWN" not in fired(other)
 
 
+def test_knows_matches_the_whole_archetype_id() -> None:
+    rules = rule_set(
+        rule("A", {"archetype": PROBLEM}, [1]),
+        rule("B", {"archetype": "openEHR-EHR-OBSERVATION.pulse.v*"}, [1]),
+    )
+    assert rules.knows(PROBLEM)
+    assert rules.knows("openEHR-EHR-OBSERVATION.pulse.v2")
+    # A known id is not known as the beginning or the end of a longer one.
+    assert not rules.knows(PROBLEM + "0")
+    assert not rules.knows(PROBLEM + ".extra")
+    assert not rules.knows("x" + PROBLEM)
+    assert not rules.knows("xopenEHR-EHR-OBSERVATION.pulse.v2")
+    assert not rules.knows("")
+    longer = make_record(archetype=PROBLEM + "0")
+    unknown = rule_set(
+        rule("A", {"archetype": PROBLEM}, [1]), rule("U", {"unknown_archetype": True}, [2])
+    )
+    assert assign(longer, unknown, AS_OF).rules_fired == ("U",)
+
+
 def test_every_archetype_is_unknown_to_a_rule_set_that_names_none() -> None:
     rules = rule_set(rule("UNKNOWN", {"unknown_archetype": True}, [2]))
     assert rules.known_archetypes == ()
@@ -328,8 +348,12 @@ def test_rules_fired_is_in_rule_file_order_and_order_does_not_change_the_outcome
 
 def test_as_of_must_be_timezone_aware() -> None:
     rules = rule_set(rule("R", TRUE, [1]))
-    with pytest.raises(ValueError, match="timezone-aware"):
+    with pytest.raises(ValueError, match="timezone-aware") as caught:
         assign(make_record(), rules, datetime(2026, 12, 1, 12, 0))
+    # Refused by ensure_aware before any rule is evaluated, not later by the
+    # result model, whose error is a subclass of ValueError.
+    assert type(caught.value) is ValueError
+    assert str(caught.value) == "datetime must be timezone-aware (it has no UTC offset)"
 
 
 def test_overrides_are_accepted_and_do_nothing_yet() -> None:

@@ -25,6 +25,7 @@ from tier_factory import (
     FAMILY_HISTORY,
     INACTIVE,
     LAB_RESULT,
+    MEDICATION_ACTION,
     MEDICATION_ORDER,
     NEW,
     ONGOING,
@@ -163,6 +164,8 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
     ],
     "T0-RECENT-OBSERVATION-OR-INSTRUCTION": [
         case(age_days=31),
+        # An action is neither an observation nor an instruction.
+        case(archetype=MEDICATION_ACTION),
         case(subject_is_relative=True),
         case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "true"}),
         case(archetype=PROBLEM),
@@ -364,6 +367,7 @@ def test_recent_long_term_medication_order_is_in_0_and_1(rules: RuleSet) -> None
         rules, archetype=MEDICATION_ORDER, composition_category="persistent", age_days=5
     )
     assert result.tiers == frozenset({0, 1})
+    assert result.band == "current"
     assert "T1-LONG-TERM-MEDICATION" in result.rules_fired
 
 
@@ -424,3 +428,170 @@ def test_every_archetype_the_rules_name_is_listed_in_the_spec_or_adr_0005(
             rm_type == "OBSERVATION" and f"`{concept}.{version}`" in documented
         ), f"{pattern} is not in SPEC section 6 or ADR-0005"
     assert BLOOD_PRESSURE in rules.known_archetypes
+
+
+# --- The band each Tier 0 rule votes for, one rule at a time ------------------
+#
+# In most records two Tier 0 rules fire together, which would hide a wrong
+# band on one of them. Each record here is built so that the rule under test
+# is the only Tier 0 rule voting "current".
+
+
+def _band_voters(rules: RuleSet, result: TierAssignment) -> dict[str, str]:
+    by_id = {rule.id: rule for rule in rules.rules}
+    return {
+        rule_id: band for rule_id in result.rules_fired if (band := by_id[rule_id].band) is not None
+    }
+
+
+def test_event_in_episode_alone_makes_a_record_current(rules: RuleSet) -> None:
+    # An evaluation, so the recent observation rule has no say.
+    result = _assign(rules, archetype=PROBLEM)
+    assert result.rules_fired == ("T0-EVENT-IN-EPISODE",)
+    assert result.tiers == frozenset({0})
+    assert result.band == "current"
+
+
+def test_active_problem_alone_makes_an_old_record_current(rules: RuleSet) -> None:
+    result = _assign(rules, archetype=PROBLEM, qualifiers={"active": ACTIVE}, age_days=900)
+    assert _band_voters(rules, result) == {"T0-ACTIVE-PROBLEM": "current", "T0-PAST-EVENT": "past"}
+    assert result.tiers == frozenset({0})
+    assert result.band == "current"
+
+
+def test_recent_observation_alone_makes_a_record_current(rules: RuleSet) -> None:
+    # In an episodic composition no composition rule assigns a tier.
+    result = _assign(rules, archetype=LAB_RESULT, composition_category="episodic", age_days=20)
+    assert _band_voters(rules, result) == {"T0-RECENT-OBSERVATION-OR-INSTRUCTION": "current"}
+    assert result.tiers == frozenset({0})
+    assert result.band == "current"
+
+
+def test_acute_on_chronic_alone_makes_an_old_record_current(rules: RuleSet) -> None:
+    result = _assign(
+        rules,
+        archetype=PROBLEM,
+        qualifiers={"course_label": ACUTE_ON_CHRONIC},
+        composition_category="persistent",
+        age_days=900,
+    )
+    assert _band_voters(rules, result) == {"T0-T1-ACUTE-ON-CHRONIC": "current"}
+    assert result.band == "current"
+
+
+def test_past_event_alone_makes_a_record_past(rules: RuleSet) -> None:
+    result = _assign(rules, archetype=PROBLEM, age_days=900)
+    assert result.rules_fired == ("T0-PAST-EVENT",)
+    assert result.band == "past"
+
+
+@pytest.mark.parametrize(
+    "archetype",
+    [
+        "openEHR-EHR-EVALUATION.not_in_the_rule_file.v1",
+        "openEHR-EHR-ADMIN_ENTRY.not_in_the_rule_file.v1",
+    ],
+)
+def test_unknown_recent_alone_makes_a_record_current(rules: RuleSet, archetype: str) -> None:
+    # Not an observation or an instruction, so only the unknown rule fires.
+    result = _assign(rules, archetype=archetype, age_days=3)
+    assert result.rules_fired == ("UNKNOWN-ARCHETYPE-RECENT",)
+    assert result.tiers == frozenset({0})
+    assert result.band == "current"
+
+
+# --- The list of known entry archetypes ---------------------------------------
+
+# Written out here on purpose: the test must fail if an archetype is dropped
+# from the rule file, which a list read from the rule file could not show.
+# These are the entry archetypes of ADR-0005 that the project's templates use.
+KNOWN_ENTRY_ARCHETYPES = [
+    "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
+    "openEHR-EHR-EVALUATION.adverse_reaction_risk.v2",
+    "openEHR-EHR-EVALUATION.medication_summary.v1",
+    "openEHR-EHR-INSTRUCTION.medication_order.v3",
+    "openEHR-EHR-INSTRUCTION.service_request.v1",
+    "openEHR-EHR-ACTION.medication.v1",
+    "openEHR-EHR-OBSERVATION.laboratory_test_result.v1",
+    "openEHR-EHR-OBSERVATION.blood_pressure.v2",
+    "openEHR-EHR-OBSERVATION.pulse.v2",
+    "openEHR-EHR-OBSERVATION.body_temperature.v2",
+    "openEHR-EHR-OBSERVATION.pulse_oximetry.v1",
+    "openEHR-EHR-OBSERVATION.respiration.v2",
+    "openEHR-EHR-OBSERVATION.body_weight.v2",
+    "openEHR-EHR-OBSERVATION.height.v2",
+]
+
+
+def test_the_known_list_has_fourteen_distinct_archetypes() -> None:
+    assert len(set(KNOWN_ENTRY_ARCHETYPES)) == 14
+
+
+@pytest.mark.parametrize("archetype", KNOWN_ENTRY_ARCHETYPES)
+def test_old_entry_of_a_known_archetype_in_an_event_composition_is_tier_0_past(
+    rules: RuleSet, archetype: str
+) -> None:
+    result = _assign(rules, archetype=archetype, age_days=400)
+    assert result.tiers == frozenset({0})
+    assert result.band == "past"
+    assert "T0-PAST-EVENT" in result.rules_fired
+
+
+@pytest.mark.parametrize("archetype", KNOWN_ENTRY_ARCHETYPES)
+def test_old_entry_of_a_known_archetype_in_a_persistent_composition_is_tier_1(
+    rules: RuleSet, archetype: str
+) -> None:
+    result = _assign(rules, archetype=archetype, composition_category="persistent", age_days=400)
+    assert result.tiers == frozenset({1})
+    assert result.band is None
+    assert "T1-PERSISTENT" in result.rules_fired
+
+
+def test_the_rule_file_knows_exactly_the_listed_archetypes_and_family_history(
+    rules: RuleSet,
+) -> None:
+    assert set(rules.known_archetypes) == {
+        *KNOWN_ENTRY_ARCHETYPES,
+        "openEHR-EHR-EVALUATION.family_history.v*",
+    }
+
+
+@pytest.mark.parametrize("category", ["event", "persistent", "episodic"])
+@pytest.mark.parametrize("age_days", [1, 400])
+def test_every_known_archetype_fires_a_rule_in_every_category_at_every_age(
+    rules: RuleSet, category: str, age_days: int
+) -> None:
+    # Invariant I5 for the archetypes the rule file names: an archetype that
+    # is known (so the unknown rules pass it by) but missing from the list the
+    # composition rules use would be unassigned with no rule to say why.
+    exact = [pattern for pattern in rules.known_archetypes if "*" not in pattern]
+    assert len(exact) >= 14
+    for archetype in exact:
+        record = make_record(archetype=archetype, composition_category=category, age_days=age_days)
+        result = assign(record, rules, AS_OF)
+        assert result.rules_fired, f"{archetype} in a {category} composition fires no rule"
+        if not result.tiers:
+            assert result.rules_fired == ("EPISODIC-COMPOSITION-NO-RULE",)
+
+
+# --- Records dated after as_of ------------------------------------------------
+
+
+def test_an_entry_dated_after_as_of_is_current(rules: RuleSet) -> None:
+    # ADR-0016: a time after as_of is inside every window. An order that
+    # starts next week is current, and when the tiers are recomputed for an
+    # earlier as_of ("strata retier --as-of"), an entry recorded since then is
+    # current rather than past or missing.
+    for archetype in (MEDICATION_ORDER, PROBLEM, LAB_RESULT):
+        result = _assign(rules, archetype=archetype, age_days=-7)
+        assert result.tiers == frozenset({0})
+        assert result.band == "current"
+    a_year_earlier = AS_OF.replace(year=AS_OF.year - 1)
+    result = assign(make_record(archetype=LAB_RESULT, age_days=1), rules, a_year_earlier)
+    assert result.band == "current"
+    assert "T0-PAST-EVENT" not in result.rules_fired
+    unknown = assign(make_record(archetype=UNKNOWN, age_days=1), rules, a_year_earlier)
+    assert unknown.rules_fired == (
+        "T0-RECENT-OBSERVATION-OR-INSTRUCTION",
+        "UNKNOWN-ARCHETYPE-RECENT",
+    )
