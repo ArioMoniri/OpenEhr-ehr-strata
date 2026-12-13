@@ -128,7 +128,8 @@ Components and their package paths:
 
 ## 6. Tier model
 
-Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
+Version 0.2 of the rules is in `rules/tier_model.yaml` (issues T3 and #69).
+Summary:
 
 - **Tier 0:** entries in `event` compositions inside the current episode
   window; problem/diagnosis entries that are active and not on the persistent
@@ -136,13 +137,18 @@ Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
 - **Tier 1:** entries in `persistent` compositions (problem list, medication
   list, adverse reaction risk, care plan); problem/diagnosis entries marked
   chronic or ongoing; long-term medication orders.
-- **Tier 2:** family history entries; genomic variant results; any entry whose
-  subject is a relative (`PARTY_RELATED`).
+- **Tier 2:** family history entries; entries that contain a genomic variant
+  result; any entry whose subject is a relative (`PARTY_RELATED`). The
+  archetype rules cover every version and every specialisation of the two
+  archetypes.
 - Membership is a set. An acute flare of a chronic disease is in {0, 1}.
   An entry matched by a Tier 2 rule is in Tier 2 only; the Tier 0, Tier 1 and
-  unknown-archetype rules do not apply to it (I4, ADR-0016).
-- Unknown archetype: Tier 0 if recent, otherwise unassigned and reported.
-- Compositions of category `episodic` have no tier rule in v0.1: an entry
+  unknown-archetype rules do not apply to it (I4, ADR-0016). Loading a rule
+  file checks this from the form of its rules.
+- Known archetypes are the entry archetypes listed under `known_archetypes`
+  in the rule file, and no others. Unknown archetype: Tier 0 if recent,
+  otherwise unassigned and reported.
+- Compositions of category `episodic` have no tier rule in v0.2: an entry
   there gets a tier only from a rule that reads the entry itself, and is
   otherwise unassigned and reported.
 - The two windows live in the rule file's `settings` and nowhere else:
@@ -160,7 +166,8 @@ CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
 | Episodicity | `CLUSTER.problem_qualifier.v2` `at0001`: New `at0034`, Ongoing `at0035` |
 | Resolution | `EVALUATION.problem_diagnosis.v1` `at0030` Date/time of resolution |
 | Entry subject | `ENTRY.subject` is `PARTY_RELATED` |
-| Archetype | e.g. `EVALUATION.family_history.v2`, `CLUSTER.genomic_variant_result.v1` |
+| Archetype | e.g. `EVALUATION.family_history.v2` (the entry's, `provenance.archetype_node_id`) |
+| Contained archetype | e.g. `CLUSTER.genomic_variant_result.v1` in a slot of the entry (`contained_archetypes`) |
 | Entry time | Observation event time, evaluation onset, instruction/action time, else composition start time |
 
 ### Two open points in the v0.1 rules (for clinical review)
@@ -227,6 +234,7 @@ class CanonicalRecord(BaseModel, frozen=True):
     quantities: tuple[Quantity, ...]
     text_items: tuple[tuple[str, str], ...]   # (element name, text value)
     qualifiers: Mapping[str, str] # e.g. {"course_label": "at0094", "active": "at0026"}
+    contained_archetypes: tuple[str, ...]  # archetype IDs of archetyped nodes inside the entry; sorted, distinct
     links: tuple[RmLink, ...]     # RM LINK objects found on the entry or composition
     folder_paths: tuple[str, ...] # FOLDER paths that reference the composition
 

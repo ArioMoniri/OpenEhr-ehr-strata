@@ -55,3 +55,16 @@ Keep a Changelog; the project has not made a release yet.
   hereditary entries are in Tier 2 only and that the Tier 0 windows are
   settings of the rule file; section 9 no longer lists them as configuration
   (#17).
+- `CanonicalRecord.contained_archetypes`: the archetype IDs of the archetyped
+  nodes inside an entry, sorted and distinct. The rule vocabulary gains the
+  `contains_archetype` predicate and a top-level `known_archetypes` list, the
+  one list that `unknown_archetype` and the composition rules read; the
+  `contains:` qualifier convention is withdrawn. Loading a rule file now
+  refuses an archetype pattern the list does not cover, a Tier 2 rule that
+  assigns another tier, and a Tier 0 or 1 rule that does not exclude every
+  Tier 2 condition, so a record a Tier 2 rule matches is in Tier 2 only for
+  any rule file that loads. `rules/tier_model.yaml` is now version 0.2: it
+  uses the new list and predicate and covers every version and
+  specialisation of the family history archetype and the variant result
+  cluster. Amendments to ADR-0015 and ADR-0016; SPEC sections 6 and 7
+  updated (#69).

@@ -234,3 +234,160 @@ are reported as `RuleDocumentError`.
 
 ## Status
 Accepted 2026-12-13.
+
+## Amendment of 2026-12-13: one list of known archetypes, `contains_archetype`, and Tier 2 kept apart by construction (#69)
+This section makes the follow-up contract change announced above under "A
+cluster archetype inside an entry". Where it contradicts the text above, this
+section holds; the text above is left as it was written.
+
+### `contains:` is gone
+The qualifier convention `contains:<archetype ID>` = `"true"` is withdrawn.
+A qualifier key that starts with `contains:` has no special meaning: it is an
+ordinary qualifier, read only by a `qualifier` predicate that names it, and
+the flattener (#16) does not emit it. The row for it in the table of
+qualifier keys no longer applies. The engine has no knowledge of the prefix;
+a test checks that its source does not contain it.
+
+### Predicates
+| Predicate | True when |
+|---|---|
+| `contains_archetype` | some ID in `contained_archetypes` matches the pattern as a whole string, with the syntax and meaning of `archetype`. With `contained_archetypes` empty it is false, even for `*`. It never reads the entry's own archetype, and `archetype` never reads a contained one |
+| `unknown_archetype` | the entry's `provenance.archetype_node_id` matches no pattern of the top-level `known_archetypes` list (replaces the definition above) |
+
+**One definition of "known".** The text above made an archetype known when
+any rule named it, while the composition rules read a second list, the YAML
+alias under `T0-EVENT-IN-EPISODE`. The two could disagree. A reviewer
+reproduced the consequence: a rule naming `openEHR-EHR-ACTION.procedure.v1`,
+which was not in the alias list, made that archetype known, so the
+unknown-archetype rules passed its entries by, the composition rules did not
+apply, and an old procedure entry came out with `tiers=[]` and
+`rules_fired=()`, unreported (against I5).
+
+Now an archetype is known if and only if it matches a pattern of
+`known_archetypes`. Naming it in a rule, or containing it, does not make it
+known. Without the key every archetype is unknown. In the rule file the
+composition rules test `unknown_archetype: false` instead of an alias list,
+so they and the two unknown-archetype rules read the same list, and a record
+that is not hereditary is either known (composition rules) or unknown
+(unknown-archetype rules).
+
+### Two checks when a rule set is built
+`RuleSet.from_document` (and so `load_rules`) runs them on the compiled rules,
+after `validate_rule_document`, and reports every failure in one
+`RuleDocumentError`, each problem starting with the rule's place
+(`rules[3].when: ...`). They are made there and not in
+`validate_rule_document` because they compare compiled conditions, with
+`$recent_days` and `$episode_window_days` already replaced by their values.
+
+1. **Every archetype pattern a rule names is accounted for.** Each `archetype`
+   pattern anywhere in a rule, inside a `not` included, must be covered by a
+   pattern of `known_archetypes` or by an `archetype` pattern of a rule that
+   assigns Tier 2. "Covered" means every ID the pattern matches is matched by
+   the other: `openEHR-EHR-OBSERVATION.*` covers
+   `openEHR-EHR-OBSERVATION.pulse.v*`, not the reverse. The comparison reads
+   the narrower pattern as text, its `*` matchable only by a `*` of the wider
+   one; it is never wrong when it says yes and can say no to a pattern that a
+   finer comparison would accept, in which case the author lists the pattern
+   as written. Tier 2 patterns count because their records are in Tier 2 only
+   (check 2), and the exclusion in every other rule must name them.
+   `contains_archetype` patterns are not checked: they name what is inside
+   an entry, not entry archetypes. This closes the hole above at load time:
+   the same rule now fails to load and says to add the archetype to
+   `known_archetypes`.
+2. **Tier 2 is exclusive by construction.** A rule that assigns Tier 2
+   assigns no other tier. The condition of every rule that assigns Tier 0 or
+   Tier 1 must exclude, by its form, the condition of every Tier 2 rule; a
+   rule with `assign: []` is not checked, since it can put no record in a
+   tier. "Excludes by form" (`_excludes` in the engine) is: the rule's
+   condition contains, reached through `all` and through every branch of an
+   `any`, a `not` whose condition the Tier 2 condition implies by form. "Implies
+   by form" (`_implies`) is equality of compiled conditions, a pattern covered
+   as in check 1, and the combinators taken apart in the directions that keep
+   the answer sound (`a` implies `any[...]` if it implies one branch,
+   `any[...]` implies `b` if every branch does, and so on).
+
+   From these two rules: if a Tier 2 rule matches a record, every Tier 0 and
+   Tier 1 rule is false for it, and the Tier 2 rule assigns only Tier 2, so the
+   record's tiers are exactly {2}. **This holds for every rule file that
+   loads, not only the shipped one.** A property test builds random rule sets
+   from random conditions and checks it on random records; conditions written
+   in the intended form (the rule's own condition and a `not any[...]` of
+   every Tier 2 condition, nested in `all` or in every branch of an `any`) must
+   always load.
+
+   **Limits, stated plainly.**
+   - The check is sound, not complete. Some rule files that are safe are
+     refused: two leaves that cannot both be true are not recognised as
+     exclusive (`subject_is_relative: false` does not count as excluding
+     `subject_is_relative: true`), nor are conditions that are equivalent but
+     written differently beyond the rules above. The remedy is to write the
+     exclusion as a `not` of the Tier 2 condition. A test pins this.
+   - The guarantee is about rules. It does not cover overrides (#18), which
+     must keep Tier 2 exclusive themselves.
+   - It protects records that a Tier 2 rule matches. A hereditary entry that
+     no Tier 2 rule recognises is not protected: that depends on the rule file
+     naming the right archetypes and on the flattener filling
+     `subject_is_relative`, `provenance.archetype_node_id` and
+     `contained_archetypes` correctly. The fail-open residual risk recorded
+     above therefore remains at the flattener, but it is now a required, typed
+     field with one meaning, which #16 tests, instead of a key and a value in
+     a string map.
+
+### Versions and specialisations of the hereditary archetypes
+A specialised archetype's ID is written `<parent concept>-<own concept>`, with
+the parent's RM type: verified against the CKM mirror at commit `1801d13` on
+2026-12-13 (a treeless clone of `github.com/openEHR/CKM-mirror`, files read
+with `git show`). Of its 691 `.adl` files (661 under `local/archetypes`, 30
+under `remote/`; there are no ADL 2 `.adls` files), 92 have a `-` in the
+concept, and every one of the 92 has a `specialise` section naming a parent
+whose concept is its own less the last `-` part and whose RM type is its own;
+for example `openEHR-EHR-OBSERVATION.fluid_output-blood.v0` specialises
+`openEHR-EHR-OBSERVATION.fluid_output.v1`, and
+`openEHR-EHR-CLUSTER.imaging_exam-lesion-adnexal_mass.v0` specialises
+`openEHR-EHR-CLUSTER.imaging_exam-lesion.v0`. The mirror holds one version of
+each hereditary archetype, `EVALUATION.family_history.v2` and
+`CLUSTER.genomic_variant_result.v1`, and no specialisation of either; the IDs
+of other versions and specialisations in the tests are made up and say so.
+
+`family_history.v*` matches every version (the `*` matches dots too, so a
+three-part version would also match; none is in the mirror) but no
+specialisation, because the `.` after the concept is literal. Rule file 0.2
+therefore names both `...family_history.v*` and `...family_history-*.v*`, and
+the same two forms of `CLUSTER.genomic_variant_result`. A bare
+`family_history*` was not used: it would match any concept that starts with
+those letters, an archetype that is not family history included.
+
+The mirror also has nine further variant clusters, from
+`CLUSTER.genomic_conversion_variant.v1` to
+`CLUSTER.genomic_substitution_variant.v1`. ADR-0005 does not use them and the
+rules do not name them; an entry that contained one of them without a
+`genomic_variant_result` would not be in Tier 2. Whether it should is left
+for clinical review.
+
+### Rule file 0.2
+- `version: "0.2"`.
+- `known_archetypes` lists the fourteen entry archetypes of ADR-0005, the
+  list that was the alias under `T0-EVENT-IN-EPISODE`. Family history is not
+  in it.
+- The composition rules use `unknown_archetype: false`.
+- `T2-GENOMIC-VARIANT` uses `contains_archetype` (any version, any
+  specialisation), `T2-FAMILY-HISTORY` covers specialisations as well, and
+  the shared exclusion `*not_hereditary` is the three Tier 2 conditions,
+  written once with anchors and reused by the Tier 2 rules themselves.
+- Outcomes for entries of the fourteen known archetypes that are not
+  hereditary are unchanged.
+
+### Alternatives considered
+- **Keep "known" as "named by some rule" and add the top-level list for the
+  composition rules.** Rejected: two definitions are exactly what let the
+  procedure entry fall through.
+- **Let the engine drop Tier 0 and Tier 1 whenever a Tier 2 rule fires.**
+  Simpler and fail-closed for any rule file, but it is tier logic in code
+  (rules are data), and `rules_fired` would list rules whose tiers were then
+  ignored. Rejected for the check at load time, which keeps the outcome a
+  plain union of what the fired rules say.
+- **Recognise contradictory leaves** (`subject_is_relative: true` against
+  `false`, two different `rm_type` values) as exclusive. Sound, but more
+  cases to get right for no need of the shipped file; deferred.
+- **Make the checks part of `validate_rule_document`.** Rejected: they need
+  compiled conditions with settings resolved, which belongs to the engine.
