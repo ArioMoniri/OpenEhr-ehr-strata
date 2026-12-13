@@ -7,10 +7,11 @@ changed only by hand; there is no switch that rewrites them.
 
 Every code in these records is either already in the repository
 (``SNOMED-CT`` ``44054006`` and the at-codes of SPEC section 6, the two
-archetype IDs named there), read from ``data/variant_catalogue.csv`` (the
-HGVS name and gene of the genomic record) or an obvious placeholder prefixed
-``SYNTHETIC-``. No clinical code, HGVS string or archetype ID is typed from
-memory.
+archetype IDs named there, and three cluster archetype IDs of the CKM mirror
+already used by the record contract tests), read from
+``data/variant_catalogue.csv`` (the HGVS name and gene of the genomic record)
+or an obvious placeholder prefixed ``SYNTHETIC-``. No clinical code, HGVS
+string or archetype ID is typed from memory.
 """
 
 from __future__ import annotations
@@ -46,6 +47,11 @@ ISTANBUL = timezone(timedelta(hours=3))
 # Verified archetype IDs (SPEC section 6). Everything else is a placeholder.
 PROBLEM = "openEHR-EHR-EVALUATION.problem_diagnosis.v1"
 FAMILY_HISTORY = "openEHR-EHR-EVALUATION.family_history.v2"
+# Cluster archetypes of the CKM mirror (commit 1801d13), as used by
+# tests/contract/test_records_contract.py.
+QUALIFIER_CLUSTER = "openEHR-EHR-CLUSTER.problem_qualifier.v2"
+ANALYTE_CLUSTER = "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1"
+VARIANT_CLUSTER = "openEHR-EHR-CLUSTER.genomic_variant_result.v1"
 
 
 def coded(terminology: str, code: str, display: str | None) -> Coded:
@@ -80,6 +86,7 @@ def record(name: str, archetype: str = "SYNTHETIC-ARCHETYPE", **changes: Any) ->
         "quantities": (),
         "text_items": (),
         "qualifiers": {},
+        "contained_archetypes": (),
         "links": (),
         "folder_paths": (),
     }
@@ -108,6 +115,7 @@ def lab_result() -> CanonicalRecord:
         rm_type="OBSERVATION",
         quantities=(quantity("Potassium", 5.9, "mmol/L", analyte),),
         text_items=(("Specimen", "Serum"),),
+        contained_archetypes=(ANALYTE_CLUSTER,),
     )
 
 
@@ -191,6 +199,7 @@ def genomic_variant() -> CanonicalRecord:
         ),
         quantities=(quantity("Variant allele fraction", 0.5, ""),),
         text_items=(("Interpretation", "synthetic record, not a real patient"),),
+        contained_archetypes=(VARIANT_CLUSTER,),
     )
 
 
@@ -329,6 +338,23 @@ def test_qualifiers_links_folders_and_provenance_are_not_serialised() -> None:
     text = serialise(problem_with_qualifiers())
     for absent in ("at0094", "at0026", "course_label", COMPOSITION_UID, PROBLEM, str(EHR_ID)):
         assert absent not in text
+
+
+def test_contained_archetypes_are_not_serialised() -> None:
+    # Contained archetype IDs are structural identifiers that the rules and
+    # structured filters read, like the entry's own archetype ID in the
+    # provenance; they are not words of the entry, so the text leaves them out.
+    clusters = (QUALIFIER_CLUSTER, ANALYTE_CLUSTER, VARIANT_CLUSTER)
+    without = problem_with_qualifiers()
+    with_clusters = CanonicalRecord.model_validate(
+        without.model_dump() | {"contained_archetypes": clusters}
+    )
+    assert with_clusters.contained_archetypes != ()
+    text = serialise(with_clusters)
+    assert text == serialise(without)
+    for archetype_id in clusters:
+        assert archetype_id not in text
+    assert "CLUSTER" not in text
 
 
 def test_qualifier_order_does_not_change_the_text() -> None:
@@ -556,6 +582,9 @@ def records(draw: st.DrawFn) -> CanonicalRecord:
         quantities=tuple(draw(st.lists(QUANTITY, max_size=4))),
         text_items=tuple(draw(st.lists(st.tuples(TEXT, TEXT), max_size=4))),
         qualifiers=draw(st.dictionaries(st.sampled_from(["a", "b", "c"]), TEXT, max_size=3)),
+        contained_archetypes=tuple(
+            draw(st.lists(st.sampled_from([QUALIFIER_CLUSTER, ANALYTE_CLUSTER, VARIANT_CLUSTER])))
+        ),
     )
 
 
