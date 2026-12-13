@@ -977,6 +977,53 @@ async def test_a_crash_after_a_deletion_that_brings_a_group_under_the_bound_is_r
     assert await store.fingerprint() == await fresh.fingerprint()
 
 
+async def test_the_bound_reaches_the_item_tag_source(
+    rules: RuleSet, embedder: HashingEmbedder
+) -> None:
+    fam = family()
+    uids, placed = grow_c(fam, 4)
+    tag = ItemTag(key="SYNTHETIC-review", value="batch-1")
+    tags = FakeTags({object_id(u): (tag,) for u in uids})
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    config = LinkConfig(episode_parent="episodes", max_group_size=3)
+    store = new_store(embedder)
+    report = await cycle(
+        fam, store, builder_for(fam, config=config, tags=tags), rules, embedder, overrides
+    )
+    assert c_sources(store) == Counter()
+    assert report.links.limited == {"item_tag": 1, "shared_code": 1}
+
+    within = LinkConfig(episode_parent="episodes", max_group_size=4)
+    store = new_store(embedder)
+    await cycle(fam, store, builder_for(fam, config=within, tags=tags), rules, embedder, overrides)
+    assert c_sources(store)["item_tag"] == 12
+
+
+async def test_a_deletion_alone_hands_its_ehr_to_the_builder(
+    rules: RuleSet, embedder: HashingEmbedder
+) -> None:
+    # The deleted composition is in no change window, and no other
+    # composition of its EHR is in this one: only the deletion hands EHR C
+    # over, and the group it shrinks under the bound gets its edges.
+    fam = family()
+    uids, placed = grow_c(fam, 4)
+    file_c(fam, uids)
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    builder = bounded(fam, 3)
+    store = new_store(embedder)
+    await cycle(fam, store, builder, rules, embedder, overrides)
+    fam.cdr.commit(EHR_A, build(unit_base(), [Spec("A-later", code=OTHER_CODE)]), later(120))
+    await cycle(fam, store, builder, rules, embedder, overrides)
+    assert c_sources(store) == Counter()
+
+    fam.cdr.delete(uids[0], later(240))
+    report = await cycle(fam, store, builder, rules, embedder, overrides)
+    assert report.cycle.window_start is not None
+    assert report.cycle.window_start > later(23)
+    assert EHR_C in report.links.replaced
+    assert c_sources(store) == Counter({"same_folder": 6, "shared_code": 4})
+
+
 def test_the_bound_is_configured_as_a_positive_int_and_defaults_to_64() -> None:
     assert LinkConfig().max_group_size == DEFAULT_MAX_GROUP_SIZE == 64
     assert LinkConfig.model_validate({"max_group_size": 3}).max_group_size == 3
