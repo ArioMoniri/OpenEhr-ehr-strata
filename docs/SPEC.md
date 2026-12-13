@@ -352,6 +352,9 @@ class IndexStore(Protocol):
 # A store is bound to credentials. Without the Tier 2 scope, naming Tier 2
 # raises TierAccessError (a PermissionError); it never returns an empty list.
 # A vector of another dimension than the index raises IndexDimensionError.
+# A tier outside the ints 0, 1 and 2 raises ValueError, and so does a compared
+# string that holds NUL or a lone surrogate; both before anything is read
+# (ADR-0017, amendment for #94).
 
 class TierQuery(BaseModel, frozen=True):          # ADR-0017
     ehr_id: UUID
