@@ -26,6 +26,7 @@ DATA = Path(__file__).parent / "data"
 PREDICATES = {
     "rm_type",
     "archetype",
+    "contains_archetype",
     "composition_category",
     "subject_is_relative",
     "qualifier",
@@ -169,6 +170,9 @@ def test_validation_does_not_modify_the_document() -> None:
         {"rm_type": "ADMIN_ENTRY"},
         {"archetype": "openEHR-EHR-EVALUATION.family_history.v2"},
         {"archetype": "openEHR-EHR-EVALUATION.*"},
+        {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v1"},
+        {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result-*.v*"},
+        {"contains_archetype": "*"},
         {"composition_category": "episodic"},
         {"subject_is_relative": False},
         {"qualifier": {"name": "active", "in": ["at0026", "at0027"]}},
@@ -285,6 +289,62 @@ def test_rule_id_must_match_the_pattern(rule_id: object) -> None:
 @pytest.mark.parametrize("rule_id", ["T", "T1", "T1-PERSISTENT", "UNKNOWN_ARCHETYPE-2"])
 def test_rule_id_forms_that_pass(rule_id: str) -> None:
     validate_rule_document(minimal(id=rule_id))
+
+
+# --- The top-level list of known archetypes ---------------------------------
+
+
+def test_document_vocabulary_is_exactly_the_agreed_keys() -> None:
+    schema = load_rule_schema()
+    assert set(schema["properties"]) == {"version", "settings", "known_archetypes", "rules"}
+    assert set(schema["required"]) == {"version", "rules"}
+
+
+def test_known_archetypes_and_archetype_patterns_have_the_same_syntax() -> None:
+    schema = load_rule_schema()
+    condition = schema["$defs"]["condition"]["properties"]
+    item = schema["properties"]["known_archetypes"]["items"]
+    assert item["pattern"] == condition["archetype"]["pattern"]
+    assert condition["contains_archetype"]["pattern"] == condition["archetype"]["pattern"]
+    assert item["type"] == condition["contains_archetype"]["type"] == "string"
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        [],
+        ["openEHR-EHR-EVALUATION.problem_diagnosis.v1"],
+        ["openEHR-EHR-EVALUATION.problem_diagnosis.v1", "openEHR-EHR-OBSERVATION.pulse.v*"],
+        ["*"],
+    ],
+    ids=json.dumps,
+)
+def test_known_archetypes_forms_that_pass(known: list[str]) -> None:
+    validate_rule_document(minimal() | {"known_archetypes": known})
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        None,
+        "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
+        {"openEHR-EHR-EVALUATION.problem_diagnosis.v1": True},
+        [""],
+        ["has space"],
+        ["openEHR-EHR-OBSERVATION.pulse.v[12]"],
+        [7],
+        [["openEHR-EHR-OBSERVATION.pulse.v2"]],
+        ["openEHR-EHR-OBSERVATION.pulse.v2", "openEHR-EHR-OBSERVATION.pulse.v2"],
+    ],
+    ids=json.dumps,
+)
+def test_known_archetypes_forms_that_fail(known: object) -> None:
+    problems = problems_of(minimal() | {"known_archetypes": known})
+    assert all(problem.startswith("known_archetypes") for problem in problems)
+
+
+def test_valid_example_lists_its_known_archetypes() -> None:
+    assert load("valid_all_predicates.json")["known_archetypes"]
 
 
 # --- Duplicate ids (not expressible in JSON Schema) ------------------------
@@ -551,6 +611,12 @@ def test_description_cannot_be_empty() -> None:
         {"archetype": ""},
         {"archetype": "openEHR-EHR-EVALUATION.family_history.v[12]"},
         {"archetype": "has space"},
+        {"contains_archetype": ""},
+        {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v[12]"},
+        {"contains_archetype": "has space"},
+        {"contains_archetype": ["openEHR-EHR-CLUSTER.genomic_variant_result.v1"]},
+        {"contains_archetype": True},
+        {"contains_archetype": {"pattern": "openEHR-EHR-CLUSTER.genomic_variant_result.v1"}},
         {"composition_category": "report"},
         {"subject_is_relative": "yes"},
         {"resolved": 1},

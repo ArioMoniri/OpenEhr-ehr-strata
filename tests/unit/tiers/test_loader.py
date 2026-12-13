@@ -19,6 +19,8 @@ ALTERNATIVE = f"""\
 version: "alternative-1"
 settings:
   recent_days: 2
+known_archetypes:
+  - {BLOOD_PRESSURE}
 rules:
   - id: ALT-EVERYTHING-PERSISTENT
     description: In this rule file event entries are chronic.
@@ -49,7 +51,7 @@ def test_default_rule_file_is_the_packaged_one(
     monkeypatch.chdir(tmp_path)
     rules = load_rules()
     assert isinstance(rules, RuleSet)
-    assert rules.version == "0.1"
+    assert rules.version == "0.2"
     assert load_rules(None) == rules
 
 
@@ -76,7 +78,7 @@ def test_an_alternative_rule_file_changes_behaviour_without_a_code_change(
     after = assign(record, alternative, AS_OF)
 
     assert before.tiers == frozenset({0})
-    assert before.rules_version == "0.1"
+    assert before.rules_version == "0.2"
     assert after.tiers == frozenset({1})
     assert after.band is None
     assert after.rules_fired == ("ALT-EVERYTHING-PERSISTENT",)
@@ -101,6 +103,7 @@ def test_editing_one_value_in_a_copy_of_the_shipped_file_changes_the_outcome(
 def test_yaml_anchors_are_expanded(tmp_path: Path) -> None:
     text = f"""\
 version: "anchors"
+known_archetypes: [{PROBLEM}]
 rules:
   - id: A
     description: Defines the anchor.
@@ -246,6 +249,7 @@ def test_the_duplicate_key_message_names_the_key_and_its_line(tmp_path: Path) ->
 def test_equal_keys_in_different_mappings_are_not_duplicates(tmp_path: Path) -> None:
     text = f"""\
 version: "d"
+known_archetypes: [{PROBLEM}, {BLOOD_PRESSURE}]
 rules:
   - id: A
     description: Same keys as the next rule, and twice the same leaf.
@@ -256,7 +260,7 @@ rules:
         - archetype: {BLOOD_PRESSURE}
   - id: B
     description: Another rule.
-    assign: [2]
+    assign: [1]
     when: {{rm_type: ACTION}}
 """
     assert [rule.id for rule in load_rules(write(tmp_path, text)).rules] == ["A", "B"]
@@ -275,12 +279,13 @@ rules:
     when: {composition_category: event}
   - <<: *base
     id: B
-    assign: [2]
+    assign: [0]
+    band: past
 """
     rules = load_rules(write(tmp_path, text))
     assert [(rule.id, rule.tiers) for rule in rules.rules] == [
         ("A", frozenset({1})),
-        ("B", frozenset({2})),
+        ("B", frozenset({0})),
     ]
     assert rules.rules[1].description == "The base rule."
 
@@ -311,6 +316,7 @@ def test_a_recursive_alias_raises_the_typed_error(tmp_path: Path, text: str) -> 
 def test_an_alias_used_twice_is_not_recursive(tmp_path: Path) -> None:
     text = f"""\
 version: "s"
+known_archetypes: [{PROBLEM}]
 rules:
   - id: A
     description: The same condition twice in one rule and again in the next.
@@ -321,7 +327,7 @@ rules:
         - any: [*p, *p]
   - id: B
     description: Uses it again.
-    assign: [2]
+    assign: [1]
     when: *p
 """
     rules = load_rules(write(tmp_path, text))

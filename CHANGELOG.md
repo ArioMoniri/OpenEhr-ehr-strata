@@ -64,6 +64,21 @@ Keep a Changelog; the project has not made a release yet.
   roles `strata_writer`, `strata_reader` and `strata_reader_t2`, of which only
   the last can read `tier2`. A conformance suite for `IndexStore`
   implementations is in `tests/support`. Decisions are in ADR-0017 (#20).
+- `CanonicalRecord.contained_archetypes`: the archetype IDs of the archetyped
+  nodes inside an entry, sorted and distinct. The rule vocabulary gains the
+  `contains_archetype` predicate and a top-level `known_archetypes` list, the
+  one list that `unknown_archetype` and the composition rules read; the
+  `contains:` qualifier convention is withdrawn. Loading a rule file now
+  refuses an archetype pattern the list does not cover, a Tier 2 rule that
+  assigns another tier, and a Tier 0 or 1 rule that does not exclude every
+  Tier 2 condition, so a record a Tier 2 rule matches is in Tier 2 only for
+  any rule file that loads. `rules/tier_model.yaml` is now version 0.2: it
+  uses the new list and predicate and covers every version and
+  specialisation of the family history archetype and the variant result
+  cluster. A property test checks the implication and exclusion behind the
+  Tier 2 check against what the conditions mean, over records whose
+  archetype IDs sit on the edges of the patterns. Amendments to ADR-0015 and
+  ADR-0016; SPEC sections 6 and 7 updated (#69).
 - openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
   for EHR, template, composition (canonical JSON and FLAT), revision history,
   single versions with their commit audit, contributions, AQL with paging,

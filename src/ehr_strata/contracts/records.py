@@ -157,6 +157,10 @@ class CanonicalRecord(BaseModel, frozen=True, extra="forbid"):
     """Pairs of (element name, text value)."""
     qualifiers: Mapping[str, str]
     """For example ``{"course_label": "at0094", "active": "at0026"}``. Read-only."""
+    contained_archetypes: tuple[str, ...]
+    """Archetype IDs of the archetyped nodes inside the entry (clusters in
+    slots, at any depth), not the entry's own. Sorted and without repeats:
+    the validator puts them in that form (ADR-0015, amendment of 2026-12-13)."""
     links: tuple[RmLink, ...]
     folder_paths: tuple[str, ...]
     """FOLDER paths that reference the composition."""
@@ -171,6 +175,16 @@ class CanonicalRecord(BaseModel, frozen=True, extra="forbid"):
     def _freeze_qualifiers(cls, value: Mapping[str, str]) -> Mapping[str, str]:
         # A frozen model with a mutable dict inside would not be immutable.
         return _FrozenDict(value)
+
+    @field_validator("contained_archetypes")
+    @classmethod
+    def _archetype_set(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # A set written as a tuple: the order in which an entry is walked and
+        # how often an archetype occurs in it are not data, so two records
+        # that differ only there are equal.
+        if any(not archetype_id for archetype_id in value):
+            raise ValueError("contained_archetypes has an empty archetype ID")
+        return tuple(sorted(set(value)))
 
     @field_serializer("qualifiers")
     def _plain_qualifiers(self, value: Mapping[str, str]) -> dict[str, str]:

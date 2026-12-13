@@ -1,9 +1,12 @@
 {
-  "version": "0.1-example",
+  "version": "0.2-example",
   "settings": {
     "recent_days": 30,
     "episode_window_days": 14
   },
+  "known_archetypes": [
+    "openEHR-EHR-EVALUATION.problem_diagnosis.v1"
+  ],
   "rules": [
     {
       "id": "T0-EVENT-IN-EPISODE",
@@ -13,7 +16,8 @@
       "when": {
         "all": [
           {"composition_category": "event"},
-          {"within_days": {"field": "composition_start", "days": "$episode_window_days"}}
+          {"within_days": {"field": "composition_start", "days": "$episode_window_days"}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     },
@@ -25,7 +29,8 @@
       "when": {
         "all": [
           {"any": [{"rm_type": "OBSERVATION"}, {"rm_type": "INSTRUCTION"}]},
-          {"within_days": {"field": "entry_time", "days": "$recent_days"}}
+          {"within_days": {"field": "entry_time", "days": "$recent_days"}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     },
@@ -37,7 +42,8 @@
       "when": {
         "all": [
           {"composition_category": "event"},
-          {"not": {"within_days": {"field": "entry_time", "days": 30}}}
+          {"not": {"within_days": {"field": "entry_time", "days": 30}}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     },
@@ -51,7 +57,8 @@
           {"archetype": "openEHR-EHR-EVALUATION.problem_diagnosis.v1"},
           {"qualifier": {"name": "course_label", "in": ["at0094"]}},
           {"qualifier": {"name": "active", "in": ["at0026"]}},
-          {"resolved": false}
+          {"resolved": false},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     },
@@ -59,7 +66,12 @@
       "id": "T1-PERSISTENT",
       "description": "Entry in a persistent composition.",
       "assign": [1],
-      "when": {"composition_category": "persistent"}
+      "when": {
+        "all": [
+          {"composition_category": "persistent"},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
+        ]
+      }
     },
     {
       "id": "T2-FAMILY-HISTORY",
@@ -80,10 +92,21 @@
       "when": {"has_code": {"terminology": "HGVS"}}
     },
     {
+      "id": "T2-GENOMIC-VARIANT",
+      "description": "Entry that contains a genomic variant result cluster, any version.",
+      "assign": [2],
+      "when": {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}
+    },
+    {
       "id": "T1-CODED-EXAMPLE",
       "description": "Entry that carries one specific code.",
       "assign": [1],
-      "when": {"has_code": {"terminology": "SNOMED-CT", "code": "44054006"}}
+      "when": {
+        "all": [
+          {"has_code": {"terminology": "SNOMED-CT", "code": "44054006"}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
+        ]
+      }
     },
     {
       "id": "UNKNOWN-ARCHETYPE-RECENT",
@@ -93,7 +116,8 @@
       "when": {
         "all": [
           {"unknown_archetype": true},
-          {"within_days": {"field": "entry_time", "days": "$recent_days"}}
+          {"within_days": {"field": "entry_time", "days": "$recent_days"}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     },
@@ -105,7 +129,8 @@
       "when": {
         "all": [
           {"unknown_archetype": true},
-          {"not": {"within_days": {"field": "entry_time", "days": "$recent_days"}}}
+          {"not": {"within_days": {"field": "entry_time", "days": "$recent_days"}}},
+          {"not": {"any": [{"archetype": "openEHR-EHR-EVALUATION.family_history.v*"}, {"subject_is_relative": true}, {"has_code": {"terminology": "HGVS"}}, {"contains_archetype": "openEHR-EHR-CLUSTER.genomic_variant_result.v*"}]}}
         ]
       }
     }

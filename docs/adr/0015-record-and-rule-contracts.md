@@ -175,3 +175,56 @@ adding the stub package as a further dependency.
 
 ## Status
 Proposed.
+
+## Amendment of 2026-12-13: contained archetypes and the rule vocabulary (#69)
+This section adds to the record above and replaces nothing in it except where
+it says so. ADR-0016 has the matching amendment for predicate semantics.
+
+### `CanonicalRecord.contained_archetypes: tuple[str, ...]`
+A new required field, between `qualifiers` and `links` (SPEC section 7). It
+holds the archetype IDs of the archetyped nodes inside the entry: clusters in
+slots and any other archetype root below the ENTRY, at any depth. The ENTRY's
+own archetype is not in it; that stays `provenance.archetype_node_id`. An
+entry with no archetyped node inside it has `()`.
+
+**Normalisation is the validator's duty, not the flattener's.** The field is a
+set written as a tuple: the validator sorts the IDs (code-point order) and
+drops repeats, and refuses an empty string. Two records that differ only in
+the order in which an entry was walked, or in how often a cluster occurs in
+it, are therefore equal, hash equal and serialise to the same JSON, whoever
+built them (the flattener, a test factory, another branch). A bare string is
+refused rather than read as its characters. The form of an ID is not checked
+beyond being non-empty: a record keeps what the CDR says, and an ID of an
+unexpected form simply matches no rule pattern.
+
+**Convention for the flattener (#16).**
+- For each LOCATABLE node strictly below the ENTRY that is an archetype root,
+  write its `archetype_node_id`, which on an archetype root is the archetype
+  ID (for example `openEHR-EHR-CLUSTER.genomic_variant_result.v1`). Node ids
+  of ordinary nodes (`at0001` and the like) are never written. An archetype
+  root is recognised by `archetype_details` being present on the node; this
+  reading of the RM is to be confirmed in #16 against compositions read back
+  from EHRbase.
+- Write the ID as found, version included; do not normalise or strip it.
+- Order and repetition do not matter; the validator settles both.
+- Leaving out a cluster is the one way this field can fail open: an entry
+  whose variant result cluster is missing from it is not matched by
+  `T2-GENOMIC-VARIANT`. #16 must test it on a fixture composition that holds
+  a variant result inside a laboratory result.
+
+This replaces the `contains:<archetype ID>` qualifier key of ADR-0016, which
+no longer means anything (see the amendment there).
+
+### Rule vocabulary
+- A top-level key `known_archetypes` (optional): a list of distinct archetype
+  patterns with the syntax of `archetype` (`*` the only wildcard). It is the
+  one list of known archetypes; ADR-0016 says how it is read.
+- A leaf predicate `contains_archetype`: a pattern with the syntax of
+  `archetype`, matched against each ID in `contained_archetypes`.
+- Both schema files change together; the identity test still holds.
+
+`validate_rule_document` still checks form only, as before. Building a
+`RuleSet` makes two further checks on the compiled rules, recorded in the
+ADR-0016 amendment, so a document `validate_rule_document` accepts can still
+be refused by `RuleSet.from_document` and `load_rules`, always with
+`RuleDocumentError`.

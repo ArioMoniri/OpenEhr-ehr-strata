@@ -1,12 +1,16 @@
 """Record factory and hypothesis strategies for the tier tests.
 
 The contract models have no defaults, so every test would otherwise repeat
-fifteen fields. ``make_record`` fills them with a plain recent blood pressure
+sixteen fields. ``make_record`` fills them with a plain recent blood pressure
 reading in an event composition; a test names only what it is about.
 
 All archetype ids and at-codes used here are the ones listed in
-``docs/SPEC.md`` section 6 and ADR-0005, except ``UNKNOWN``, which is
-deliberately not an archetype of the project.
+``docs/SPEC.md`` section 6 and ADR-0005, or were read from the openEHR CKM
+mirror at commit 1801d13, with three kinds of exception that are made up on
+purpose and say so: ``UNKNOWN``, which is deliberately not an archetype of the
+project; other versions of the family history and variant result archetypes;
+and specialisations of them (``..._SPECIALISED``). The mirror has no
+specialisation of either, so those ids only have the form of one.
 """
 
 from __future__ import annotations
@@ -31,6 +35,26 @@ FAMILY_HISTORY = "openEHR-EHR-EVALUATION.family_history.v2"
 VARIANT_CLUSTER = "openEHR-EHR-CLUSTER.genomic_variant_result.v1"
 UNKNOWN = "openEHR-EHR-OBSERVATION.not_in_the_rule_file.v1"
 
+# Clusters that sit inside entries of the project's templates (CKM mirror).
+QUALIFIER_CLUSTER = "openEHR-EHR-CLUSTER.problem_qualifier.v2"
+ANALYTE_CLUSTER = "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1"
+SPECIMEN_CLUSTER = "openEHR-EHR-CLUSTER.specimen.v1"
+
+# Not in the mirror: a specialised archetype id is written
+# "<parent concept>-<child concept>", as in the mirror's
+# "openEHR-EHR-OBSERVATION.fluid_output-blood.v0", which specialises
+# "openEHR-EHR-OBSERVATION.fluid_output.v1".
+FAMILY_HISTORY_SPECIALISED = "openEHR-EHR-EVALUATION.family_history-not_in_ckm.v1"
+VARIANT_CLUSTER_SPECIALISED = "openEHR-EHR-CLUSTER.genomic_variant_result-not_in_ckm.v1"
+# Other versions, also not in the mirror, which has v2 and v1 respectively.
+FAMILY_HISTORY_OTHER_VERSIONS = (
+    "openEHR-EHR-EVALUATION.family_history.v0",
+    "openEHR-EHR-EVALUATION.family_history.v1",
+    "openEHR-EHR-EVALUATION.family_history.v3",
+    "openEHR-EHR-EVALUATION.family_history.v10",
+)
+VARIANT_CLUSTER_OTHER_VERSION = "openEHR-EHR-CLUSTER.genomic_variant_result.v2"
+
 # CLUSTER.problem_qualifier.v2 (SPEC section 6).
 ACUTE = "at0081"
 ACUTE_ON_CHRONIC = "at0094"
@@ -40,7 +64,9 @@ INACTIVE = "at0027"
 NEW = "at0034"
 ONGOING = "at0035"
 
-CONTAINS_VARIANT = f"contains:{VARIANT_CLUSTER}"
+# The qualifier key that marked a variant result before the record had
+# ``contained_archetypes``. It has no meaning any more; tests use it to show that.
+OLD_CONTAINS_QUALIFIER = f"contains:{VARIANT_CLUSTER}"
 
 _RM_TYPES = ("OBSERVATION", "EVALUATION", "INSTRUCTION", "ACTION", "ADMIN_ENTRY")
 
@@ -89,6 +115,7 @@ def make_record(**changes: Any) -> CanonicalRecord:
         "quantities": (),
         "text_items": (),
         "qualifiers": {},
+        "contained_archetypes": (),
         "links": (),
         "folder_paths": (),
     }
@@ -117,10 +144,47 @@ _ARCHETYPES = st.one_of(
             LAB_RESULT,
             BLOOD_PRESSURE,
             FAMILY_HISTORY,
+            FAMILY_HISTORY_SPECIALISED,
+            *FAMILY_HISTORY_OTHER_VERSIONS,
             UNKNOWN,
         ]
     ),
+    # Any version and any specialisation of the family history archetype.
+    st.builds(
+        "openEHR-EHR-EVALUATION.family_history{}.v{}".format,
+        st.one_of(st.just(""), st.from_regex(r"(-[a-z][a-z0-9_]{0,8}){1,2}", fullmatch=True)),
+        st.from_regex(r"[0-9]{1,2}(\.[0-9]\.[0-9])?", fullmatch=True),
+    ),
     st.text(min_size=1, max_size=40),
+)
+_CONTAINED = st.one_of(
+    st.just(()),
+    st.lists(
+        st.one_of(
+            st.sampled_from(
+                [
+                    QUALIFIER_CLUSTER,
+                    ANALYTE_CLUSTER,
+                    SPECIMEN_CLUSTER,
+                    VARIANT_CLUSTER,
+                    VARIANT_CLUSTER_OTHER_VERSION,
+                    VARIANT_CLUSTER_SPECIALISED,
+                    # An entry archetype id inside an entry means nothing to the rules.
+                    FAMILY_HISTORY,
+                ]
+            ),
+            # Any version and any specialisation of the variant result cluster.
+            st.builds(
+                "openEHR-EHR-CLUSTER.genomic_variant_result{}.v{}".format,
+                st.one_of(
+                    st.just(""), st.from_regex(r"(-[a-z][a-z0-9_]{0,8}){1,2}", fullmatch=True)
+                ),
+                st.from_regex(r"[0-9]{1,2}(\.[0-9]\.[0-9])?", fullmatch=True),
+            ),
+            st.text(min_size=1, max_size=40),
+        ),
+        max_size=4,
+    ).map(tuple),
 )
 _QUALIFIERS = st.one_of(
     st.fixed_dictionaries(
@@ -131,7 +195,7 @@ _QUALIFIERS = st.one_of(
             "episodicity": st.sampled_from([NEW, ONGOING]),
             "diagnostic_status": st.sampled_from(["at0016", "at0017", "at0018"]),
             "resolution_date": st.sampled_from(["2026-11-30T00:00:00Z", "", "not a date"]),
-            CONTAINS_VARIANT: st.sampled_from(["true", "false"]),
+            OLD_CONTAINS_QUALIFIER: st.sampled_from(["true", "false"]),
         },
     ),
     st.dictionaries(st.text(max_size=10), st.text(max_size=10), max_size=3),
@@ -165,4 +229,5 @@ def records(draw: st.DrawFn) -> CanonicalRecord:
         relationship=relationship,
         codes=draw(_CODES),
         qualifiers=draw(_QUALIFIERS),
+        contained_archetypes=draw(_CONTAINED),
     )

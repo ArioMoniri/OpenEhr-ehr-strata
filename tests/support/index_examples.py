@@ -91,6 +91,7 @@ def make_record(
         quantities=tuple(quantities),
         text_items=(),
         qualifiers={},
+        contained_archetypes=(),
         links=(),
         folder_paths=(),
     )
