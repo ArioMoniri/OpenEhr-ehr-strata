@@ -12,6 +12,7 @@ import ast
 import copy
 import json
 import pickle
+import re
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -189,11 +190,14 @@ def test_within_days_compares_instants_not_wall_clock_times() -> None:
     [
         ({}, False),
         ({"active": ACTIVE}, False),
-        ({"active": INACTIVE}, True),
+        # Inactive is not the engine's business: the rule file says what an
+        # at-code means (tier rules are data), see the not_resolved anchor.
+        ({"active": INACTIVE}, False),
         ({"resolution_date": "2026-11-30T09:00:00Z"}, True),
         ({"resolution_date": "2026-11-30T09:00:00Z", "active": ACTIVE}, True),
         ({"resolution_date": ""}, False),  # an empty value is no date
-        ({"course_label": INACTIVE}, False),  # the code counts only under "active"
+        ({"resolution_date": " \t\n"}, False),  # nor is white space
+        ({"resolution_date": " 2026-11-30 "}, True),
     ],
 )
 def test_resolved(qualifiers: dict[str, str], expected: bool) -> None:
@@ -546,6 +550,13 @@ def test_the_engine_imports_nothing_that_reads_a_clock_or_the_environment() -> N
     }
     assert not called & {"now", "utcnow", "today", "time", "getenv", "open"}
     assert not any(isinstance(node, (ast.Global, ast.Nonlocal)) for node in ast.walk(tree))
+
+
+def test_the_engine_contains_no_at_code() -> None:
+    # Tier rules are data (CLAUDE.md): what an at-code means is said in the
+    # rule file, never in the module that evaluates it.
+    source = Path(engine_module.__file__).read_text(encoding="utf-8")
+    assert re.findall(r"at\d{4}", source) == []
 
 
 def test_as_of_far_from_the_record_does_not_overflow() -> None:
