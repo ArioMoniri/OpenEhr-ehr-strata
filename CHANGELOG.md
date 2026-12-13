@@ -30,4 +30,6 @@ Keep a Changelog; the project has not made a release yet.
   `minishlab/potion-base-8M` at a pinned commit, and `get_embedder`; the
   `Embedder` Protocol in `ehr_strata.contracts` with one contract suite for
   every backend. New `model` test marker and `make test-model`; `make setup`
-  installs every extra. The model pin is in ADR-0006 (#21).
+  installs every extra. The `model2vec` extra pins `model2vec` 0.13.0 and
+  `huggingface-hub` 2.7.0; pins and an open licence question are in
+  ADR-0006 (#21).

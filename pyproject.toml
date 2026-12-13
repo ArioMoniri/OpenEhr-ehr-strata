@@ -27,6 +27,14 @@ dependencies = [
     "pydantic==2.14.4",
 ]
 
+[project.optional-dependencies]
+# Model libraries are extras so that the core package stays light. The licence
+# check treats every extra as runtime (ADR-0010); `make setup` installs them.
+model2vec = [
+    "huggingface-hub==2.7.0", # Apache-2.0; downloads the model at a pinned commit
+    "model2vec==0.13.0", # MIT; no torch. Model and revision pinned in ADR-0006
+]
+
 [dependency-groups]
 dev = [
     "hypothesis==6.173.2", # MPL-2.0, test-only exception approved in ADR-0010
