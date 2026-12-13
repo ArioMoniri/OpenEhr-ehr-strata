@@ -28,16 +28,60 @@ from ehr_strata.contracts import (
     Hit,
     IndexStore,
     IndexVersion,
+    RetrievalRequest,
     Tier,
     TierQuery,
 )
 from ehr_strata.index.migrations import IndexMeta, embedding_type
 from ehr_strata.index.store import StoredRecord
+from support.fake_retriever import TROPONIN, standard_corpus
+from support.index_examples import make_assignment, make_record, quantity
 from support.memory_index_store import MemoryIndexStore
 from support.retriever_suite import RetrievalCorpus
 
 DEFAULT_FTS_CONFIG = "simple"
 """Text search configuration of an index built for a corpus that names none."""
+
+
+def extended_corpus() -> RetrievalCorpus:
+    """The standard corpus and two records of EHR A in Tiers 0 and 1.
+
+    Record 16 is of the ``past`` band of Tier 0 and in Tier 1, with a
+    troponin of 60 ng/L, so the standard filtered request (troponin above
+    40 ng/L) matches it; record 17 is current. Both match "chest pain" by
+    their words, so the per-tier budget and the band rule have something to
+    decide about.
+    """
+    base = standard_corpus()
+    troponin = quantity(60.0, "ng/L", name="Troponin", code=TROPONIN)
+    past = make_record(16, quantities=[troponin])
+    current = make_record(17)
+    return RetrievalCorpus(
+        records=(*base.records, past, current),
+        assignments={
+            **base.assignments,
+            past.record_id: make_assignment(past, {0, 1}, band="past"),
+            current.record_id: make_assignment(current, {0, 1}),
+        },
+        texts={
+            **base.texts,
+            past.record_id: "chest pain recurring, earlier episode",
+            current.record_id: "chest pain follow-up visit",
+        },
+        edges=base.edges,
+        index_version=base.index_version,
+    )
+
+
+def past_allowed(req: RetrievalRequest) -> bool:
+    """Whether a ``past`` record of Tier 0 may be an entry item: the fake's rule, ADR-0013.
+
+    The same condition as ``FakeTieredRetriever.past_allowed``, which
+    ``is_entry_candidate`` reads: a filter, or a primacy weight above zero
+    without the ``no_time`` ablation.
+    """
+    primacy = req.time.primacy > 0 and "no_time" not in req.ablations
+    return bool(req.filters) or primacy
 
 
 def corpus_for(corpus: RetrievalCorpus, embedder: Embedder) -> RetrievalCorpus:
@@ -158,7 +202,9 @@ __all__ = [
     "DEFAULT_FTS_CONFIG",
     "MemoryIndexReader",
     "corpus_for",
+    "extended_corpus",
     "memory_readers",
     "meta_for",
+    "past_allowed",
     "upsert_corpus",
 ]

@@ -61,7 +61,13 @@ from support.retriever_suite import (
     request_variants,
     with_changes,
 )
-from support.vector_corpus import DEFAULT_FTS_CONFIG, corpus_for, upsert_corpus
+from support.vector_corpus import (
+    DEFAULT_FTS_CONFIG,
+    corpus_for,
+    extended_corpus,
+    past_allowed,
+    upsert_corpus,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -221,6 +227,7 @@ def build_over(indexes: Indexes, opened: Opened):  # type: ignore[no-untyped-def
 
 
 CORPUS = corpus_for(standard_corpus(), EMBEDDER)
+EXTENDED = corpus_for(extended_corpus(), EMBEDDER)
 
 
 class TestFlatVectorRetrieverOnPostgres(RetrieverSuite):
@@ -250,7 +257,8 @@ async def _per_tier_reference(
     The store with the Tier 2 scope searches every tier with a large k; a
     record already listed under a lower tier is left out of a higher one,
     and so is a record of the ``past`` band of Tier 0 when Tier 0 is in the
-    scope (ADR-0013); then the first ``k_per_tier`` are kept.
+    scope and the request has neither a filter nor primacy (ADR-0013);
+    then the first ``k_per_tier`` are kept.
     """
     (vector,) = EMBEDDER.embed([req.question])
     listed: set[str] = set()
@@ -261,7 +269,12 @@ async def _per_tier_reference(
         for hit in await built.reader_t2.search(tier, q):
             stored = await built.reader_t2.get_record(hit.record_id)
             assert stored is not None
-            in_past = 0 in scope.tiers and 0 in stored.hits and stored.hits[0].band == "past"
+            in_past = (
+                0 in scope.tiers
+                and 0 in stored.hits
+                and stored.hits[0].band == "past"
+                and not past_allowed(req)
+            )
             if hit.record_id not in listed and not in_past:
                 assert hit.distance is not None
                 kept.append((hit.record_id, -hit.distance))
@@ -270,12 +283,19 @@ async def _per_tier_reference(
     return expected
 
 
-async def test_result_is_the_per_tier_searches_merged_by_distance(build_over) -> None:  # type: ignore[no-untyped-def]
-    built = await build_over(CORPUS)
+@pytest.mark.parametrize("corpus", [CORPUS, EXTENDED], ids=["standard", "extended"])
+async def test_result_is_the_per_tier_searches_merged_by_distance(  # type: ignore[no-untyped-def]
+    build_over, corpus: RetrievalCorpus
+) -> None:
+    built = await build_over(corpus)
     scopes = [
         frozenset(tiers) for size in range(4) for tiers in itertools.combinations((0, 1, 2), size)
     ]
-    requests = [standard_request("flat_vector"), standard_filtered_request("flat_vector")]
+    requests = [
+        standard_request("flat_vector"),
+        standard_filtered_request("flat_vector"),
+        with_changes(standard_request("flat_vector"), time={"primacy": 1.0}),
+    ]
     for base, tiers, max_tier, k in itertools.product(requests, scopes, (0, 1, 2), (1, 2, 10)):
         req = with_changes(base, max_tier=max_tier, k_per_tier=k)
         scope = Scope(tiers=tiers, ehr_ids=EVERY_EHR)

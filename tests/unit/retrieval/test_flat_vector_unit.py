@@ -41,14 +41,16 @@ from support.fake_retriever import (
     standard_filtered_request,
     standard_request,
 )
-from support.index_examples import make_assignment, make_record
+from support.index_examples import make_record
 from support.memory_index_store import MemoryIndexStore
 from support.retriever_suite import RetrievalCorpus, RetrieverCase, RetrieverSuite, with_changes
 from support.vector_corpus import (
     MemoryIndexReader,
     corpus_for,
+    extended_corpus,
     memory_readers,
     meta_for,
+    past_allowed,
     upsert_corpus,
 )
 
@@ -68,33 +70,6 @@ async def build(corpus: RetrievalCorpus) -> FlatVectorRetriever:
     """The flat vector retriever over ``corpus`` loaded into the in-memory store."""
     reader, reader_t2 = await memory_readers(corpus, EMBEDDER)
     return FlatVectorRetriever(reader, EMBEDDER, tier2_reader=reader_t2)
-
-
-def extended_corpus() -> RetrievalCorpus:
-    """The standard corpus and two records of EHR A in Tiers 0 and 1.
-
-    Record 16 is of the ``past`` band of Tier 0 and in Tier 1; record 17 is
-    current. Both match "chest pain" by their words, so the per-tier budget
-    and the band rule have something to decide about.
-    """
-    base = standard_corpus()
-    past = make_record(16)
-    current = make_record(17)
-    return RetrievalCorpus(
-        records=(*base.records, past, current),
-        assignments={
-            **base.assignments,
-            past.record_id: make_assignment(past, {0, 1}, band="past"),
-            current.record_id: make_assignment(current, {0, 1}),
-        },
-        texts={
-            **base.texts,
-            past.record_id: "chest pain recurring, earlier episode",
-            current.record_id: "chest pain follow-up visit",
-        },
-        edges=base.edges,
-        index_version=base.index_version,
-    )
 
 
 class TestFlatVectorRetrieverInMemory(RetrieverSuite):
@@ -121,7 +96,8 @@ async def reference(
     Each searched tier, ascending: the records of the requested EHR in that
     tier that match the filters, by cosine distance then record ID, without
     the ones already listed under a lower tier and, when Tier 0 is in the
-    scope, without the ``past`` band of Tier 0 (ADR-0013); the first
+    scope, without the ``past`` band of Tier 0 unless the request has a filter
+    or primacy (ADR-0013, the fake's ``is_entry_candidate``); the first
     ``k_per_tier`` of them, scored by negative distance.
     """
     store = MemoryIndexStore(EMBEDDER.dim)
@@ -134,7 +110,12 @@ async def reference(
         kept = []
         for hit in await store.search(tier, q):
             assignment = corpus.assignments[hit.record_id]
-            past = 0 in scope.tiers and 0 in assignment.tiers and assignment.band == "past"
+            past = (
+                0 in scope.tiers
+                and 0 in assignment.tiers
+                and assignment.band == "past"
+                and not past_allowed(req)
+            )
             if hit.record_id not in listed and not past:
                 assert hit.distance is not None
                 kept.append((hit.record_id, -hit.distance))
@@ -149,7 +130,11 @@ async def test_result_is_the_per_tier_searches_merged_by_distance(corpus_name: s
         standard_corpus() if corpus_name == "standard" else extended_corpus(), EMBEDDER
     )
     retriever = await build(corpus)
-    requests = [standard_request("flat_vector"), standard_filtered_request("flat_vector")]
+    requests = [
+        standard_request("flat_vector"),
+        standard_filtered_request("flat_vector"),
+        with_changes(standard_request("flat_vector"), time={"primacy": 1.0}),
+    ]
     scopes = [
         frozenset(tiers) for size in range(4) for tiers in itertools.combinations((0, 1, 2), size)
     ]
@@ -178,22 +163,29 @@ async def test_a_record_listed_under_a_lower_tier_does_not_take_the_budget_of_a_
                 assert item.tiers == {0, 1}, "a record in Tiers 0 and 1 names both"
 
 
-async def test_the_past_band_is_never_an_entry_point() -> None:
+async def test_the_past_band_is_an_entry_point_only_with_a_filter_or_primacy() -> None:
     corpus = corpus_for(extended_corpus(), EMBEDDER)
     retriever = await build(corpus)
     past = make_record(16).record_id
-    primacy = with_changes(standard_request("flat_vector"), time={"primacy": 1.0})
-    for req in (standard_request("flat_vector"), standard_filtered_request("flat_vector"), primacy):
-        req = with_changes(req, k_per_tier=100)
-        for tiers in (ALL, frozenset({0, 1}), frozenset({0})):
+    plain = with_changes(standard_request("flat_vector"), k_per_tier=100)
+    for tiers in (ALL, frozenset({0, 1}), frozenset({0})):
+        ctx = await retriever.retrieve(plain, Scope(tiers=tiers, ehr_ids=EVERY_EHR))
+        assert past not in {i.record_id for i in ctx.ranked()}
+        assert all(i.band != "past" for i in ctx.ranked())
+    # With a filter, or with primacy, as the contract's fake allows: kept, as
+    # the Tier 1 record it is found as, naming its Tier 0 band.
+    filtered = with_changes(standard_filtered_request("flat_vector"), k_per_tier=100)
+    primacy = with_changes(plain, time={"primacy": 1.0})
+    for req in (filtered, primacy):
+        for tiers in (ALL, frozenset({0, 1})):
             ctx = await retriever.retrieve(req, Scope(tiers=tiers, ehr_ids=EVERY_EHR))
-            assert past not in {i.record_id for i in ctx.ranked()}
-            assert all(i.band != "past" for i in ctx.ranked())
-    # Without Tier 0 in the scope the record is a Tier 1 record and nothing else.
-    ctx = await retriever.retrieve(
-        with_changes(standard_request("flat_vector"), k_per_tier=100),
-        Scope(tiers=frozenset({1}), ehr_ids=EVERY_EHR),
-    )
+            found = {i.record_id: i for i in ctx.tier1}
+            assert past in found, (req.filters, sorted(tiers))
+            assert found[past].tiers == {0, 1} and found[past].band == "past"
+            for f in req.filters:
+                assert f.matches(corpus.record(past))
+    # Only Tier 1 in the scope: Tier 0 does not exist for the caller.
+    ctx = await retriever.retrieve(plain, Scope(tiers=frozenset({1}), ehr_ids=EVERY_EHR))
     found = {i.record_id: i for i in ctx.tier1}
     assert found[past].tiers == {1} and found[past].band is None
 
@@ -334,6 +326,20 @@ async def test_an_embedder_other_than_the_index_model_is_refused() -> None:
         retriever = FlatVectorRetriever(reader, other, tier2_reader=reader_t2)
         with pytest.raises(EmbedderMismatchError, match="embedd"):
             await retriever.retrieve(standard_request("flat_vector"), scope)
+
+
+async def test_the_reader_index_model_is_checked_without_tier2_in_the_scope() -> None:
+    corpus = corpus_for(standard_corpus(), EMBEDDER)
+    reader, reader_t2 = await memory_readers(corpus, EMBEDDER)
+    renamed = _Renamed(EMBEDDER)
+    assert renamed.dim == EMBEDDER.dim
+    retriever = FlatVectorRetriever(reader, renamed, tier2_reader=reader_t2)
+    with pytest.raises(EmbedderMismatchError):
+        await retriever.retrieve(
+            standard_request("flat_vector"), Scope(tiers=frozenset({0, 1}), ehr_ids=EVERY_EHR)
+        )
+    assert [c for c in reader.calls if c[0] != "meta"] == []
+    assert reader_t2.calls == []
 
 
 async def test_a_tier2_store_of_another_index_is_refused() -> None:
