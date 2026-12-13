@@ -329,10 +329,19 @@ Keep a Changelog; the project has not made a release yet.
 - The link builder (`ehr_strata.links.builder`): every link source runs in the
   ingestion cycle (`run_linked_cycle`), after the record writes and before the
   watermark, with its settings as data (`LinkConfig`); edges into Tier 2 are
-  stored with Tier 2, relative links are closed by default, and refused edges
-  (blank evidence among them) are counted and reported. The asyncpg store gains
-  `iter_edges`; golden edge tests on synthetic patients. Recorded in amendments
-  to ADR-0008, ADR-0017 and ADR-0020 (#31).
+  stored with Tier 2, and relative links are closed by default. A group with
+  more members outside Tier 2 than `LinkConfig.max_group_size` (default 64,
+  provisional until #86) gives no edge; one over the bound only with its
+  Tier 2 members keeps the edges between the others. Oversized groups are
+  skipped in linear work, counted, and logged at WARNING with counts only. An
+  edge that breaks the source contract raises `LinkSourceError` and fails the
+  cycle with the watermark held; blank evidence, and a hereditary edge whose
+  Tier 2 end is also in another tier, are refused and counted. With an edge hook the worker removes
+  deleted compositions after the edges. The asyncpg store gains `iter_edges`,
+  with its arguments checked before the pool (scope first); golden edge tests
+  on synthetic patients, and an integration test pinning that EHRbase 2.40.0
+  refuses `CONTAINS FOLDER`. Recorded in amendments to ADR-0008, ADR-0017
+  and ADR-0020 (#31).
 - Flat vector mode, `ehr_strata.retrieval.flat_vector.FlatVectorRetriever`: one
   nearest-neighbour search per searched tier, Tier 2 only through a store with
   the Tier 2 scope, the lists merged by distance (score = negative cosine

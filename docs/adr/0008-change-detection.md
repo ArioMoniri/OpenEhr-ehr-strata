@@ -293,16 +293,29 @@ Departures from the decision above and known costs:
 
 ## Amendment (issue #31): edges in the cycle
 
-`run_cycle(edges=...)` takes an async hook, given a set of EHR IDs, that
-writes their edges; `ehr_strata.links.builder.run_linked_cycle` passes the
+`run_cycle(edges=...)` takes an async hook (`EdgeHook`), given a set of EHR
+IDs and the object IDs of the compositions the cycle found no longer live,
+that writes their edges; `ehr_strata.links.builder.run_linked_cycle` passes the
 link builder (ADR-0020 amendment for #31). Settled here:
 
 - **Order.** Records first, then edges, then the watermark. The hook is
-  awaited once per cycle, after every record write and removal and before
-  the watermark is computed and written, with the EHRs of the change window
-  and every EHR the cycle read, wrote or deleted (`CycleReport.linked_ehrs`).
-  An EHR whose composition failed is in that set, so its edges are
-  recomputed from what is left of it.
+  awaited once per cycle, after every record write and withdrawal and
+  before the watermark is computed and written, with the EHRs of the change
+  window and every EHR whose records the cycle wrote or deleted
+  (`CycleReport.linked_ehrs`). An EHR whose composition failed is in that
+  set, so its edges are recomputed from what is left of it. (The first
+  version also handed over every EHR the cycle read; every composition read
+  is in the window or was read for a version other than the stored one, which
+  is then written or withdrawn, so that set added nothing and was dropped.)
+- **Deletions after the edges.** With a hook, compositions that are no
+  longer live are removed from the index after the hook has run, not before;
+  the hook leaves their records out. Removing a record can create edges (a
+  group back within the link builder's bound, ADR-0020 amendment for #31),
+  and a deleted composition is in no later change window: removed first, a
+  crash before the edge write would leave its EHR's regained edges missing
+  for good. Removed last, a crash leaves the composition in the index, and
+  the next cycle finds it, hands its EHR over and removes it. Without a hook
+  the order is unchanged.
 - **The guarantee across a crash (rule 1 and rule 6).** An edge row of
   tiers (a, b) exists only while its source record is stored in tier a and
   its destination in tier b: the store's trigger removes the rows of a record
@@ -317,8 +330,11 @@ link builder (ADR-0020 amendment for #31). Settled here:
   EHRs over, and writes the edges a clean ingestion writes. Tested at every
   write position on the fakes (`tests/unit/links/test_builder.py`), by a
   property test over sequences with crashes
-  (`tests/property/test_link_rebuild_properties.py`), and with a lost
-  connection on the stack (`tests/integration/test_link_builder.py`).
+  (`tests/property/test_link_rebuild_properties.py`), and on the stack
+  (`tests/integration/test_link_builder.py`) twice: with `replace_edges`
+  made to fail by a patch, and with the server ending the connection inside
+  `replace_edges` (a trigger on the edge tables calls
+  `pg_terminate_backend` on its own backend at the first row inserted).
 - **Directory-only changes are not detected.** The seam above left them to
   #31. EHRbase 2.40.0 answers `CONTAINS FOLDER` in AQL with 400 ("Not
   implemented: CONTAINS FOLDER is an experimental feature and currently
@@ -326,4 +342,7 @@ link builder (ADR-0020 amendment for #31). Settled here:
   them. Still open.
 - **Logging.** `run_linked_cycle` raises `httpx2` to `WARNING` and
   `httpcore2` to `INFO` when they are lower, the setting the bullet on the
-  client's loggers asks of whoever wires the worker.
+  client's loggers asks of whoever wires the worker. These are process-wide
+  levels, set on every linked cycle and never lowered; it is kept in the
+  cycle rather than at the entry points so that no caller of the worker can
+  forget it.

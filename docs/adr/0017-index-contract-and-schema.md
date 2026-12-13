@@ -452,5 +452,14 @@ store and of the test store, as `iter_records` is. The link builder needs it
 to write an EHR's edges only when they differ, so that an idle cycle writes
 nothing, and to find rows missing for a tier a record newly joined.
 
+Its arguments are checked before the pool is touched, in this order: the
+scope first (a reader gets `TierAccessError` without a connection being
+taken), then `check_edge_query`, which raises `ValueError` for a
+`batch_size` that is not an int of at least 1, an `ehr_id` that is not a
+UUID (rather than asyncpg's `DataError`), `edge_types` given as a bare
+string or bytes, and an edge type that is not a string or could not be
+stored (a NUL). The in-memory test store makes the same checks in the same
+order, and the store conformance suite tests both.
+
 ## Status
 Proposed.
