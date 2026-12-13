@@ -14,4 +14,18 @@ Planned entries (added by the issue that introduces each):
 - EHRbase createdb.sql, Apache-2.0, (c) vitasystems GmbH and contributors.
 - LOINC codes, (c) Regenstrief Institute, used under the LOINC licence.
 - SNOMED CT IPS Terminology content, (c) SNOMED International, CC BY 4.0.
-- ClinVar variant records, NCBI; GenCC gene-disease data, CC0 1.0.
+
+Third-party data in this repository:
+
+- data/variant_catalogue.csv and its copy in src/ehr_strata/data/variants/
+  hold variant records copied from ClinVar (National Center for Biotechnology
+  Information, U.S. National Library of Medicine), file variant_summary.txt.gz
+  dated 2026-12-09. NCBI places no restrictions on the use or distribution of
+  the data and asks for acknowledgment; submitters may hold rights in the data
+  they submitted. The mode of inheritance in the same file was obtained from
+  the Gene Curation Coalition (GenCC, www.thegencc.org) on 2026-12-13, under
+  the CC0 1.0 Universal Public Domain Dedication, and includes contributions
+  from Ambry Genetics, ClinGen, G2P, Genomics England PanelApp, Labcorp
+  Genetics (formerly Invitae), Laboratory for Molecular Medicine, Myriad
+  Women's Health, Natera and PanelApp Australia. Checksums and the terms as
+  read are in data/SOURCES.md.
