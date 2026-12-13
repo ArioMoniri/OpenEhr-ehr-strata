@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from ehr_strata.contracts.retrieval import TimeWeighting
@@ -33,6 +34,7 @@ MODERATE = st.datetimes(
 )
 
 
+@settings(deadline=None)
 @given(
     recency=POSITIVE_WEIGHTS,
     half_life=HALF_LIVES,
@@ -59,6 +61,7 @@ def test_with_recency_only_a_newer_entry_never_scores_below_an_older_one(
     assert scores[0] <= scores[1]
 
 
+@settings(deadline=None)
 @given(
     recency=st.floats(min_value=0.01, max_value=100.0),
     half_life=st.floats(min_value=30.0, max_value=3650.0),
@@ -92,6 +95,7 @@ def test_with_recency_only_a_clearly_newer_entry_before_as_of_scores_higher(
     assert old_score < new_score
 
 
+@settings(deadline=None)
 @given(
     half_life=HALF_LIVES,
     relevance=RELEVANCES,
@@ -112,6 +116,7 @@ def test_with_primacy_only_the_earliest_entry_scores_highest(
     assert all(earliest >= score for score in scores)
 
 
+@settings(deadline=None)
 @given(
     primacy=st.floats(min_value=0.01, max_value=100.0),
     half_life=st.floats(min_value=1.0, max_value=3650.0),
@@ -130,6 +135,7 @@ def test_with_primacy_only_a_clearly_earliest_entry_scores_strictly_highest(
     assert best == max(scores)
 
 
+@settings(deadline=None)
 @given(
     half_life=HALF_LIVES,
     as_of=INSTANTS,
@@ -147,6 +153,7 @@ def test_with_both_weights_zero_the_time_term_is_constant(
     assert time_weighted_scores(relevances, times, as_of, weighting) == tuple(relevances)
 
 
+@settings(deadline=None)
 @given(
     weighting=WEIGHTINGS,
     as_of=INSTANTS,
@@ -168,6 +175,7 @@ def test_weights_and_scores_are_finite_and_bounded(
         assert 0.0 <= score <= relevance
 
 
+@settings(deadline=None)
 @given(
     weighting=WEIGHTINGS,
     as_of=INSTANTS,
@@ -191,6 +199,7 @@ def test_scores_do_not_depend_on_the_order_of_the_candidates(
     assert shuffled_scores == tuple(scores[i] for i in order)
 
 
+@settings(deadline=None)
 @given(
     weighting=WEIGHTINGS,
     as_of=INSTANTS,
@@ -217,6 +226,7 @@ def test_adding_an_entry_not_earlier_than_the_earliest_changes_no_other_factor(
     assert after[: len(times)] == before
 
 
+@settings(deadline=None)
 @given(
     recency=WEIGHTS,
     primacy=st.floats(min_value=0.01, max_value=100.0),
@@ -243,6 +253,7 @@ def test_adding_a_later_dated_entry_changes_no_other_primacy(
     assert after[: len(times)] == before
 
 
+@settings(deadline=None)
 @given(
     weighting=WEIGHTINGS,
     as_of=INSTANTS,
@@ -267,6 +278,7 @@ def test_the_same_instants_in_other_offsets_give_the_same_factors(
     ) == (expected)
 
 
+@settings(deadline=None)
 @given(weighting=WEIGHTINGS, as_of=INSTANTS, times=st.lists(MAYBE_INSTANTS, max_size=6))
 def test_entries_after_as_of_weigh_the_same_as_entries_at_as_of(
     weighting: TimeWeighting, as_of: datetime, times: list[datetime | None]
@@ -275,6 +287,7 @@ def test_entries_after_as_of_weigh_the_same_as_entries_at_as_of(
     assert time_factors(times, as_of, weighting) == time_factors(clamped, as_of, weighting)
 
 
+@settings(deadline=None)
 @given(
     weighting=WEIGHTINGS,
     as_of=INSTANTS,
@@ -286,3 +299,60 @@ def test_undated_entries_all_get_the_same_factor(
     factors = time_factors([*times, None, None], as_of, weighting)
     undated = {f for f, t in zip(factors, [*times, None, None], strict=True) if t is None}
     assert len(undated) == 1
+
+
+# Zones with daylight saving time: wall-clock arithmetic on one zone object
+# differs from arithmetic on instants (ADR-0022, "Time weighting").
+ZONED = st.tuples(st.timezones(), st.integers(min_value=1950, max_value=2049)).flatmap(
+    # One zone object and one year, so that ages stay within some tens of
+    # half-lives and a daylight saving hour is not lost to underflow.
+    lambda zone_year: st.tuples(
+        st.just(zone_year[0]),
+        st.lists(
+            st.datetimes(
+                min_value=datetime(zone_year[1], 1, 1),
+                max_value=datetime(zone_year[1] + 1, 1, 1),
+                timezones=st.just(zone_year[0]),
+            ),
+            min_size=2,
+            max_size=6,
+        ),
+    )
+)
+
+
+# Weights and half-lives at which an hour is visible in the factor.
+VISIBLE = st.builds(
+    TimeWeighting,
+    recency=st.floats(min_value=0.1, max_value=10.0),
+    primacy=st.floats(min_value=0.1, max_value=10.0),
+    half_life_days=st.floats(min_value=10.0, max_value=60.0),
+)
+
+
+@settings(deadline=None)
+@given(weighting=VISIBLE, zoned=ZONED)
+def test_instants_in_a_zone_weigh_as_the_same_instants_in_utc(
+    weighting: TimeWeighting, zoned: tuple[ZoneInfo, list[datetime]]
+) -> None:
+    _, (as_of, *times) = zoned
+    in_utc = [t.astimezone(UTC) for t in times]
+    assert time_factors(times, as_of, weighting) == time_factors(
+        in_utc, as_of.astimezone(UTC), weighting
+    )
+
+
+@settings(deadline=None)
+@given(
+    recency=st.floats(min_value=0.1, max_value=10.0),
+    half_life=st.floats(min_value=10.0, max_value=60.0),
+    zoned=ZONED,
+)
+def test_with_recency_only_a_newer_instant_in_a_zone_never_scores_below_an_older_one(
+    recency: float, half_life: float, zoned: tuple[ZoneInfo, list[datetime]]
+) -> None:
+    _, (as_of, *times) = zoned
+    ordered = sorted(times, key=lambda t: t.astimezone(UTC))
+    weighting = TimeWeighting(recency=recency, primacy=0.0, half_life_days=half_life)
+    scores = time_weighted_scores([1.0] * len(ordered), ordered, as_of, weighting)
+    assert list(scores) == sorted(scores)

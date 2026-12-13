@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -345,3 +347,64 @@ def test_the_default_weighting_is_recency_only() -> None:
         [1.0, 1.0], [days_before(60), days_before(1)], AS_OF, default
     )
     assert older < newer
+
+
+# --- Instants, not wall-clock times ---------------------------------------------
+
+LONDON = ZoneInfo("Europe/London")
+
+
+def test_a_newer_entry_in_the_autumn_fold_scores_above_an_older_one() -> None:
+    # 2024-10-27 in London: 01:45 BST (fold=0) is 00:45 UTC, 01:15 GMT
+    # (fold=1) is 01:15 UTC, so the second is newer although its wall clock
+    # is earlier. One zone object: Python subtracts wall clocks unless told.
+    weighting = TimeWeighting(recency=1.0, primacy=0.0, half_life_days=1 / 24 / 60)
+    as_of = datetime(2024, 10, 27, 3, 0, tzinfo=LONDON)
+    older = datetime(2024, 10, 27, 1, 45, fold=0, tzinfo=LONDON)
+    newer = datetime(2024, 10, 27, 1, 15, fold=1, tzinfo=LONDON)
+    assert newer.astimezone(UTC) > older.astimezone(UTC)
+    old_score, new_score = time_weighted_scores([1.0, 1.0], [older, newer], as_of, weighting)
+    assert old_score < new_score
+    primacy = TimeWeighting(recency=0.0, primacy=1.0, half_life_days=1 / 24 / 60)
+    assert earliest_entry_time([newer, older], as_of) == older
+    old_p, new_p = time_weighted_scores([1.0, 1.0], [older, newer], as_of, primacy)
+    assert old_p > new_p
+
+
+def test_the_same_instant_in_a_zone_and_in_utc_weighs_the_same() -> None:
+    weighting = TimeWeighting(recency=1.0, primacy=1.0, half_life_days=1.0)
+    as_of = datetime(2024, 10, 27, 3, 0, tzinfo=LONDON)
+    entries = [datetime(2024, 10, 26, 12, 0, tzinfo=LONDON), datetime(2024, 7, 1, tzinfo=LONDON)]
+    in_zone = time_factors(entries, as_of, weighting)
+    in_utc = time_factors([t.astimezone(UTC) for t in entries], as_of.astimezone(UTC), weighting)
+    assert in_zone == in_utc
+    # 26 Oct 12:00 BST is 11:00 UTC, sixteen hours before 03:00 GMT.
+    assert recency_weight(entries[0], as_of, weighting) == 2 ** (-16 / 24)
+    assert recency_weight(entries[0].astimezone(UTC), as_of, weighting) == 2 ** (-16 / 24)
+
+
+# --- The weighting is validated once per call -------------------------------------
+
+
+@pytest.mark.parametrize("size", [0, 1, 5])
+def test_the_weighting_is_validated_once_per_call(
+    monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    calls: list[object] = []
+    original = TimeWeighting.model_validate
+
+    def counting(obj: Any, *args: Any, **kwargs: Any) -> TimeWeighting:
+        calls.append(obj)
+        return original(obj, *args, **kwargs)
+
+    monkeypatch.setattr(TimeWeighting, "model_validate", counting)
+    times = [days_before(i) for i in range(size)]
+    for call in (
+        lambda: time_factors(times, AS_OF, BOTH),
+        lambda: time_weighted_scores([1.0] * size, times, AS_OF, BOTH),
+        lambda: recency_weight(AS_OF, AS_OF, BOTH),
+        lambda: primacy_weight(AS_OF, AS_OF, AS_OF, BOTH),
+    ):
+        calls.clear()
+        call()
+        assert len(calls) == 1
