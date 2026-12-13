@@ -46,13 +46,13 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from ehr_strata.ingest.changes import EPOCH, read_changes
-from ehr_strata.ingest.worker import CycleReport, run_cycle
 
 from ehr_strata.contracts import Embedder
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.index import migrations
 from ehr_strata.index.store import PostgresIndexStore, StoredRecord
+from ehr_strata.ingest.changes import EPOCH, read_changes
+from ehr_strata.ingest.worker import CycleReport, run_cycle
 from ehr_strata.openehr import ConflictError, Ehr, OpenEhrClient
 from ehr_strata.tiers import RuleSet, load_rules
 

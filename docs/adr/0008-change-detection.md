@@ -83,3 +83,102 @@ reconciliation are new.
 ## Note for the community log
 The absence of a standard change feed or event API in openEHR REST is worth a
 Discourse thread; every derived index has to solve this.
+
+## Amendment (issue #23): the ingestion worker
+
+`ehr_strata.ingest.changes` holds the two AQL reads and
+`ehr_strata.ingest.worker.run_cycle` the cycle. Settled here:
+
+- **The queries.** The change query is the one above, unchanged
+  (`CHANGE_QUERY`), with keyset pages (`CHANGE_QUERY_AFTER`) that keep the
+  `>= $from` bound. The live listing for reconciliation is
+  `SELECT e/ehr_id/value, v/uid/value, v/commit_audit/time_committed FROM EHR e
+  CONTAINS VERSION v CONTAINS COMPOSITION c ORDER BY v/uid/value`, paged by
+  keyset on `v/uid/value > $after_uid`, so a composition created or deleted
+  while paging cannot push another one out of the list (an offset page
+  could, and the worker would then delete a live composition from the index).
+- **One cycle.** Read what the index holds (`iter_records`), the change
+  window and the live listing, in that order. A composition is read from
+  EHRbase (by the live version UID, with the live commit time as
+  `time_committed`) when it is in the window or when the index holds it at
+  another version than the live one; it is removed when the index holds it
+  and it is not live. Its records are flattened, assigned, serialised and
+  embedded; each record is upserted unless the stored record, text, tiers,
+  band, rule trace and `as_of` are already the same; records of entries the
+  version no longer has are upserted with no tiers, which removes them
+  (`IndexStore.upsert`), or the composition is deleted when none is left.
+  The comparison, not the version UID, decides whether to write, so a cycle
+  that crashed half way through a composition is finished by the next one.
+- **Idempotence.** A second cycle without a change in EHRbase reads the
+  overlap again, fetches and compares those compositions, and writes nothing:
+  no record, no `meta`. Rows are not touched (their `xmin` stays), and the
+  fingerprint is unchanged.
+- **The watermark** becomes the newest commit time read, and is written
+  after every other write of the cycle. A crash before it leaves the old
+  watermark, so the next cycle reads the same window and completes the work.
+  The store has no transaction that spans several upserts and `meta`; this
+  ordering, with idempotent writes, gives the same guarantee for change
+  detection: nothing is lost, and a composition can be at two versions in the
+  index until the next cycle.
+- **Failures fail closed.** A composition that cannot be fetched, whose
+  flattening, assignment or embedding raises, or whose upsert the store
+  refuses with a `ValueError`, is logged with its version UID and the
+  exception's class name and listed in `CycleReport.failed`; the cycle goes on
+  and the composition's earlier records stay as they were. If the index does
+  not hold the composition yet, the watermark is held at its commit time, so
+  every following cycle reads it again until it succeeds; a failed update of
+  an indexed composition is retried by the version comparison. A composition
+  that cannot be indexed is therefore never silently lost, at the cost that a
+  composition that always fails keeps the window open behind it (rows behind
+  it are compared, not written, and the failure is logged every cycle).
+- **Partial compositions.** Entries the flattener skips (`entry_skipped`) are
+  deterministic: reading again gives the same. Such a composition is stored
+  with exactly the records the flattener built; a record from an earlier
+  version at a skipped entry is removed (the flattener skips an entry exactly
+  when it cannot tell whether it is hereditary, so the old record must not
+  stay in Tier 0 or 1). It is logged at WARNING with its version UID and the
+  problem codes, listed in `CycleReport.partial`, and does not hold the
+  watermark. A record without text (the embedder contract) is treated the same
+  way.
+- **The index state is checked first.** `run_cycle` takes `as_of`
+  explicitly. The first cycle on an index records `rules_version` and `as_of`
+  in `meta`, before any record is written. A later cycle with another model
+  or dimension, rules version or `as_of` raises `IngestStateError` and writes
+  nothing: one index holds one of each, and moving `as_of` or the rules is
+  retier's job (ADR-0013).
+- **Logs** hold version UIDs (and the versioned object ID of a deleted
+  composition), counts, flattener problem codes and exception class names, or
+  the text of an openEHR client error, which is safe by construction. Never an
+  EHR ID, a diagnostic path, a value or the text of another exception.
+- **Overlap** defaults to five minutes (`DEFAULT_OVERLAP`). A contribution of
+  400 compositions took about 3 s on the Compose stack;
+  `test_a_long_contribution_that_becomes_visible_behind_the_watermark_is_not_lost`
+  reproduces the lost-row case of the first amendment: the first cycle
+  advances the watermark past the commit time of a contribution that is not
+  yet visible, and the next cycle still finds all 400.
+- **Seam for links (#31).** `run_cycle(folder_paths=...)` takes an async
+  function from an EHR ID to the folder paths of its compositions (by
+  versioned object ID), asked once per EHR with a composition to read, and
+  passes them to the flattener. `CycleReport.touched_ehrs` names the EHRs
+  whose records changed, which are the ones whose edges need
+  `replace_edges`. No edges are built here. A change of the directory alone
+  does not make a composition change; picking that up is for #31.
+- **No CLI command.** The spec assigns none to this issue; `strata
+  rebuild` is "drop, init, `run_cycle`", and the integration test
+  `test_a_rebuild_from_ehrbase_gives_the_fingerprint_of_incremental_ingestion`
+  checks that it gives the fingerprint of incremental ingestion.
+
+Departures from the decision above and known costs:
+
+- **Reconciliation is one way plus version checks.** A live composition that
+  the index holds at another version is refreshed; one the index does not hold
+  at all is not, because the index cannot tell a composition with no indexable
+  records (all unassigned, or no entries) from one that was missed, and
+  fetching all of those on every cycle would cost a read per such composition
+  per cycle. Such a composition is read when it is in the window; a missed one
+  can only come from a failure, which holds the watermark, or from a
+  watermark set by hand. A rebuild reads everything.
+- **Every cycle reads the whole index and the whole live listing.**
+  `iter_records` returns full records and vectors; for a large index a store
+  method that lists only (versioned object ID, version UID) per composition
+  would be cheaper. That is a contract addition for a later ADR.

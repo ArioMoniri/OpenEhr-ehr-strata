@@ -24,13 +24,13 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-import ehr_strata.ingest.worker as worker_module
 import pytest
-from ehr_strata.ingest.worker import CycleReport, IngestStateError, run_cycle
 
+import ehr_strata.ingest.worker as worker_module
 from ehr_strata.canonical import flatten
 from ehr_strata.contracts import Embedder
 from ehr_strata.embed import HashingEmbedder
+from ehr_strata.ingest.worker import CycleReport, IngestStateError, run_cycle
 from ehr_strata.tiers import RuleSet, assign, load_rules
 from support.ingest_fakes import FakeCdr, RecordingStore
 

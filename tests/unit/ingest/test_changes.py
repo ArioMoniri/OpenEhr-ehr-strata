@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
+
 from ehr_strata.ingest.changes import (
     CHANGE_QUERY,
     CHANGE_QUERY_AFTER,
@@ -24,7 +25,6 @@ from ehr_strata.ingest.changes import (
     read_live_versions,
     window_start,
 )
-
 from support.ingest_fakes import FakeCdr
 
 pytestmark = pytest.mark.anyio

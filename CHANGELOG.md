@@ -241,3 +241,12 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- Ingestion worker and change detection in `ehr_strata.ingest`:
+  `read_changes` runs the ADR-0008 query over `VERSION` from `watermark -
+  overlap` with keyset paging, `read_live_versions` lists live compositions
+  for deletions, and `run_cycle` fetches, flattens, assigns, embeds and
+  upserts changed compositions, removes deleted ones and records of entries
+  that are gone, writes only what differs, and advances the watermark last.
+  A composition that fails is logged with its UID and retried; one the
+  flattener reads only in part is stored as far as it can be read. The
+  ADR-0008 amendment records the design (#23).
