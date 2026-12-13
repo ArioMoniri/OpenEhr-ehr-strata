@@ -13,8 +13,8 @@ ENV_FILE := $(if $(wildcard .env),--env-file .env)
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
-setup: ## Install the locked dependencies and every extra into .venv
-	uv sync --frozen --all-extras
+setup: ## Install the locked dependencies into .venv
+	uv sync --frozen
 
 lint: ## Lint, check formatting, check skip markers
 	uv run --frozen ruff check .
@@ -39,8 +39,11 @@ down: ## Stop the compose stack and remove its volumes
 test-int: ## Run integration and golden tests against the running stack
 	uv run --frozen $(ENV_FILE) pytest -m "integration or golden"
 
-licences: ## Check dependency licences against ADR-0010
-	uv run --frozen python scripts/check_licences.py
+# The check counts every declared extra as runtime and reports one that is not
+# installed, so it runs in an environment that has them all. `make setup`
+# installs none; with no extra declared `--all-extras` changes nothing.
+licences: ## Check dependency licences against ADR-0010, extras included
+	uv run --frozen --all-extras python scripts/check_licences.py
 
 verify-catalogue: ## Check the variant catalogue against its sources: CLINVAR=file GENCC=file
 	EHR_STRATA_CLINVAR_VARIANT_SUMMARY="$(CLINVAR)" EHR_STRATA_GENCC_SUBMISSIONS="$(GENCC)" \
