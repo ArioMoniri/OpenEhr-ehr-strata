@@ -319,6 +319,21 @@ class LinkSource(Protocol):
 # two ends and the source's configuration only, so edges with no end in
 # Tier 2 do not depend on Tier 2 records.
 
+class EntryRef(BaseModel, frozen=True):          # ADR-0012 amendment; the override key
+    versioned_object_id: UUID     # without ::system::version
+    entry_path: str
+    @classmethod
+    def of_record(cls, record: CanonicalRecord) -> EntryRef: ...
+
+class RelativeLink(BaseModel, frozen=True):      # ADR-0012 amendment; given at construction
+    link_id: str
+    proband_ehr_id: UUID
+    relative_ehr_id: UUID         # differs from proband_ehr_id
+    proband_entries: frozenset[EntryRef]   # non-empty: the proband's entries about this relative
+    relationship_terminology: str # guard: what those entries carry in PARTY_RELATED.relationship
+    relationship_code: str
+    disclosure_allowed: bool      # strict; only True opens the link
+
 class Embedder(Protocol):
     model_id: str
     dim: int

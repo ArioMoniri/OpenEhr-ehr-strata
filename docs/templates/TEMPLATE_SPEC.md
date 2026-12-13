@@ -550,7 +550,7 @@ cluster.
 
 | Path | RM type | Archetype | Template | Constraint |
 |---|---|---|---|---|
-| `/items[at0101]` | ELEMENT | 0..1 | 1..1 | Variant, DV_PARSABLE: the HGVS expression copied from the variant catalogue (never written by hand) |
+| `/items[at0101]` | ELEMENT | 0..1 | 1..1 | Variant, DV_PARSABLE: the catalogue row's `name` copied verbatim (ClinVar's label, not asserted to be strict HGVS; never written by hand). The `condition_to_variant` link source matches this value exactly (ADR-0012, amendment of 2026-12-13) |
 | `/items[at0045]` | CLUSTER | 0..* | 0..1 | Structured variant slot: `CLUSTER.genomic_substitution_variant.v1` |
 | `/items[at0102]` | CLUSTER | 0..* | 0..* | Variant identification slot (ClinVar accession through `CLUSTER.knowledge_base_reference.v1`, to be added with the catalogue issue) |
 | `/items[at0008]` | CLUSTER | 0..* | 0..1 | Transcript |
