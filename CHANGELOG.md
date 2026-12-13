@@ -258,3 +258,17 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- Structured filters for retrieval in `ehr_strata.retrieval.filters`:
+  `filtered_query` builds the `TierQuery` that carries a request's filters,
+  `check_filters` refuses a filter that compares a string containing NUL
+  (PostgreSQL text cannot hold it, so it could never match) with
+  `FilterValueError`, `compared_strings` lists the values a filter sends as
+  parameters and `matches_all` is the reference meaning of a tuple of
+  filters. The SQL stays the index store's own translation; tests on the
+  real database show that it selects exactly what the contract selects over
+  a grid of more than 3,000 filters (numbers as doubles, exact units
+  strings, inclusive `between`, `time_from` inclusive and `time_to`
+  exclusive, undated records), that hostile strings leave the statement
+  byte-identical and change nothing, and that a filtered search below Tier
+  2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
+  (#33).

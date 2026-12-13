@@ -502,7 +502,7 @@ async def _state(index: Index) -> tuple[str, list[tuple[str, int]]]:
         "SELECT n.nspname || '.' || c.relname AS name "
         "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname IN ('public', 'tier0', 'tier1', 'tier2') AND c.relkind = 'r' "
-        'ORDER BY (n.nspname || \'.\' || c.relname) COLLATE "C"'
+        "ORDER BY (n.nspname || '.' || c.relname) COLLATE \"C\""
     )
     counts = [
         (row["name"], int(await index.admin.fetchval(f"SELECT count(*) FROM {row['name']}")))
