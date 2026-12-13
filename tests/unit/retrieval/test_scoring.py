@@ -89,6 +89,7 @@ def test_primacy_refuses_a_dated_entry_without_an_anchor() -> None:
 
 def test_earliest_entry_time_ignores_undated_entries_and_clamps_to_as_of() -> None:
     assert earliest_entry_time([None, days_before(3), days_before(8)], AS_OF) == days_before(8)
+    assert earliest_entry_time([days_before(8), days_before(3)], AS_OF) == days_before(8)
     assert earliest_entry_time([None, None], AS_OF) is None
     assert earliest_entry_time([], AS_OF) is None
     assert earliest_entry_time([AS_OF + timedelta(days=4)], AS_OF) == AS_OF
