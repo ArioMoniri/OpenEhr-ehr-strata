@@ -231,7 +231,61 @@ def workflow_violations(text: str) -> list[str]:
         problems.append("the `uses:` lines and the parsed steps disagree")
     if re.search(r"-latest\b", "\n".join(_strip_comment(line) for line in text.splitlines())):
         problems.append("a floating `-latest` label")
+
+    runs = [
+        str(step["run"])
+        for job in workflow["jobs"].values()
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict) and "run" in step
+    ]
+    in_text = [
+        line for line in text.splitlines() if re.match(r"^\s*(-\s+)?run:", _strip_comment(line))
+    ]
+    if len(runs) != len(in_text):
+        problems.append("the `run:` lines and the parsed steps disagree")
+    problems.extend(
+        f"untrusted expression in `run:` ({expression}); pass the value through `env:`"
+        for command in runs
+        for expression in _untrusted_expressions(command)
+    )
     return problems
+
+
+# Contexts a `run:` line may expand inline: none of them can be set by whoever
+# opens a pull request, pushes a branch or writes a comment. Everything else
+# (`github.event.*`, `github.head_ref`, `github.ref_name`, `inputs`, `env`,
+# `steps`, `needs`, `vars`, the whole `github` object) reaches the shell only
+# through `env:`, where it is a value and not part of the script.
+TRUSTED_IN_RUN = re.compile(
+    r"^(matrix|runner|strategy)\.[A-Za-z0-9_.-]+$"
+    r"|^github\.(run_id|run_number|run_attempt|workflow|sha|event_name)$"
+)
+_EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+_CONTEXT_PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_*-]+)*")
+
+
+def _untrusted_expressions(command: str) -> list[str]:
+    """Return every ``${{ }}`` expression in ``command`` that is not trusted.
+
+    An expression is trusted only when each context it reads matches
+    ``TRUSTED_IN_RUN``. Index syntax (``github['event']``), a function call
+    and an expression that is never closed are untrusted, because they can
+    reach any context.
+    """
+    found = [match.group(0) for match in _EXPRESSION.finditer(command)]
+    if "${{" in _EXPRESSION.sub("", command):
+        found.append("an unclosed `${{`")
+    return [
+        expression
+        for expression in found
+        if expression.startswith("an unclosed")
+        or any(char in expression for char in "[('\"")
+        or not all(
+            TRUSTED_IN_RUN.match(path)
+            for path in _CONTEXT_PATH.findall(expression[3:-2])
+            if path not in {"true", "false", "null"}
+        )
+    ]
 
 
 def workflow_files(repo_root: Path) -> list[Path]:

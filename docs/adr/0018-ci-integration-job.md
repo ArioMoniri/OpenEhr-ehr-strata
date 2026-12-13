@@ -38,6 +38,21 @@ The mirror is only ever asked for a digest, never a tag, and Docker checks
 the content against the digest it asked for, so the mirror cannot substitute
 an image; trust is not widened. An image outside Docker Hub gets no fallback.
 `--mirror-first` reverses the order for a machine known to be rate limited.
+An image that `docker compose config --images` lists without a tag and a
+digest makes the script fail before anything is pulled.
+
+Every docker command the script runs has a time limit of 120 seconds
+(`COMMAND_TIMEOUT_SECONDS`); a command that reaches it is killed and counts as
+a failed attempt, so a pull that hangs is retried and then goes to the mirror
+instead of using up the job's 20 minutes. The number: in the 17 Integration
+runs on hosted runners up to 2026-12-13 (run 49111806829 to run 49119492951),
+a cold pull of the EHRbase image took between 2.2 and 5.4 seconds, and the
+slowest cold pull of any of the three images took 6.5 seconds (PostgreSQL 16,
+run 49111806829). 120 seconds is about twenty times the slowest of these, so
+a slow registry still finishes, while one hung command costs two minutes and
+not the whole job. The job's `timeout-minutes` remains the outer bound: if
+every command hung, the limit per command alone would not stop the job in
+time.
 
 ### Containerd image store on the runner
 The job turns on Docker's `containerd-snapshotter` feature
@@ -116,6 +131,18 @@ the runner image is the pin.
   the image does not resolve under the name `compose.yaml` uses.
 - **GitHub service containers.** Would not use the product's `compose.yaml`,
   which the acceptance criteria require.
+- **`docker/setup-docker-action`.** Its README (v5.7.0) describes it as an
+  action to "set up (download and install) Docker CE": it downloads a Docker
+  release on every run, by default from download.docker.com, or with
+  `type=image` from the Docker Hub repositories `moby/moby-bin` and
+  `dockereng/cli-bin`, which would add Docker Hub pulls to the job that this
+  ADR is trying to keep down. Its `daemon-config` input can turn on the
+  containerd image store, which is the one thing this job needs, and the
+  README itself says that on GitHub-hosted Linux runners "Docker is already up
+  and running, so it might not be necessary to use this action". The job
+  instead changes the configuration of the Docker the runner already has with
+  a standard-library script, which with the restart took under 6 seconds
+  (above), and adds no third-party action to pin.
 
 ## Consequences
 - The job does not depend on any account, secret or cache.
