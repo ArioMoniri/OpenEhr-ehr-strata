@@ -43,9 +43,11 @@ PostgreSQL text cannot hold the NUL character, and a string with a lone
 surrogate cannot be encoded as UTF-8 at all, so no stored value is either
 and a filter that compares one can never match. Sent to the database, such
 a value is an error, not an empty result; :func:`check_filters` refuses it
-before any query is built. The store itself does not check: a caller that
-builds a ``TierQuery`` without :func:`filtered_query` gets the database's
-error.
+before any query is built. The index store makes the same check with this
+module's field list (it calls :func:`check_filters`), so a caller that builds
+a ``TierQuery`` without :func:`filtered_query` gets the same
+``FilterValueError`` from the store, never the database's error (issue 94,
+ADR-0017).
 """
 
 from __future__ import annotations
