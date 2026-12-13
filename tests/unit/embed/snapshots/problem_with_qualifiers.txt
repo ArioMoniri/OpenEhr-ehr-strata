@@ -1,0 +1,1 @@
+Problem/Diagnosis; 2026-11-30; SNOMED-CT:44054006; Problem/Diagnosis name: Synthetic chronic condition; Comment: synthetic record, not a real patient

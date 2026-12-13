@@ -145,6 +145,13 @@ Summary:
   An entry matched by a Tier 2 rule is in Tier 2 only; the Tier 0, Tier 1 and
   unknown-archetype rules do not apply to it (I4, ADR-0016). Loading a rule
   file checks this from the form of its rules.
+- A clinician override pins one entry to a set of tiers, replacing what the
+  rules give, and is recorded with author, time and reason. Overrides are
+  keyed on versioned object ID and entry path, so they hold for every
+  version of the composition and survive a rebuild. They are kept in a YAML
+  file under version control (`tiers.overrides_file`), never only in the
+  index. An override may put a record in Tier 2 alone, never take one out
+  (ADR-0019). An override is a filing decision, not clinical advice.
 - Known archetypes are the entry archetypes listed under `known_archetypes`
   in the rule file, and no others. Unknown archetype: Tier 0 if recent,
   otherwise unassigned and reported.
@@ -253,8 +260,28 @@ class TierAssignment(BaseModel, frozen=True):
     as_of: datetime
     override: OverrideRef | None
 
+class Override(BaseModel, frozen=True):          # ADR-0019; one entry of the override file
+    override_id: str
+    versioned_object_id: UUID     # without ::system::version; with entry_path, the key
+    entry_path: str               # positional; see archetype_id
+    archetype_id: str | None      # optional guard: refused if the entry's archetype differs
+    tiers: frozenset[Tier]        # replaces the rules' tiers; tier 2 only alone
+    band: Band | None             # set if and only if 0 is in tiers
+    author: str
+    time: datetime
+    reason: str
+
+class OverrideSet:                                # ADR-0019; immutable, one override per key
+    def get(self, record: CanonicalRecord) -> Override | None: ...
+
 def assign(record: CanonicalRecord, rules: RuleSet, as_of: datetime,
            overrides: OverrideSet = EMPTY) -> TierAssignment: ...   # pure
+
+# With an override for the record's entry, its tiers and band replace the
+# rules'; rules_fired still names the rules that fired, and override carries
+# its OverrideRef. An override never takes a record out of Tier 2: assign
+# raises OverrideConflictError instead; a failed archetype guard raises
+# OverrideMismatchError (ADR-0019).
 
 # Every rule that assigns tier 0 states a band. When several fire for a record:
 # "current" if any says "current", otherwise "past"; None with no tier 0 rule.
@@ -460,7 +487,8 @@ applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
 One file, `config/strata.yaml`, overridable by environment variables. Secrets
 only through the environment. Key settings: EHRbase URL, index DSNs per role,
 embedding backend and model, `index.merge_tier2`,
-`openehr.item_tags_enabled`, token-to-scope map. The recent and episode
+`openehr.item_tags_enabled`, `tiers.overrides_file` (the clinician override
+file, ADR-0019; none by default), token-to-scope map. The recent and episode
 windows of Tier 0 are not configuration: they are `settings` of the rule file
 (section 6), so that a tier assignment depends on the rule file alone.
 

@@ -1,0 +1,1 @@
+Medication order; 2026-11-28; Synthetic medicine A; Dose 500 mg; Route: Oral; Dose direction: one tablet twice daily

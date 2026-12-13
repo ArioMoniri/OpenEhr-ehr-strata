@@ -103,6 +103,52 @@ Keep a Changelog; the project has not made a release yet.
   (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
   pulls every image by digest from Docker Hub, three attempts, then from
   `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
+- `ehr_strata.index.store.PostgresIndexStore`, the asyncpg implementation of
+  `IndexStore` on the index schema: upserts in place with `INSERT ... ON
+  CONFLICT DO UPDATE`, one row per tier, edges touching Tier 2 in
+  `tier2.edges`, structured filters translated to parameterised SQL with
+  magnitudes compared as double precision, the Tier 0 band as a literal so
+  the partial HNSW index applies, and an order-independent fingerprint
+  streamed from one snapshot. The Tier 2 scope is read from the database
+  role's privileges, and a refusal by the database is raised as
+  `TierAccessError`. Outside the protocol it adds `meta`, `update_meta`,
+  `get_record` and `iter_records` for ingestion, retier and provenance. It
+  passes the conformance suite in `tests/support`, run as real login roles
+  in `strata_writer`, `strata_reader` and `strata_reader_t2`. Lexical
+  queries are words joined with AND, never operators, and query and text
+  are split into `[a-z0-9]+` as the reference store splits them. ADR-0017
+  is amended with what still differs (#22).
+- `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
+  `HashingEmbedder` (`hashing-v1-256`) and `get_embedder`; the `Embedder`
+  Protocol in `ehr_strata.contracts` with one contract suite for every
+  backend. The serialised text leaves out `contained_archetypes`, like the
+  other structural identifiers: the rules read them exactly, and as text they
+  would only add tokens shared by every entry of the same shape (ADR-0006,
+  "Serialised text"). New `model` test marker and `make test-model`; `make
+  licences` checks an environment with every declared extra. The
+  `Model2VecEmbedder` for `minishlab/potion-base-8M` at a pinned commit is in
+  the code but inactive: its libraries are not declared, because `tqdm` is
+  `MPL-2.0 AND MIT` and `numpy` names `0BSD`, `Zlib` and `CC0-1.0`, which
+  ADR-0010 does not allow as it stands. Without them the registry refuses the
+  backend and the model tests skip. What enabling it needs is under "Pending
+  decision" in ADR-0006 (refs #21).
+- Clinician overrides (`ehr_strata.tiers.overrides`): an override pins one
+  entry, keyed on the composition's versioned object ID and the entry path,
+  to a set of tiers, with author, time and reason. `assign` applies it last:
+  its tiers and band replace the rules', `rules_fired` still names the rules
+  that fired, and `override` carries the `OverrideRef`. Overrides are read
+  from a YAML file under version control with `load_overrides` (safe loading,
+  duplicate keys refused, every problem reported with the entry it is in);
+  two overrides for the same entry are refused. An override that pins tier 2
+  pins it alone, and an override never takes a record out of Tier 2
+  (`OverrideConflictError`). An optional `archetype_id` guard refuses an
+  override whose path now holds another kind of entry
+  (`OverrideMismatchError`). Times must be ISO 8601 with an offset (numbers
+  are refused) and IDs canonical UUIDs. The rule and override loaders share
+  `ehr_strata.tiers._yaml`, which now also refuses a file whose aliases
+  expand to more than 100,000 values, quickly; before, such a file hung both
+  loaders. Decisions, including why ITEM_TAG is deferred, are in ADR-0019;
+  SPEC sections 6, 7 and 9 updated (#18).
 - `strata` command line with `strata templates upload` (standard-library
   `argparse`, no new dependency): uploads every OPT in
   `third_party/ckm/templates/` to EHRbase, idempotently; a template already
