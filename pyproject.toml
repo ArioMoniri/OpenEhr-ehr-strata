@@ -23,6 +23,7 @@ classifiers = [
 # Every version is an exact pin (CLAUDE.md rule 8); tests/unit/test_packaging.py
 # fails on anything else.
 dependencies = [
+    "jsonschema==4.26.0",
     "pydantic==2.14.4",
 ]
 

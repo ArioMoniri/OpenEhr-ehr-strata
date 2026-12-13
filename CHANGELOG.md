@@ -16,6 +16,15 @@ Keep a Changelog; the project has not made a release yet.
   a README (#1).
 - `scripts/check_skips.py`, run by `make lint`: fails on a `skip`, `skipif` or
   `xfail` whose reason does not name an issue (#1).
+- GitHub Actions workflow running lint, type check, unit tests on Python 3.12
+  to 3.14 and the licence check on every pull request and push to `main`;
+  `scripts/check_licences.py` and `config/licence_allowlist.toml` behind
+  `make licences`, enforcing ADR-0010 on the installed dependencies (#2).
+- Contracts of SPEC section 7 for records and tiers in `ehr_strata.contracts`:
+  `Provenance`, `Coded`, `Quantity`, `RmLink`, `CanonicalRecord`, `OverrideRef`
+  and `TierAssignment`, plus the JSON Schema of the tier rule file
+  (`rules/tier_model.schema.json`), `validate_rule_document` and
+  `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
 - Variant catalogue: 43 variant definitions selected from ClinVar by
   `config/variant_selection.toml`, with the mode of inheritance joined from
   GenCC, a typed loader (`ehr_strata.data.variants.load_catalogue`), the build
