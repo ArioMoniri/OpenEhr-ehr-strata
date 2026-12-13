@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import httpx2
 import pytest
+
 from ehr_strata.openehr import (
     AuthError,
     CompositionDeletedError,

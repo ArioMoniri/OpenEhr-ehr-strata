@@ -7,6 +7,7 @@ from uuid import UUID
 
 import pydantic
 import pytest
+
 from ehr_strata.openehr import (
     AqlColumn,
     AqlResult,
