@@ -498,6 +498,119 @@ async def test_a_new_composition_partly_written_and_refused_is_withdrawn_and_ret
     assert await rebuilt.fingerprint() == await store.fingerprint()
 
 
+async def test_a_crash_after_a_withdraw_outside_the_window_does_not_forget_the_composition(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    # X is indexed at v1; v2 is live but committed before the window start.
+    x = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    x2 = cdr.update(x, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    store.set_watermark(T0 + timedelta(days=30))
+    # Y is in the window and is written after X fails.
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(days=30))
+    cdr.failing.add(x2)
+    store.fail_upsert_after = 1
+
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(cdr, store, rules, embedder)
+    # X was withdrawn; the watermark that brings it back was written first.
+    assert store.records_of(EHR) == {}
+    assert (await store.meta()).ingestion_watermark == T0 + timedelta(minutes=1)
+
+    cdr.failing.clear()
+    for _ in range(3):
+        await cycle(cdr, store, rules, embedder)
+    assert len(store.records_of(EHR)) == 8
+    rebuilt = new_store(embedder)
+    await cycle(cdr, rebuilt, rules, embedder)
+    assert await rebuilt.fingerprint() == await store.fingerprint()
+
+
+async def test_a_failed_fetch_of_a_complete_unchanged_composition_does_not_withdraw_it(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    a = cdr.commit(EHR, encounter(), T0)
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    await cycle(cdr, store, rules, embedder)
+    before = store.records_of(EHR)
+    cdr.failing.add(a)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    # Every stored record is at the live version and the composition was
+    # completed before the watermark: nothing about it is unknown.
+    assert [f.composition_uid for f in report.failed] == [a]
+    assert store.records_of(EHR) == before
+    assert report.records_removed == 0
+    # Still retried: the watermark is held at its commit time.
+    assert report.watermark_after == T0
+
+    cdr.failing.clear()
+    counting = CountingEmbedder(embedder)
+    done = await cycle(cdr, store, rules, counting)
+    assert done.failed == ()
+    assert done.records_written == 0
+    assert counting.texts == 0
+    assert done.watermark_after == T0 + timedelta(seconds=1)
+
+
+async def test_a_composition_written_in_part_before_a_crash_is_withdrawn_when_it_fails(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(OTHER_EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    # X becomes visible late, with a commit time behind the watermark, and the
+    # cycle that reads it crashes after two of its nine records.
+    x = cdr.commit(EHR, encounter(), T0 - timedelta(minutes=1))
+    store.fail_upsert_after = 3
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(cdr, store, rules, embedder)
+    assert len(store.records_of(EHR)) == 2
+    # Every stored record is at the live version, yet the set is not complete.
+    cdr.failing.add(x)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert [f.composition_uid for f in report.failed] == [x]
+    assert store.records_of(EHR) == {}
+    cdr.failing.clear()
+    await cycle(cdr, store, rules, embedder)
+    assert len(store.records_of(EHR)) == 9
+
+
+async def test_a_failed_fetch_withdraws_a_composition_whose_stored_tiers_are_out_of_date(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    a = cdr.commit(EHR, encounter(), T0)
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    await cycle(cdr, store, rules, embedder)
+    (admin,) = [
+        s for s in store.records_of(EHR).values() if s.record.provenance.archetype_node_id == ADMIN
+    ]
+    # An override now puts an entry in Tier 2 alone; the stored Tier 0 copy
+    # must not stay readable while the composition cannot be read.
+    overrides = OverrideSet(
+        (
+            Override(
+                override_id="synthetic-2",
+                versioned_object_id=UUID(a.split("::")[0]),
+                entry_path=admin.record.provenance.entry_path,
+                tiers=frozenset({2}),
+                author="synthetic-clinician",
+                time=T0,
+                reason="SYNTHETIC test of a move to Tier 2",
+            ),
+        )
+    )
+    cdr.failing.add(a)
+
+    report = await cycle(cdr, store, rules, embedder, overrides=overrides)
+
+    assert [f.composition_uid for f in report.failed] == [a]
+    assert store.without_tier2_records(EHR) == {}
+    assert store.records_of(EHR) == {}
+
+
 async def test_a_failed_refresh_outside_the_window_moves_the_watermark_back_to_retry_it(
     cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
 ) -> None:

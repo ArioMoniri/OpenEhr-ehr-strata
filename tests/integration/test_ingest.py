@@ -30,7 +30,6 @@ whole server, which other test modules fill.
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import copy
 import logging
@@ -450,62 +449,50 @@ async def test_the_change_query_reads_every_version_of_a_contribution_once(
     assert len(set(keys)) == len(keys)
 
 
-async def test_a_long_contribution_that_becomes_visible_behind_the_watermark_is_not_lost(
+async def test_a_contribution_that_becomes_visible_behind_the_watermark_is_found_in_the_overlap(
     client: OpenEhrClient,
     example: dict[str, Any],
+    ehr: Ehr,
     make_index: Callable[[], Awaitable[IndexDatabase]],
     rules: RuleSet,
     embedder: Embedder,
 ) -> None:
-    # EHRbase stamps a commit with the time its request started (ADR-0008).
-    # While a contribution of 400 compositions is being written, single
-    # compositions are committed and a cycle runs after each. The scenario is
-    # a cycle that moved the watermark past the contribution's commit time
-    # while none of it was visible. Which cycle that is depends on timing, so
-    # every cycle is recorded and the attempt is repeated, a bounded number of
-    # times, until the scenario happened; no sleep orders the requests.
-    for _ in range(3):
-        index = await make_index()
-        store = await index.open()
-        try:
-            await start_here(store)
-            bulk_ehr, single_ehr = await client.create_ehr(), await client.create_ehr()
-            many = [composition(example, [("Bulk", marker(f"b{n}"))]) for n in range(400)]
-            bulk = asyncio.create_task(
-                client.create_contribution(bulk_ehr.ehr_id, contribution(many))
-            )
-            observed: list[tuple[datetime | None, int]] = []
-            for n in range(200):
-                if bulk.done():
-                    break
-                await client.create_composition(
-                    single_ehr.ehr_id, composition(example, [("Single", marker(f"s{n}"))])
-                )
-                report = await cycle(client, store, rules, embedder)
-                observed.append(
-                    (report.watermark_after, len(await records_of(store, bulk_ehr.ehr_id)))
-                )
-            finished = await bulk
-            (first, *_) = await client.get_revision_history(
-                bulk_ehr.ehr_id, finished.version_uids[0].split("::")[0]
-            )
-            happened = any(
-                watermark is not None and watermark > first.time_committed and seen == 0
-                for watermark, seen in observed
-            )
-            if not happened:
-                continue
-
-            await cycle(client, store, rules, embedder)
-
-            assert len(await records_of(store, bulk_ehr.ehr_id)) == 400
-            return
-        finally:
-            await store.close()
-    pytest.fail(
-        "in three attempts no cycle passed the commit time of the running contribution "
-        "while it was invisible; the scenario of ADR-0008 could not be set up"
+    # EHRbase stamps a commit with the time its request started (ADR-0008):
+    # while a long contribution is written, a cycle can see a later commit and
+    # move the watermark past the contribution's commit time before any of it
+    # is visible. That race was observed (ADR-0008, first amendment); it is not
+    # reproduced here, because whether it forms depends on how long a cycle
+    # takes. The state it leaves is set up directly instead: the contribution
+    # is committed, and the watermark is put behind it by less than the overlap.
+    many = [composition(example, [("Bulk", marker(f"b{n}"))]) for n in range(400)]
+    finished = await client.create_contribution(ehr.ehr_id, contribution(many))
+    (first, *_) = await client.get_revision_history(
+        ehr.ehr_id, finished.version_uids[0].split("::")[0]
     )
+    committed = first.time_committed
+
+    within = await make_index()
+    store = await within.open()
+    try:
+        await store.update_meta(ingestion_watermark=committed + OVERLAP - timedelta(seconds=1))
+        report = await cycle(client, store, rules, embedder)
+        assert report.window_start <= committed
+        assert len(await records_of(store, ehr.ehr_id)) == 400
+    finally:
+        await store.close()
+
+    # The known limit: a write request longer than the overlap is missed, and
+    # only a rebuild finds it (reconciliation does not add what the index
+    # never held). The overlap must stay longer than the longest write.
+    beyond = await make_index()
+    store = await beyond.open()
+    try:
+        await store.update_meta(ingestion_watermark=committed + OVERLAP + timedelta(seconds=1))
+        report = await cycle(client, store, rules, embedder)
+        assert report.window_start > committed
+        assert await records_of(store, ehr.ehr_id) == {}
+    finally:
+        await store.close()
 
 
 # --- Criterion 3 --------------------------------------------------------------------------
