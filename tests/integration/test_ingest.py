@@ -659,6 +659,61 @@ async def test_a_failed_new_version_withdraws_every_record_of_the_composition(
         await reader.close()
 
 
+@pytest.mark.parametrize("crash_at", [1, 2])
+async def test_a_crash_during_an_update_that_moves_an_entry_to_tier_2_never_exposes_it(
+    client: OpenEhrClient,
+    example: dict[str, Any],
+    ehr: Ehr,
+    index: IndexDatabase,
+    store: PostgresIndexStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    monkeypatch: pytest.MonkeyPatch,
+    crash_at: int,
+) -> None:
+    # Rule 6 across a crash: version 1 has "Self" and "Mother" in Tier 0,
+    # version 2 changes both and makes "Mother" about the mother (Tier 2). The
+    # store fails with a connection error (not a refusal) at an upsert of the
+    # update; whatever was written by then, a reader without the Tier 2 scope
+    # must not see a copy of "Mother".
+    await start_here(store)
+    first = await client.create_composition(
+        ehr.ehr_id, composition(example, [("Self", marker("s1")), ("Mother", marker("m1"))])
+    )
+    await cycle(client, store, rules, embedder)
+    changed = composition(example, [("Self", marker("s2")), ("Mother", marker("m2"))])
+    relative(changed["content"][1])
+    second = await client.update_composition(ehr.ehr_id, first.uid, changed)
+
+    upsert = store.upsert
+    calls = 0
+
+    async def failing_upsert(*args: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == crash_at:
+            raise ConnectionError("simulated loss of the index database")
+        await upsert(*args)
+
+    monkeypatch.setattr(store, "upsert", failing_upsert)
+    with pytest.raises(ConnectionError):
+        await cycle(client, store, rules, embedder)
+    monkeypatch.undo()
+
+    reader = await index.open(index.reader_dsn)
+    try:
+        visible = {s.record.name async for s in reader.iter_records(ehr_id=ehr.ehr_id)}
+        assert "Mother" not in visible
+        await cycle(client, store, rules, embedder)
+        visible = {s.record.name async for s in reader.iter_records(ehr_id=ehr.ehr_id)}
+        assert visible == {"Self"}
+    finally:
+        await reader.close()
+    stored = await records_of(store, ehr.ehr_id)
+    assert names(stored) == {"Self": frozenset({0}), "Mother": frozenset({2})}
+    assert {s.record.provenance.composition_uid for s in stored.values()} == {second.uid}
+
+
 # --- Rule 1: rebuild ----------------------------------------------------------------------
 
 

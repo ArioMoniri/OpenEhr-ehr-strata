@@ -908,3 +908,115 @@ async def test_nothing_from_the_content_is_logged(
     for record in caplog.records:
         assert "SYNTHETIC" not in record.getMessage()
         assert str(EHR) not in record.getMessage()
+
+
+def narrowing_update(composition: dict[str, Any]) -> dict[str, Any]:
+    """A next version that changes every entry, moves ACTION to Tier 2 and drops ADMIN."""
+    changed = without(composition, ADMIN)
+    for i, entry in enumerate(changed["content"]):
+        entry["name"]["value"] = f"SYNTHETIC renamed {i}"
+        if entry["archetype_node_id"] == ACTION:
+            entry["subject"] = {"_type": "PARTY_RELATED", "name": "SYNTHETIC relative"}
+    return changed
+
+
+# Eight records written and three removed (ADMIN, and two problem diagnoses
+# whose entry paths move up when ADMIN goes), each one upsert.
+NARROWING_WRITES = 11
+
+
+@pytest.mark.parametrize("crash_at", range(1, NARROWING_WRITES + 1))
+async def test_a_crash_at_any_write_of_a_narrowing_update_exposes_no_record_beyond_its_tiers(
+    rules: RuleSet, embedder: Embedder, crash_at: int
+) -> None:
+    # What the new version assigns, from a run without a crash.
+    probe_cdr, probe = FakeCdr(), new_store(embedder)
+    body = encounter()
+    first = probe_cdr.commit(EHR, body, T0)
+    await cycle(probe_cdr, probe, rules, embedder)
+    (action,) = [
+        s for s in probe.records_of(EHR).values() if s.record.provenance.archetype_node_id == ACTION
+    ]
+    assert 2 not in action.tiers
+    probe_cdr.update(first, narrowing_update(body), T0 + timedelta(minutes=1))
+    report = await cycle(probe_cdr, probe, rules, embedder)
+    assert (report.records_written, report.records_removed) == (8, 3)
+    allowed = {rid: s.tiers for rid, s in probe.records_of(EHR).items()}
+    assert 2 in allowed[action.record.record_id]
+
+    cdr, store = FakeCdr(), new_store(embedder)
+    first = cdr.commit(EHR, body, T0)
+    await cycle(cdr, store, rules, embedder)
+    cdr.update(first, narrowing_update(body), T0 + timedelta(minutes=1))
+    store.fail_upsert_after = crash_at
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(cdr, store, rules, embedder)
+
+    for record_id, stored in store.records_of(EHR).items():
+        assert stored.tiers <= allowed.get(record_id, frozenset()), (record_id, stored.tiers)
+    await cycle(cdr, store, rules, embedder)
+    assert await store.fingerprint() == await probe.fingerprint()
+
+
+async def test_a_refresh_from_outside_the_window_leaves_the_newest_watermark_in_meta(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    later = T0 + timedelta(days=2)
+    store.set_watermark(later)
+    cdr.commit(OTHER_EHR, encounter(), later)
+    # Version 2 was committed long before the window start; the index holds
+    # version 1, so it is read, and meta goes back to its commit time first.
+    cdr.update(first, renamed(encounter(), ACTION, "SYNTHETIC renamed"), T0 + timedelta(minutes=1))
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert report.failed == ()
+    assert report.records_written >= 1
+    assert report.watermark_after == later
+    assert (await store.meta()).ingestion_watermark == later
+
+
+async def test_a_failed_fetch_after_an_interrupted_first_cycle_withdraws_what_was_written(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    x = cdr.commit(EHR, encounter(), T0)
+    store.fail_upsert_after = 3
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(cdr, store, rules, embedder)
+    assert (await store.meta()).ingestion_watermark is None
+    assert len(store.records_of(EHR)) == 2
+    cdr.failing.add(x)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert [f.composition_uid for f in report.failed] == [x]
+    assert store.records_of(EHR) == {}
+    assert report.watermark_after == T0
+
+
+async def test_a_failed_fetch_withdraws_when_the_stored_records_cannot_be_assigned_again(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = cdr.commit(EHR, encounter(), T0)
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    await cycle(cdr, store, rules, embedder)
+    cdr.failing.add(a)
+
+    def refuse(record: Any, *args: Any, **kwargs: Any) -> TierAssignment:
+        # The fetch of ``a`` fails, so assign sees its records only in the
+        # check of what is stored.
+        if record.provenance.ehr_id == EHR:
+            raise ValueError("cannot assign")
+        return assign(record, *args, **kwargs)
+
+    monkeypatch.setattr(worker_module, "assign", refuse)
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert [f.composition_uid for f in report.failed] == [a]
+    assert store.records_of(EHR) == {}
