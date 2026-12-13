@@ -209,7 +209,6 @@ def test_the_result_is_a_valid_assignment_that_round_trips() -> None:
         ({"author": "   "}, "author"),
         ({"reason": ""}, "reason"),
         ({"reason": "\n\t"}, "reason"),
-        ({"override_id": ""}, "override_id"),
         ({"time": datetime(2026, 11, 30, 14, 0)}, "timezone-aware"),
         ({"time": "2026-11-30T14:00:00"}, "timezone-aware"),
         ({"time": "2026-11-30"}, "timezone-aware"),
@@ -224,6 +223,12 @@ def test_a_malformed_override_is_rejected(changes: dict[str, Any], fragment: str
     (problem,) = problems_of(document(entry(**changes)))
     assert problem.startswith("overrides[0] (OVR-0001)")
     assert fragment in problem
+
+
+@pytest.mark.parametrize("override_id", ["", "  "])
+def test_an_entry_without_a_usable_id_is_named_by_its_index(override_id: str) -> None:
+    (problem,) = problems_of(document(entry(override_id=override_id)))
+    assert problem.startswith("overrides[0] (?): override_id")
 
 
 @pytest.mark.parametrize("missing", ["override_id", "author", "time", "reason", "tiers"])

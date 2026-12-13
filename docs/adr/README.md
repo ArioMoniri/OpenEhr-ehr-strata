@@ -26,3 +26,4 @@ by the issue that pins the version.
 | 0016 | Rule predicate semantics, qualifier keys for the flattener, v0.1 rule file decisions, `pyyaml` 6.0.4 | Accepted 2026-12-13 |
 | 0017 | Index store contract and schema: `TierQuery`, `Hit`, `EdgeHit`, filter semantics, one model per index, the record in every row, Tier 2 edges, checked group roles | Proposed |
 | 0018 | CI integration job: image pulls without an account (Docker Hub, then `mirror.gcr.io` by digest), containerd image store on the runner, no image cache, `actions/upload-artifact` v7.0.2 | Proposed |
+| 0019 | Clinician overrides: a YAML file under version control, keyed on versioned object ID and entry path, duplicates refused, never out of Tier 2; ITEM_TAG deferred | Proposed |

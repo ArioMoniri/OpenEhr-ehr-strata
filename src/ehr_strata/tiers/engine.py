@@ -12,6 +12,9 @@ at-code: this module contains none. ``resolved`` reads one qualifier key,
 ``resolution_date``, because the rule vocabulary has no way to say "the
 qualifier is present".
 
+Clinician overrides are applied last, by ``apply_override`` of
+``ehr_strata.tiers.overrides`` (ADR-0019).
+
 Building a rule set makes two checks beyond the form of the document
 (ADR-0016, amendment of 2026-12-13): every archetype pattern a rule names is
 covered by ``known_archetypes`` or named by a Tier 2 rule, and no rule outside
@@ -35,6 +38,7 @@ from ehr_strata.contracts.tiers import (
     combine_bands,
     validate_rule_document,
 )
+from ehr_strata.tiers.overrides import EMPTY, OverrideSet, apply_override
 
 # Qualifier key the flattener emits for the resolution date (ADR-0016).
 QUALIFIER_RESOLUTION_DATE = "resolution_date"
@@ -506,23 +510,6 @@ def _holds(condition: Condition, record: CanonicalRecord, rules: RuleSet, as_of:
             assert_never(condition)
 
 
-# --- Overrides (placeholder) --------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class OverrideSet:
-    """Clinician overrides to apply after the rules. Not implemented yet.
-
-    Issue 18 gives this type its content and makes ``assign`` apply it. Until
-    then it is empty, and ``assign`` accepts it only so that its signature is
-    already the one of SPEC section 7.
-    """
-
-
-EMPTY = OverrideSet()
-"""The override set with no overrides."""
-
-
 def assign(
     record: CanonicalRecord,
     rules: RuleSet,
@@ -542,20 +529,27 @@ def assign(
     The outcome does not depend on the order of the rules, only the order of
     ``rules_fired`` does.
 
+    Overrides are applied last (ADR-0019). When ``overrides`` has one for the
+    record's entry, its tiers and band replace those of the rules and
+    ``override`` names who made it, when and why; ``rules_fired`` still lists
+    the rules that fired, so what the rules would have said stays visible.
+
     Args:
         record: the canonical record of one ENTRY.
         rules: a rule set from :func:`ehr_strata.tiers.load_rules`.
         as_of: the reference instant recency is measured against (ADR-0013).
             Must be timezone-aware.
-        overrides: ignored until issue 18; ``override`` in the result is
-            always ``None``.
+        overrides: clinician overrides, from
+            :func:`ehr_strata.tiers.load_overrides`; none by default.
 
     Raises:
         ValueError: if ``as_of`` has no UTC offset.
+        OverrideConflictError: if the rules put the record in Tier 2 and its
+            override would take it out (a ``ValueError``).
     """
     ensure_aware(as_of)
     fired = [rule for rule in rules.rules if _holds(rule.when, record, rules, as_of)]
-    return TierAssignment(
+    result = TierAssignment(
         record_id=record.record_id,
         tiers=frozenset(tier for rule in fired for tier in rule.tiers),
         band=combine_bands(rule.band for rule in fired if rule.band is not None),
@@ -564,3 +558,5 @@ def assign(
         as_of=as_of,
         override=None,
     )
+    override = overrides.get(record)
+    return result if override is None else apply_override(result, override)

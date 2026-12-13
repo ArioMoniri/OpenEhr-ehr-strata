@@ -103,3 +103,14 @@ Keep a Changelog; the project has not made a release yet.
   (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
   pulls every image by digest from Docker Hub, three attempts, then from
   `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
+- Clinician overrides (`ehr_strata.tiers.overrides`): an override pins one
+  entry, keyed on the composition's versioned object ID and the entry path,
+  to a set of tiers, with author, time and reason. `assign` applies it last:
+  its tiers and band replace the rules', `rules_fired` still names the rules
+  that fired, and `override` carries the `OverrideRef`. Overrides are read
+  from a YAML file under version control with `load_overrides` (safe loading,
+  duplicate keys refused, every problem reported with the entry it is in);
+  two overrides for the same entry are refused. An override that pins tier 2
+  pins it alone, and an override never takes a record out of Tier 2
+  (`OverrideConflictError`). Decisions, including why ITEM_TAG is deferred,
+  are in ADR-0019; SPEC sections 6, 7 and 9 updated (#18).
