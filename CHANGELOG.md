@@ -159,6 +159,16 @@ Keep a Changelog; the project has not made a release yet.
   not depend on Tier 2 records unless an end is in Tier 2. The conformance
   suite `tests/support/link_source_suite.py` checks this for issues 28 to 30.
   Decisions are in ADR-0020; SPEC section 7 updated (#27).
+- Retrieval contract `ehr_strata.contracts.retrieval`: `TimeWeighting`,
+  `RetrievalRequest`, `ContextItem`, `LayeredContext` and the async
+  `Retriever` Protocol of SPEC section 7, with `Scope`, `IndexVersion`,
+  `EhrAccessError` and `plan_tiers`; filters, edges, provenance and tiers are
+  the other contracts' own types. An item cannot be built without
+  provenance, carries the edges that reached it, and a result names every
+  tier as searched, withheld or not requested, with no count for a withheld
+  tier. The conformance suite `tests/support/retriever_suite.py`, run against
+  a tiered and a flat fake, checks every retriever of issues 35 to 37.
+  Decisions are in ADR-0021; SPEC section 7 updated (#32).
 - `strata` command line with `strata templates upload` (standard-library
   `argparse`, no new dependency): uploads every OPT in
   `third_party/ckm/templates/` to EHRbase, idempotently; a template already
