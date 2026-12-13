@@ -883,6 +883,15 @@ def test_an_item_changed_with_model_copy_is_validated_again_in_a_result() -> Non
         LayeredContext(**context_kwargs(tier0=(banded,)))
 
 
+def test_a_result_changed_with_model_copy_is_refused_when_validated_again() -> None:
+    # A result is validated again, field by field, when it is validated as an instance.
+    ctx = LayeredContext(**context_kwargs())
+    assert LayeredContext.model_validate(ctx) == ctx
+    naive = ctx.model_copy(update={"as_of": datetime(2026, 12, 1)})
+    with pytest.raises(ValidationError, match="timezone-aware"):
+        LayeredContext.model_validate(naive)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -1221,13 +1230,30 @@ def tier2_links(retriever: FakeTieredRetriever, record: CanonicalRecord) -> int:
     )
 
 
+def other_ehr_links(retriever: FakeTieredRetriever, record: CanonicalRecord) -> int:
+    ehr = record.provenance.ehr_id
+    return sum(
+        e.src_record_id == record.record_id
+        and retriever.corpus.record(e.dst_record_id).provenance.ehr_id != ehr
+        for e in retriever.corpus.edges
+    )
+
+
 Trigger = Callable[[RetrievalRequest, Scope], bool]
+Links = Callable[[FakeTieredRetriever, CanonicalRecord], int]
 
 
 def leaks_when(
-    trigger: Trigger, name: str, base: type[FakeTieredRetriever] = FakeTieredRetriever
+    trigger: Trigger,
+    name: str,
+    base: type[FakeTieredRetriever] = FakeTieredRetriever,
+    links: Links = tier2_links,
 ) -> type[FakeTieredRetriever]:
-    """A retriever that adds 0.5 per Tier 2 link to its scores, only when ``trigger`` holds."""
+    """A retriever that adds 0.5 per link of ``links`` to its scores when ``trigger`` holds.
+
+    The links counted are those to Tier 2 records, or with ``other_ehr_links``
+    those to records of other EHRs.
+    """
 
     class Leaks(base):  # type: ignore[valid-type,misc]
         async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
@@ -1237,7 +1263,7 @@ def leaks_when(
         def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
             base_score = super().score(req, record)
             if base_score and self._leak:
-                return base_score + 0.5 * tier2_links(self, record)
+                return base_score + 0.5 * links(self, record)
             return base_score
 
     Leaks.__name__ = name
@@ -1256,6 +1282,30 @@ LeaksUnderAnotherHalfLife = leaks_when(
 )
 AqlLeaksWithoutRecency = leaks_when(
     lambda req, scope: req.time.recency == 0, "AqlLeaksWithoutRecency", FakeFlatAqlRetriever
+)
+LeaksUnderSeveralEhrs = leaks_when(
+    lambda req, scope: 2 not in scope.tiers and len(scope.ehr_ids) > 1, "LeaksUnderSeveralEhrs"
+)
+OtherEhrsLeakWithoutTier2 = leaks_when(
+    lambda req, scope: 2 not in scope.tiers,
+    "OtherEhrsLeakWithoutTier2",
+    links=other_ehr_links,
+)
+OtherEhrsLeakWithTier2 = leaks_when(
+    lambda req, scope: 2 in scope.tiers, "OtherEhrsLeakWithTier2", links=other_ehr_links
+)
+OtherEhrsLeakUnderASmallK = leaks_when(
+    lambda req, scope: req.k_per_tier < 10, "OtherEhrsLeakUnderASmallK", links=other_ehr_links
+)
+OtherEhrsLeakUnderTheOwnEhrAlone = leaks_when(
+    lambda req, scope: scope.ehr_ids == {req.ehr_id},
+    "OtherEhrsLeakUnderTheOwnEhrAlone",
+    links=other_ehr_links,
+)
+OtherEhrsLeakUnderTheOwnEhrWithoutTier2 = leaks_when(
+    lambda req, scope: 2 not in scope.tiers and scope.ehr_ids == {req.ehr_id},
+    "OtherEhrsLeakUnderTheOwnEhrWithoutTier2",
+    links=other_ehr_links,
 )
 
 
@@ -1557,7 +1607,43 @@ BROKEN: list[tuple[type[FakeTieredRetriever], Mode, Check, str]] = [
         check_withheld_tier2_reveals_nothing,
         r"\+recency 0,.*depends on Tier 2",
     ),
+    (
+        LeaksUnderSeveralEhrs,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"EHRs all,.*depends on Tier 2",
+    ),
+    (
+        OtherEhrsLeakUnderTheOwnEhrWithoutTier2,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"EHRs requested only,.*or another EHR's",
+    ),
     (ScoresCountOtherEhrs, "tiered", check_other_ehrs_reveal_nothing, "another EHR's data"),
+    (
+        OtherEhrsLeakWithoutTier2,
+        "tiered",
+        check_other_ehrs_reveal_nothing,
+        r"scope \[0, 1\],.*another EHR's data",
+    ),
+    (
+        OtherEhrsLeakWithTier2,
+        "tiered",
+        check_other_ehrs_reveal_nothing,
+        r"scope \[0, 1, 2\],.*another EHR's data",
+    ),
+    (
+        OtherEhrsLeakUnderASmallK,
+        "tiered",
+        check_other_ehrs_reveal_nothing,
+        r"k [12]: .*another EHR's data",
+    ),
+    (
+        OtherEhrsLeakUnderTheOwnEhrAlone,
+        "tiered",
+        check_other_ehrs_reveal_nothing,
+        r"EHRs 1 of 3,.*another EHR's data",
+    ),
     (
         FollowsIntoOtherEhrsUnderSeveral,
         "tiered",
