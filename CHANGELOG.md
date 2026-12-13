@@ -278,3 +278,28 @@ Keep a Changelog; the project has not made a release yet.
   `ehr_strata.links`; conventions in an amendment to ADR-0020. An
   integration test pins that EHRbase 2.40.0 refuses unencoded entry paths in
   absolute LINK targets with 400 and stores encoded ones verbatim (#28).
+- Time weighting of retrieval scores in `ehr_strata.retrieval.scoring`:
+  recency as exponential decay from `as_of`, primacy as exponential decay
+  from the earliest entry of an explicitly passed candidate set, a neutral
+  weight of one half for undated entries, entries after `as_of` clamped to
+  it, and a multiplicative time factor in `(0, 1]` that is exactly 1 with
+  both weights zero. Instants are compared and subtracted as instants, so
+  offsets and daylight saving folds of one zone weigh correctly. One
+  candidate set per searched tier, within the scope and before the
+  `k_per_tier` cut-off. Pure functions with unit and property tests.
+  Decisions are in ADR-0022, section "Time weighting" (#34).
+- Structured filters for retrieval in `ehr_strata.retrieval.filters`:
+  `filtered_query` builds the `TierQuery` that carries a request's filters,
+  `check_filters` refuses a filter that compares a string containing NUL
+  or a lone surrogate (the database can hold neither, so it could never
+  match) with `FilterValueError`, `compared_fields` and `compared_strings`
+  list the values a filter sends as parameters and `matches_all` is the
+  reference meaning of a tuple of filters. The SQL stays the index store's own translation; tests on the
+  real database show that it selects exactly what the contract selects over
+  a grid of more than 4,400 filters (one quantity per predicate, numbers as
+  doubles, exact units strings, inclusive `between`, `time_from` inclusive
+  and `time_to` exclusive as instants in any session time zone, undated
+  records), that hostile strings leave the statement
+  byte-identical and change nothing, and that a filtered search below Tier
+  2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
+  (#33).

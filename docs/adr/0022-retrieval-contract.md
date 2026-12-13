@@ -316,6 +316,129 @@ What the suite cannot check, and the mode issues test themselves:
 - that scores mean what the mode documents;
 - that the band rule holds for requests other than the example.
 
+### Time weighting (amendment, issue #34)
+`ehr_strata.retrieval.scoring` holds the time weighting as pure functions
+of their arguments: no clock, no I/O, no randomness. The reference instant
+`as_of` is an argument (the result's `as_of`, above), and it and every entry
+time must carry a UTC offset (`ensure_aware`, `ValueError` otherwise). The
+weights are a `TimeWeighting`; the functions validate it again with the
+contract itself (`TimeWeighting.model_validate`), so one built with
+`model_construct` around the contract is refused with the contract's own
+`ValidationError`, and no other rule is added; each public call validates
+it once. Every instant is read as an instant, not as a wall clock: Python
+subtracts and compares two datetimes that share one tzinfo object by their
+wall clocks, ignoring offset and fold (in `Europe/London` on 27 October
+2024, 01:15 with `fold=1` is half an hour after 01:45 with `fold=0`, not
+before it). So `as_of`, every entry time and the anchor are first turned
+into whole microseconds since the UTC epoch (`t - 1970-01-01T00:00Z`, which
+uses `utcoffset()`, fold included, and unlike `astimezone(UTC)` cannot
+overflow at the ends of the datetime range); comparisons are on those
+integers, and ages and distances are their differences in days, a float.
+The same instant written in any offset or zone weighs the same. With `h`
+the half-life, `wr` the recency and `wp` the primacy weight:
+
+1. **Entries after `as_of` are clamped:** `t' = min(t, as_of)`. They are
+   weighted as if at `as_of`, the newest possible. A request may set `as_of`
+   before the index's own (memberships are not recomputed, ADR-0013), so
+   such entries occur in an ordinary candidate set. Refusing would fail a
+   whole retrieval for one record; a neutral weight would rank an entry
+   one day after `as_of` below one a day before it, and break monotonicity
+   in entry time. Clamping keeps every weight in `[0, 1]` and the ranking
+   monotone; such entries tie with an entry at `as_of`.
+2. **Recency** `r = 2 ** (-(as_of - t') / h)`: exponential decay, 1 at
+   `as_of`, one half one half-life before it. An age of many half-lives
+   gives 0.0, and a half-life so small that the quotient is infinite gives
+   0.0, not an error.
+3. **Primacy** `p = 2 ** (-(t' - t0) / h)`, where `t0` is the earliest
+   clamped time among the dated entries of the **candidate set**: 1 for the
+   earliest entry, one half one half-life after it. Primacy is relative to
+   the set, because "the earliest entry" is a property of a set; any
+   absolute form (such as `1 - r`) saturates, so that two old entries tie
+   at 1 and the earliest no longer scores highest. The set is an explicit
+   argument (`time_factors(entry_times, as_of, weighting)`), the function is
+   pure over it, and its result does not depend on the order of the set.
+   A weight therefore depends only on the entry times the caller passes:
+   a retriever passes the candidates the caller's scope allows and nothing
+   else, so that no weight depends on a withheld tier or another EHR
+   (project rule 6, the comparisons of the conformance suite). The anchor
+   is the minimum, not a span: adding an entry dated no earlier than `t0`,
+   or an undated one, changes no other entry's weight; only an entry
+   earlier than every other moves the anchor, and then it multiplies every
+   other primacy by one constant, `2 ** (-(t0_old - t0_new) / h)`: with
+   primacy only the order is kept, but with both weights above zero the
+   order can change, since recency is not scaled with it. A min-max
+   normalisation was rejected because any later record would change every
+   weight. Primacy uses the request's `half_life_days`, the same half-life
+   as recency; the contract describes that field as the half-life of the
+   recency decay only, and its wording is tracked separately.
+
+   **What the candidate set is.** A retriever passes one set per searched
+   tier: the tier's candidates within the caller's scope, after the
+   filters, before the `k_per_tier` cut-off and so independent of `k`;
+   never the candidates of several tiers at once, unless `index.merge_tier2`
+   merges Tier 2 into a shared index (project rule 6). A Tier 2 entry, or
+   one of a withheld tier or of another EHR, must not move the primacy
+   anchor of Tiers 0 and 1: the result without the Tier 2 scope must not
+   depend on Tier 2 (above). A set taken after the cut-off would make every
+   score depend on `k`, and a set of all tiers would make the scores of
+   one tier depend on the others. The functions cannot see where a set came
+   from; this is an obligation on the caller, which #37 meets.
+4. **Undated entries** get `r = p = NEUTRAL_WEIGHT = 0.5`: what a dated
+   entry has one half-life from the anchor, the middle of the range of
+   either weight. So an undated entry ranks with dated entries about one
+   half-life before `as_of` (recency) or after the earliest entry
+   (primacy): below fresher or earlier ones and above older or later ones,
+   neither on top by accident nor buried. The value does not depend on the
+   set. Undated entries do not count towards `t0`.
+
+   **Known behaviour that needs a clinical opinion.** At the defaults
+   (`recency=1`, `primacy=0`) an undated entry, with `f = 0.75`, outranks
+   every dated entry older than one half-life. With primacy much larger
+   than recency an undated entry can outrank the newest dated one: an entry
+   at `as_of`, far from the earliest, has `f` near `(1 + wr) / (1 + wr +
+   wp)`, the undated one `(1 + (wr + wp) / 2) / (1 + wr + wp)`, which is
+   larger once `wp > wr`. And beyond about 53 half-lives at the default
+   weights the decay is below the rounding of `1 + wr * r` (`2 ** -53`), so
+   all such entries tie with one another. These are consequences of the
+   formulas, not of a clinical judgement; whether undated entries should
+   rank differently, or the half-life default differ, is a question for
+   the clinical reviewer, and the evaluation (#46) can report it.
+5. **The time factor** `f = (1 + wr * r + wp * p) / (1 + wr + wp)`, in
+   `(0, 1]`. Both weights act at once as a weighted mean of `1`, `r` and
+   `p`; the constant 1 keeps the weights meaningful in size and not only in
+   ratio: with recency only an entry at `as_of` keeps its relevance and an
+   entry infinitely old keeps `1 / (1 + wr)` of it (one half at the default
+   `recency=1`). With both weights zero `f` is exactly 1 for every entry,
+   dated or not, so the time term is constant and reorders nothing, and a
+   retriever may use this for the `no_time` ablation. The three
+   coefficients are divided by `max(1, wr, wp)` before summing, which
+   leaves the quotient unchanged and keeps it finite for every finite
+   weight. No factor exceeds 1: each product is at most its coefficient,
+   and the numerator is summed in the same order as the total, so rounding
+   cannot carry it above; no clamp is applied.
+6. **The score** is `relevance * f`: **multiplicative**. The relevance is
+   a finite ranking signal of at least zero (a fused rank score, a
+   similarity mapped to `[0, 1]`); a negative, non-finite or boolean
+   relevance is refused with `ValueError`. Multiplication is scale-free:
+   it does not depend on the units of the relevance, as an additive time
+   term would (a term in `[0, 1]` would swamp a reciprocal rank fusion
+   score near 0.016 and vanish beside a BM25 score of 20). The score is
+   finite and at most the relevance, so no overflow; with recency only, of
+   two entries of equal relevance the newer never scores below the older;
+   with primacy only the earliest scores highest; with both zero the
+   scores are the relevances. A negative relevance is refused rather than
+   handled because multiplying it would reverse the time order.
+
+All of this is a ranking signal: it orders items for reading and says
+nothing about what an entry means clinically (project rule 4). The unit
+tests and the property tests (`tests/property/test_scoring_properties.py`:
+monotone in time with recency only, earliest highest with primacy only,
+constant with both zero, finite and bounded for every finite input,
+invariant under the order of the set, under the offset or zone an instant
+is written in, under clamping, and under adding a later-dated entry) pin
+the formulas; each
+property test was checked against implementations broken on purpose.
+
 ## Alternatives
 - **The scope as a field of the request.** Rejected above: the request is
   client input.
@@ -349,7 +472,8 @@ What the suite cannot check, and the mode issues test themselves:
   model, configuration or watermark.
 - #37 enters at Tier 0, current band, which satisfies the band rule; its
   fusion and scores, comparable between entry and expansion, are its own
-  ADR. #34 owns the primacy formula.
+  ADR. #34 owns the primacy formula; it is recorded above ("Time weighting"),
+  and #37 passes each candidate set it weights, within the scope, explicitly.
 - #41 imports `Scope` and generates the schemas from these models.
 - #42 and #43 map `EhrAccessError` to 403 and `IndexNotReadyError` to 503,
   and set the scope from the token, never from the body.
@@ -360,3 +484,68 @@ What the suite cannot check, and the mode issues test themselves:
 
 ## Status
 Proposed.
+
+## Amendment (issue #33): how filters reach the index
+
+- **One translation, the store's.** `PostgresIndexStore.search_sql` already
+  translates `StructuredFilter`s into SQL over the `records`, `codes` and
+  `quantities` tables of one tier schema (#22): schema names from the
+  store's fixed tuple, every value a bound parameter, magnitudes cast to
+  `float8`, units compared with `=`. `ehr_strata.retrieval.filters` does not
+  translate again, so there is one meaning in SQL to keep in step with
+  `matches`, not two. Retrievers build every index query that carries a
+  request's filters with `filters.filtered_query` and run it with
+  `IndexStore.search`. Filters are passed to the store, not composed into
+  SQL by the retrievers: the store also owns the tier scope check and the
+  Tier 0 band literal, which a composed statement would have to repeat.
+- **What the tests pin on the real database.** The store's results equal
+  `matches_all` over the stored records for a grid of 4,464 filters in
+  Tier 0 (with and without the past band) and Tier 1, and for every pair of
+  44 one-condition filters: a predicate holds for one quantity (the code or
+  name of one row and the units and magnitude of another never match
+  together), magnitudes as doubles (`"10" < "9.5"` as text
+  does not matter, `0.1 + 0.2 = 0.3` is false, `-0.0 = 0.0` is true, `5e-324`
+  and `1e308` compare), `between` with both bounds included, units as exact
+  strings under the database's collation (case, spaces, the micro sign
+  against Greek mu and NFC against NFD are different units; nothing is
+  converted), codes by terminology and code, `time_from` inclusive and
+  `time_to` exclusive as instants whatever the offset, with the sessions in
+  a zone with summer time and entries on both sides of its end (so a
+  comparison through the text form of an instant would fail), no record without an
+  entry time under a time filter, and no restriction from an empty filter
+  or an empty tuple.
+- **Hostile strings are data.** For each compared field (code,
+  archetype, quantity name, quantity code, units) the statement is
+  byte-identical for a benign and a hostile value, the value is among the
+  arguments, a hostile value selects exactly the record stored with that
+  value through the store's own write path, and the catalogue, row counts
+  and `fingerprint()` are unchanged afterwards.
+- **NUL and lone surrogates are refused.** PostgreSQL text cannot hold
+  NUL, and a string with a lone surrogate cannot be encoded as UTF-8: no
+  stored value is either. Sent to the database, such a filter value is an
+  error (`CharacterNotInRepertoireError` for NUL, an `asyncpg.DataError`
+  for a surrogate), not an empty result. Pydantic refuses lone surrogates
+  only in some fields: the constrained strings (`Coded.terminology` and
+  `code`, `archetype_node_id`, `QuantityPredicate.name`) refuse them,
+  `QuantityPredicate.units`, a plain `str`, accepts them. `check_filters`
+  therefore checks every compared string, as `compared_fields` lists them
+  (the same list `compared_strings` reads), and raises `FilterValueError`,
+  a `ValueError` naming the filter and the field, before any query is
+  built; the API answers it as invalid input (#42). `display` and `path`
+  of a filter's code are not compared and not checked.
+- **The store does not check.** `PostgresIndexStore` still accepts NUL and
+  lone surrogates from a caller that builds a `TierQuery` without
+  `filtered_query`, and answers with the database's error. That, and a
+  negative `tier` that selects a schema by Python negative indexing, is
+  the store's side, issue #94; this record does not change the store.
+- **Contradictory filters are not refused.** Within one filter the
+  contract refuses what can never match (an empty time range, an inverted
+  `between`, NaN or infinite bounds). Filters of a tuple that contradict
+  each other (two archetypes, disjoint ranges) are a valid request that
+  selects nothing; refusing them would make retrieval stricter than
+  `RetrievalRequest`, which is a contract change.
+- **Tier 2 cannot influence a lower tier through a filter.** The statement
+  for a tier names that tier's three tables only. With records in Tier 2
+  that match every filter, results in Tiers 0 and 1 are unchanged, for a
+  writer and for a reader whose role has no privilege on any `tier2` table
+  (which would refuse a statement that touched one).
