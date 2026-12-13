@@ -28,7 +28,7 @@ is an empty placeholder type and `override` in the result is always `None`.
 | `archetype` | `provenance.archetype_node_id` matches the pattern as a whole string; `*` is any run of characters, including none; every other character, the dot included, is literal |
 | `qualifier` | `qualifiers[name]` exists and is one of the listed values |
 | `has_code` | some entry of `codes` has the terminology and, if `code` is given, that code |
-| `within_days` | the named time is present and `as_of - time <= days` days, compared as instants. The boundary is inside. A missing time is never within. A time after `as_of` is within: it is not before `as_of` at all, and a scheduled instruction is current |
+| `within_days` | the named time is present and `as_of - time <= days` days, compared as instants. The boundary is inside. A missing time is never within. A time after `as_of` is within (see "Records dated after `as_of`") |
 | `resolved` | see below |
 | `unknown_archetype` | see below |
 
@@ -36,12 +36,16 @@ is an empty placeholder type and `override` in the result is always `None`.
 the rule set is built.
 
 **`resolved`.** A record is resolved when `qualifiers["resolution_date"]` is
-present and not empty (`EVALUATION.problem_diagnosis.v1` at0030, Date/time of
-resolution) or `qualifiers["active"]` is `at0027` (`CLUSTER.problem_qualifier.v2`
-at0003, Inactive). The date is not parsed and not compared with `as_of`: a
-recorded resolution counts whenever it is dated. This is the one place where
-an at-code is in code and not in the rule file; the vocabulary has no "the
-qualifier exists" predicate, so the rule file cannot say it.
+present and is more than white space (`EVALUATION.problem_diagnosis.v1`
+at0030, Date/time of resolution). The date is not parsed and not compared
+with `as_of`: a recorded resolution counts whenever it is dated. The predicate
+exists because the vocabulary has no "the qualifier is present" test; it reads
+one qualifier key and no code.
+
+Whether a problem is over is a wider question, and the rule file answers it.
+v0.1 defines `not_resolved` once, as a YAML anchor: no resolution date and
+`active` is not Inactive (`CLUSTER.problem_qualifier.v2` at0003, at0027).
+The engine contains no at-code and no archetype ID; a test checks the first.
 
 **`unknown_archetype`.** An archetype is known to a rule set when it matches
 an `archetype` pattern anywhere in that rule set, inside a `not` included. An
@@ -71,6 +75,17 @@ at-codes as written in the archetype, without terminology prefix.
 A key is left out when the element is absent. It is never present with an
 empty value.
 
+### Records dated after `as_of`
+A time later than `as_of` is inside every window, so such an entry is
+`current`. Two cases make this the right reading. An instruction that starts
+next week is part of what is going on now. And `strata retier --as-of <past>`
+recomputes membership for an earlier instant from the index as it is, which
+holds entries recorded after that instant; they come out `current`, not
+`past` and not missing. A retier to a past instant is therefore not a
+snapshot of the record as it was then. A caller that wants one must also
+filter on `provenance.time_committed`; that belongs to the retier job, not to
+`assign`, which has only the record and `as_of`.
+
 ### A cluster archetype inside an entry
 `provenance.archetype_node_id` is the archetype of the ENTRY, and a variant
 result is a `CLUSTER.genomic_variant_result.v1` inside an
@@ -81,10 +96,26 @@ emits one qualifier per distinct CLUSTER archetype in the entry:
 and `T2-GENOMIC-VARIANT` tests that with the existing `qualifier` predicate.
 
 This works but is a convention inside a string map, and it cannot use the `*`
-wildcard. **Proposed contract extension, not made here:** a field
-`contained_archetypes: tuple[str, ...]` on `CanonicalRecord` and a predicate
-`contains_archetype` with the pattern syntax of `archetype`. It needs a change
-to both schema files and to ADR-0015, so it is left to a decision.
+wildcard.
+
+**It fails open, and that is a known residual risk.** The exclusion of
+hereditary entries from Tier 0 and Tier 1 depends on the flattener writing
+the key and the value exactly. An entry with a variant result whose qualifier
+is missing, misspelt or has a value other than `"true"` matches no Tier 2
+rule and is tiered like any laboratory result, into an index readable without
+the Tier 2 scope. The family history rule was open in the same way to an
+archetype of another version, which would have reached Tier 0 through the
+unknown-archetype rule; v0.1 closes that case with the pattern
+`openEHR-EHR-EVALUATION.family_history.v*` (the schema allows `*` in an
+archetype pattern), in the Tier 2 rule and in the exclusion alike.
+
+**Follow-up contract change, not made here.** Before the flattener (#16) is
+written, a change to ADR-0015 and both schema files replaces the qualifier
+convention with: a field `contained_archetypes: tuple[str, ...]` on
+`CanonicalRecord`; a predicate `contains_archetype` with the pattern syntax
+of `archetype`; and a top-level `known_archetypes` key in the rule file, so
+that the list of known archetypes no longer sits inside one rule. The
+`contains:` qualifier is a stop-gap until then.
 
 ### Decisions in the v0.1 rule file
 1. **Hereditary entries are in Tier 2 only.** SPEC section 6 read literally
@@ -95,7 +126,8 @@ to both schema files and to ADR-0015, so it is left to a decision.
    excludes entries whose subject is a relative, family history entries and
    entries that contain a variant result. They stay reachable from Tier 0 and
    Tier 1 through edges, within the caller's scope. To undo this, remove the
-   `*not_hereditary` lines from the rule file.
+   `*not_hereditary` lines from the rule file. SPEC section 6 now states the
+   rule.
 2. **A resolved problem in an event composition is Tier 0, band `past`**
    (ADR-0013: past episodic data), also when the encounter is inside the
    episode window.
@@ -112,13 +144,25 @@ to both schema files and to ADR-0015, so it is left to a decision.
    and the flattener has no convention for it, so v0.1 does not use it.
 5. **Compositions of category `episodic`** have no tier rule in SPEC
    section 6. An entry there gets a tier only from a rule that reads the
-   entry; otherwise `EPISODIC-COMPOSITION-NO-RULE` reports it.
+   entry; otherwise `EPISODIC-COMPOSITION-NO-RULE` reports it. SPEC section 6
+   now says so.
 6. **Every record fires at least one rule** under v0.1, so an unassigned
    record always names a reporting rule. A reporting rule can also fire for a
    record that another rule assigns a tier to; the unassigned report lists
    records with an empty tier set and uses `rules_fired` to say why.
-7. `recent_days` is 30 and `episode_window_days` is 14. SPEC says "the last N
-   days" without a number; both are proposals.
+7. `recent_days` is 30 and `episode_window_days` is 14, accepted by the fellow
+   on 2026-12-13 and subject to clinical review with the supervisor. They live
+   in the rule file's `settings` and nowhere else.
+
+### Changes to SPEC made with this record
+- Section 6: an entry matched by a Tier 2 rule is in Tier 2 only; `episodic`
+  compositions have no tier rule in v0.1 and their entries are reported; the
+  two windows and their values are settings of the rule file.
+- Section 9: `tier0.recent_days` and `tier0.episode_window` are no longer
+  keys of `config/strata.yaml`. A tier assignment must be a function of
+  (record, rules, overrides, as_of) (invariant I6); a window read from a
+  second place would make it depend on configuration as well, and two homes
+  for one number can disagree.
 
 ### Where the rule file lives
 As for the schema (ADR-0015): `rules/tier_model.yaml` is the file people edit,
@@ -127,20 +171,29 @@ the wheel and is what `load_rules()` reads by default, and a test fails if
 they differ.
 
 ### Dependency
-`pyyaml==6.0.4` (MIT, released 2026-11-20) parses the rule file, with
-`yaml.safe_load` only. It was already in `uv.lock` as a dependency of
-pre-commit and is now a runtime dependency. It ships no type information; the
-import carries a `type: ignore`, as for jsonschema. `safe_load` keeps the last
-of two equal keys in a mapping without complaint, so a rule written with two
-`when` keys loads with the second one.
+`pyyaml==6.0.4` (MIT, released 2026-11-20) parses the rule file. It is a
+runtime dependency; the tests that read `compose.yaml` use the same pin. It
+ships no type information; the import carries a `type: ignore`, as for
+jsonschema.
+
+Loading is safe loading: the loader is a subclass of `yaml.SafeLoader` and
+constructs plain data only. It differs from `yaml.safe_load` in one respect.
+PyYAML keeps the last of two equal keys in a mapping without complaint, so a
+rule written with two `when` keys would load with the second; the subclass
+refuses a mapping that writes the same key twice and names the key and its
+line. A merge key (`<<`) may still be overridden by a key written next to it.
+A document that contains itself through an alias (`when: &w {all: [*w]}`) is
+refused before validation, which would otherwise recurse without end. Both
+are reported as `RuleDocumentError`.
 
 ## Alternatives
 - **`unknown_archetype` from a list of known archetypes outside the rules**
   (a top-level key). Rejected for now: the schema is closed and would have to
   change. Naming the archetypes in a rule needs no change.
 - **A known-archetype list in code.** Rejected: tier rules are data.
-- **`resolved` only from the resolution date.** Rejected: a problem marked
-  Inactive without a date would stay current.
+- **`resolved` true for Inactive as well, decided in the engine.** This was
+  the first implementation. Rejected in review: it put the at-code at0027 in
+  code, against "tier rules are data". The rule file now combines the two.
 - **`has_code` with terminology `HGVS` for the variant rule**, as in the
   contract example. Rejected: a variant result without an HGVS string would
   be missed, and it tests content, not structure.
@@ -159,13 +212,19 @@ of two equal keys in a mapping without complaint, so a rule written with two
   slots at0122 and at0114 accept any CLUSTER. Each entry archetype named in
   the rule file was fetched from that commit and exists there.
 - PyPI JSON API, read 2026-12-13: PyYAML 6.0.4, licence MIT, uploaded
-  2026-11-20; 6.0.3 was 2025-09-25. The `CHANGES` file in the PyYAML
-  repository ends at 6.0.2, so no changelog entry for 6.0.4 was read.
+  2026-11-20; 6.0.3 was 2025-09-25.
+- PyYAML `CHANGES` at tag `6.0.4`
+  (`raw.githubusercontent.com/yaml/pyyaml/6.0.4/CHANGES`, read 2026-12-13).
+  6.0.4 (2026-11-20): "Fix merge key performance" (pull 937) and "Expose
+  libyaml recursion control API (no-op on libyaml < 0.2.6)" (pull 1010).
+  6.0.3 (2025-09-25): support for Python 3.14 and free-threading. Nothing in
+  either changes what safe loading constructs.
 - A wheel built from the branch contains `ehr_strata/tiers/tier_model.yaml`.
 
 ## Consequences
-- #16 emits the qualifier keys above, including `contains:<archetype ID>`,
-  and never an empty value.
+- #16 emits the qualifier keys above and never an empty value. The
+  `contains:<archetype ID>` key is replaced by the follow-up contract change
+  before #16 is written.
 - #18 replaces `OverrideSet` and makes `assign` apply overrides.
 - The unassigned report reads `tiers` and `rules_fired` as in decision 6.
 - A new entry archetype in a template must be added to the list in the rule
@@ -174,4 +233,4 @@ of two equal keys in a mapping without complaint, so a rule written with two
 - Decisions 1, 2, 4, 5 and 7 are modelling choices for clinical review.
 
 ## Status
-Proposed.
+Accepted 2026-12-13.

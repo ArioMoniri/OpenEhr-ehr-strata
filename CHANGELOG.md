@@ -46,4 +46,8 @@ Keep a Changelog; the project has not made a release yet.
   to a `TierAssignment` without reading a clock. `rules/tier_model.yaml`
   version 0.1 implements SPEC section 6. Overrides are not applied yet. Adds
   `pyyaml` 6.0.4 as a runtime dependency. Predicate semantics and the
-  qualifier keys the flattener must emit are in ADR-0016 (#17).
+  qualifier keys the flattener must emit are in ADR-0016. A rule file with a
+  duplicate key or a recursive alias is refused. SPEC section 6 now says that
+  hereditary entries are in Tier 2 only and that the Tier 0 windows are
+  settings of the rule file; section 9 no longer lists them as configuration
+  (#17).
