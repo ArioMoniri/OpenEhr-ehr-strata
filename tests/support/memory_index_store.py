@@ -4,6 +4,12 @@ It is shaped like the database: one dictionary of rows per tier, and one edge
 row per pair of tiers its two records are in. A view without the Tier 2 scope
 raises when Tier 2 is named and does not see an edge row with either end in
 Tier 2. It is test support, not a product backend.
+
+It refuses what the database store refuses before it reads anything (issue
+94): a tier that is not one of the ints 0, 1 and 2, and a string it would
+compare that PostgreSQL text could not hold (NUL, a lone surrogate). The
+checks are written again here rather than imported from the store, so that
+the conformance suite compares two implementations, not one.
 """
 
 from __future__ import annotations
@@ -30,8 +36,26 @@ from ehr_strata.contracts import (
     TierAssignment,
     TierQuery,
 )
+from ehr_strata.retrieval.filters import check_filters
 
 _TOKEN = re.compile(r"[a-z0-9]+")
+
+_TIERS: tuple[Tier, ...] = (0, 1, 2)
+
+
+def _check_tier(tier: object) -> None:
+    # bool is an int and 1.0 == 1: compare the type exactly.
+    if type(tier) is not int or tier not in _TIERS:
+        raise ValueError(f"tier must be one of the ints 0, 1 and 2, not {tier!r}")
+
+
+def _check_storable(what: str, value: str) -> None:
+    if "\x00" in value:
+        raise ValueError(f"{what} contains NUL, which PostgreSQL text cannot hold")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} cannot be encoded as UTF-8") from None
 
 
 @dataclass(frozen=True)
@@ -106,6 +130,7 @@ class MemoryIndexStore:
         return MemoryIndexStore(self._state.dim, _state=self._state, tier2=False)
 
     def _check_scope(self, tier: Tier) -> None:
+        _check_tier(tier)
         if tier == 2 and not self._tier2:
             raise TierAccessError("this store was opened without the Tier 2 scope")
 
@@ -173,6 +198,7 @@ class MemoryIndexStore:
 
     async def search(self, tier: Tier, q: TierQuery) -> list[Hit]:
         self._check_scope(tier)
+        check_filters(q.filters)
         if q.vector is not None:
             self._check_dim(q.vector)
         candidates = [
@@ -214,6 +240,10 @@ class MemoryIndexStore:
         edge_types: Collection[EdgeType] | None,
     ) -> list[EdgeHit]:
         self._check_scope(to_tier)
+        for record_id in record_ids:
+            _check_storable("record_ids: a record ID", record_id)
+        for edge_type in edge_types or ():
+            _check_storable("edge_types: an edge type", edge_type)
         sources = set(record_ids)
         targets = self._state.tiers[to_tier]
         followed: dict[str, Edge] = {}

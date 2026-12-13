@@ -15,14 +15,23 @@ Tier 2 scope (for PostgreSQL: a connection as ``strata_reader``).
 The suite runs against the in-memory reference in
 ``tests/contract/test_index_contract.py``; the asyncpg implementation (issue
 22) adds itself by subclassing in its integration tests.
+
+Issue 94 adds the refusals every implementation shares: a tier outside
+{0, 1, 2} (:data:`BAD_TIERS`) is a ``ValueError`` for both views and on every
+method that takes one, Tier 2 without the scope is ``TierAccessError`` on
+every route whatever else the request holds, and a compared string the index
+cannot hold (:data:`UNSTORABLE`) is a ``ValueError`` naming the field.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from ehr_strata.contracts import (
     Coded,
@@ -31,9 +40,11 @@ from ehr_strata.contracts import (
     IndexStore,
     QuantityPredicate,
     StructuredFilter,
+    Tier,
     TierAccessError,
     TierQuery,
 )
+from ehr_strata.retrieval.filters import compared_fields, compared_strings
 from support.index_examples import (
     DIM,
     EHR_A,
@@ -78,6 +89,66 @@ def edge(src: str, dst: str, **changes: object) -> Edge:
         "weight": 1.0,
     }
     return Edge(**(fields | changes))  # type: ignore[arg-type]
+
+
+BAD_TIERS: tuple[object, ...] = (-1, -2, -3, 3, True, False, 1.0, 2.0, "1", None)
+"""Values outside the fixed tier set {0, 1, 2}. ``True``, ``False``, ``1.0``
+and ``2.0`` compare equal to a tier, and ``-1`` to ``-3`` index the tuple of
+tier schemas from its end; each is still refused."""
+
+UNSTORABLE: tuple[str, ...] = ("\x00", "\ud800", "\udfff")
+"""Strings no PostgreSQL text column can hold: NUL, and lone surrogates."""
+
+TIERS: tuple[Tier, ...] = (0, 1, 2)
+
+
+async def _outcome(call: Awaitable[object]) -> BaseException | object:
+    """Return what ``call`` raised, or what it returned."""
+    try:
+        return await call
+    except Exception as exc:
+        return exc
+
+
+def assert_refused_tier(outcome: object) -> None:
+    """Assert that ``outcome`` is the refusal of a tier outside the set."""
+    assert isinstance(outcome, ValueError), f"expected a ValueError, got {outcome!r}"
+    assert not isinstance(outcome, ValidationError), outcome
+    assert "tier" in str(outcome)
+
+
+def _every_field_with(default: str, **values: str) -> StructuredFilter:
+    """A filter that sets every compared field, built without validation.
+
+    Each field is ``default`` unless ``values`` names it, by the names of
+    ``compared_fields``. Pydantic refuses a lone surrogate in some fields and
+    not in others, so the filter is constructed without validation and any
+    string gets in, as it could through ``model_construct``.
+    """
+
+    def get(name: str) -> str:
+        return values.get(name, default)
+
+    def code(terminology: str, value: str) -> Coded:
+        return Coded.model_construct(
+            terminology=terminology, code=value, display=None, path="/data/items[at0002]"
+        )
+
+    predicate = QuantityPredicate.model_construct(
+        name=get("quantity.name"),
+        code=code(get("quantity.code.terminology"), get("quantity.code.code")),
+        operator=">",
+        magnitude=1.0,
+        magnitude_to=None,
+        units=get("quantity.units"),
+    )
+    return StructuredFilter.model_construct(
+        code=code(get("code.terminology"), get("code.code")),
+        archetype_node_id=get("archetype_node_id"),
+        quantity=predicate,
+        time_from=None,
+        time_to=None,
+    )
 
 
 class IndexStoreSuite:
@@ -642,5 +713,113 @@ class IndexStoreSuite:
         assert len(set(seen[:6])) == 6
         assert seen[6] == seen[4]
 
+    # --- Refused input (issue 94) -------------------------------------------------------
 
-__all__ = ["IndexStoreSuite", "StorePair", "by_filter", "by_vector", "edge"]
+    async def _fill_every_tier(self, stores: StorePair) -> tuple[str, str]:
+        """Store one record in each tier, linked from Tier 1; return (chronic, hereditary)."""
+        acute, chronic, hereditary = make_record(1), make_record(2), make_record(3)
+        await stores.full.upsert(acute, make_assignment(acute, {0}), "a", unit_vector(0))
+        await stores.full.upsert(chronic, make_assignment(chronic, {1}), "c", unit_vector(0))
+        await stores.full.upsert(hereditary, make_assignment(hereditary, {2}), "h", unit_vector(0))
+        await stores.full.replace_edges(
+            EHR_A,
+            [
+                edge(chronic.record_id, acute.record_id),
+                edge(chronic.record_id, hereditary.record_id),
+            ],
+        )
+        return chronic.record_id, hereditary.record_id
+
+    @pytest.mark.parametrize("filled", [False, True], ids=["empty", "filled"])
+    @pytest.mark.parametrize("bad", BAD_TIERS, ids=repr)
+    async def test_a_tier_outside_the_set_is_refused(
+        self, stores: StorePair, bad: object, filled: bool
+    ) -> None:
+        # Refused as ValueError before anything is read, whatever is stored and
+        # whichever scope the store has: never a TierAccessError, never a
+        # pydantic error, never a row of another tier (Python reads -1 as the
+        # last element of a sequence), never an empty list.
+        source = (await self._fill_every_tier(stores))[0] if filled else "no-such-record"
+        for store in (stores.full, stores.restricted):
+            for q in (by_vector(0), by_filter(), TierQuery(ehr_id=EHR_A, text="c", k=5)):
+                assert_refused_tier(await _outcome(store.search(bad, q)))  # type: ignore[arg-type]
+            for types in (None, (), ("shared_code",)):
+                assert_refused_tier(await _outcome(store.neighbours([source], bad, types)))  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("filled", [False, True], ids=["empty", "filled"])
+    async def test_tier2_without_the_scope_is_refused_on_every_route(
+        self, stores: StorePair, filled: bool
+    ) -> None:
+        source = (await self._fill_every_tier(stores))[0] if filled else "no-such-record"
+        queries = (
+            by_vector(0),
+            by_filter(),
+            by_filter(StructuredFilter(code=coded("x1"))),
+            TierQuery(ehr_id=EHR_A, text="h", k=5),
+        )
+        for q in queries:
+            with pytest.raises(TierAccessError):
+                await stores.restricted.search(2, q)
+        for types in (None, (), ("shared_code",)):
+            with pytest.raises(TierAccessError):
+                await stores.restricted.neighbours([source], 2, types)
+        # A value the index cannot hold does not change the answer about Tier 2.
+        for bad in UNSTORABLE:
+            with pytest.raises(TierAccessError):
+                await stores.restricted.search(2, by_filter(_every_field_with(bad)))
+            with pytest.raises(TierAccessError):
+                await stores.restricted.neighbours([source + bad], 2, None)
+
+    @pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+    async def test_a_compared_string_the_index_cannot_hold_is_refused(
+        self, stores: StorePair, bad: str
+    ) -> None:
+        # PostgreSQL text cannot hold NUL and a lone surrogate is not UTF-8:
+        # no stored value is either, and the store says so with a ValueError
+        # instead of passing the value on. Every field that
+        # ``ehr_strata.retrieval.filters.compared_fields`` lists is checked.
+        await self._fill_every_tier(stores)
+        every = _every_field_with("ok")
+        names = [name for name, _ in compared_fields(every)]
+        assert len(names) == 7
+        for name in names:
+            f = _every_field_with("ok", **{name: "ok" + bad})
+            assert "ok" + bad in compared_strings(f)
+            for store, tiers in ((stores.full, TIERS), (stores.restricted, (0, 1))):
+                for tier in tiers:
+                    for q in (by_filter(f), by_vector(0, filters=(f,))):
+                        with pytest.raises(ValueError, match=re.escape(name)) as refused:
+                            await store.search(tier, q)
+                        assert not isinstance(refused.value, ValidationError)
+
+    @pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+    async def test_neighbours_refuse_a_string_the_index_cannot_hold(
+        self, stores: StorePair, bad: str
+    ) -> None:
+        chronic, _ = await self._fill_every_tier(stores)
+        for store, tiers in ((stores.full, TIERS), (stores.restricted, (0, 1))):
+            for tier in tiers:
+                with pytest.raises(ValueError, match="record_ids"):
+                    await store.neighbours([chronic, "x" + bad], tier, None)
+                with pytest.raises(ValueError, match="edge_types"):
+                    await store.neighbours([chronic], tier, ["shared_code", "x" + bad])  # type: ignore[list-item]
+
+    async def test_a_string_that_is_not_compared_is_not_checked(self, stores: StorePair) -> None:
+        # ``display`` and ``path`` of a filter's code are not compared, not sent.
+        record = make_record(1, codes=[coded("x1")])
+        await stores.full.upsert(record, make_assignment(record, {1}), "t", unit_vector(0))
+        ignored = Coded(terminology="local", code="x1", display="\x00", path="/\x00")
+        (hit,) = await stores.full.search(1, by_filter(StructuredFilter(code=ignored)))
+        assert hit.record_id == record.record_id
+
+
+__all__ = [
+    "BAD_TIERS",
+    "UNSTORABLE",
+    "IndexStoreSuite",
+    "StorePair",
+    "assert_refused_tier",
+    "by_filter",
+    "by_vector",
+    "edge",
+]
