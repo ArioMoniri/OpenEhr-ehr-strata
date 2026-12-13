@@ -346,6 +346,8 @@ async def test_a_tier2_store_of_another_index_is_refused() -> None:
         await retriever.retrieve(
             standard_request("flat_vector"), Scope(tiers=ALL, ehr_ids=EVERY_EHR)
         )
+    searched = [c for c in reader.calls + foreign.calls if c[0] != "meta"]
+    assert searched == [], "a tier was searched before the stores were checked"
 
 
 class _Renamed:

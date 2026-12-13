@@ -549,3 +549,72 @@ Proposed.
   that match every filter, results in Tiers 0 and 1 are unchanged, for a
   writer and for a reader whose role has no privilege on any `tier2` table
   (which would refuse a statement that touched one).
+
+## Amendment (issue #35): the flat vector mode
+
+`ehr_strata.retrieval.flat_vector.FlatVectorRetriever` implements
+`flat_vector` and passes the whole conformance suite twice: over the
+in-memory reference store (unit tests) and over PostgreSQL with pgvector
+(integration tests), where the suite's `build` loads every corpus it asks
+for into a database of its own through the store's write path (`upsert`,
+`replace_edges`, `update_meta`, as a member of `strata_writer`) and the
+retriever reads it as `strata_reader` and `strata_reader_t2`. The standard
+corpus names a placeholder model; the tests give it the embedder's
+`model_id` (`support.vector_corpus.corpus_for`), since the retriever refuses
+any other. What it settled:
+
+- **One store per role.** The retriever takes `reader`, a store without the
+  Tier 2 scope, for Tiers 0 and 1 and for look-ups, and an optional
+  `tier2_reader` with the scope, used for nothing but searching Tier 2 for a
+  caller whose scope has it. Each must have the scope its role says, or the
+  constructor raises `ValueError`. A caller with the Tier 2 scope and no
+  `tier2_reader` gets `TierAccessError`, never a result without Tier 2. So a
+  caller without the scope causes no Tier 2 read at all, and the database
+  would refuse one (ADR-0017). Tier 2 is searched in its own tables and
+  never copied anywhere; `index.merge_tier2` is not implemented (it would
+  need a migration of its own, ADR-0017).
+- **Per-tier lists, merged by distance.** The question is embedded once.
+  Each searched tier, ascending, is searched with that vector and the
+  request's filters (`filters.filtered_query`) for the requested EHR only.
+  A tier's list is its `k_per_tier` nearest records after leaving out the
+  records listed under a lower tier, so a record of Tiers 0 and 1 found in
+  Tier 0 does not take the budget of Tier 1; the store is asked for twice as
+  many hits until the list is full or the tier has no more. A record of
+  Tiers 0 and 1 that is not among Tier 0's nearest `k_per_tier` but is among
+  Tier 1's is listed under Tier 1: "the lowest searched tier" of the
+  baselines section above is the lowest tier in whose search the record
+  ranked within the budget.
+- **The score is the negative cosine distance, exactly.** Negation is exact
+  in floating point, so `ranked()` is the merge of the per-tier searches by
+  distance with ties broken by record ID, as the store breaks them; a
+  similarity such as `1 - distance` rounds and could reorder near ties. The
+  score is negative or zero; it is a ranking signal only.
+- **The past band is never an entry point.** Tier 0's vector search does not
+  see it (`TierQuery` refuses `include_past` with a vector), and a Tier 1
+  record that is `past` in Tier 0 is left out of Tier 1 too whenever Tier 0
+  is in the scope, filters or primacy notwithstanding: the contract allows a
+  past entry with a filter or primacy, it does not require one, and the
+  index cannot give a semantic search over the past band. With Tier 0
+  outside the scope such a record is a Tier 1 record like any other, as the
+  scope shows it.
+- **Tiers of an item.** Tier 2 records are in Tier 2 only (ADR-0016). A
+  record found in Tier 0 or 1 is looked up in the other of the two
+  (`get_record` on `reader`) only when both are in the scope, so no tier
+  outside the scope is read; once per record and retrieval.
+- **No time weighting.** The order is the distance and nothing else; the
+  request's `time` is not read. `no_time` and `no_links` cannot reach the
+  mode (`RetrievalRequest` refuses them for a flat request), `no_tier2`
+  acts through `plan_tiers`, and the result echoes the request's
+  ablations.
+- **The index's embedder.** `public.meta` is read on every call: an index
+  without a rules version, `as_of` or watermark raises `IndexNotReadyError`;
+  then the embedder's `model_id` and `dim` must be the meta's, and those of
+  the `tier2_reader`'s meta too when Tier 2 is searched, or
+  `EmbedderMismatchError` (a `RuntimeError`: a configuration error, not a
+  bad request) is raised before anything is searched. `index_version` is
+  the meta's; the result's `as_of` is the request's or the meta's.
+- **Known limit.** The refetch with a larger `k` assumes that the store
+  returns a prefix of one order for every `k`. That holds for an exact scan,
+  which is what the tests' small indexes get; under an approximate HNSW
+  scan on a large index with selective filters, pgvector may return fewer
+  or other neighbours. The store's behaviour there is its own (ADR-0017).

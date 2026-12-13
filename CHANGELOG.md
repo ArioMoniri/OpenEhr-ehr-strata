@@ -291,3 +291,9 @@ Keep a Changelog; the project has not made a release yet.
   byte-identical and change nothing, and that a filtered search below Tier
   2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
   (#33).
+- Flat vector mode, `ehr_strata.retrieval.flat_vector.FlatVectorRetriever`: one
+  nearest-neighbour search per searched tier, Tier 2 only through a store with
+  the Tier 2 scope, the lists merged by distance (score = negative cosine
+  distance), at most `k_per_tier` per tier, the index's embedder enforced
+  (`EmbedderMismatchError`); passes the retriever conformance suite in memory
+  and on PostgreSQL. ADR-0022 amended (#35).
