@@ -132,3 +132,20 @@ Keep a Changelog; the project has not made a release yet.
   ADR-0010 does not allow as it stands. Without them the registry refuses the
   backend and the model tests skip. What enabling it needs is under "Pending
   decision" in ADR-0006 (refs #21).
+- Clinician overrides (`ehr_strata.tiers.overrides`): an override pins one
+  entry, keyed on the composition's versioned object ID and the entry path,
+  to a set of tiers, with author, time and reason. `assign` applies it last:
+  its tiers and band replace the rules', `rules_fired` still names the rules
+  that fired, and `override` carries the `OverrideRef`. Overrides are read
+  from a YAML file under version control with `load_overrides` (safe loading,
+  duplicate keys refused, every problem reported with the entry it is in);
+  two overrides for the same entry are refused. An override that pins tier 2
+  pins it alone, and an override never takes a record out of Tier 2
+  (`OverrideConflictError`). An optional `archetype_id` guard refuses an
+  override whose path now holds another kind of entry
+  (`OverrideMismatchError`). Times must be ISO 8601 with an offset (numbers
+  are refused) and IDs canonical UUIDs. The rule and override loaders share
+  `ehr_strata.tiers._yaml`, which now also refuses a file whose aliases
+  expand to more than 100,000 values, quickly; before, such a file hung both
+  loaders. Decisions, including why ITEM_TAG is deferred, are in ADR-0019;
+  SPEC sections 6, 7 and 9 updated (#18).
