@@ -154,6 +154,18 @@ def _rows(result: AqlResult, with_change_type: bool) -> list[VersionRow]:
     return rows
 
 
+def _check_advance(keys: list[Any], previous: Any) -> None:
+    """Refuse a page whose keys do not strictly follow ``previous`` and each other.
+
+    Without this a server, or a reader, that repeats a page would be paged
+    forever.
+    """
+    for key in keys:
+        if previous is not None and not key > previous:
+            raise ProtocolError("the keyset of an AQL page over VERSION did not advance")
+        previous = key
+
+
 def _check_page_size(page_size: int) -> None:
     if page_size < 1:
         raise ValueError("page_size must be at least 1")
@@ -177,10 +189,14 @@ async def read_changes(
     start = instant(since)
     found: list[VersionRow] = []
     page = _rows(await cdr.query(CHANGE_QUERY, {"from": start}, fetch=page_size), True)
+    previous: tuple[datetime, str] | None = None
     while True:
+        keys = [(row.committed, row.uid) for row in page]
+        _check_advance(keys, previous)
         found.extend(page)
         if len(page) < page_size:
             return found
+        previous = keys[-1]
         last = page[-1]
         parameters = {"from": start, "after_time": instant(last.committed), "after_uid": last.uid}
         page = _rows(await cdr.query(CHANGE_QUERY_AFTER, parameters, fetch=page_size), True)
@@ -203,7 +219,12 @@ async def read_live_versions(
     _check_page_size(page_size)
     found: dict[str, VersionRow] = {}
     page = _rows(await cdr.query(LIVE_QUERY, fetch=page_size), False)
+    previous: str | None = None
     while True:
+        keys = [row.uid for row in page]
+        _check_advance(keys, previous)
+        if keys:
+            previous = keys[-1]
         for row in page:
             found[row.versioned_object_id] = row
         if len(page) < page_size:

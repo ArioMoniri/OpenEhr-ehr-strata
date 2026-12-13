@@ -113,24 +113,38 @@ Discourse thread; every derived index has to solve this.
   overlap again, fetches and compares those compositions, and writes nothing:
   no record, no `meta`. Rows are not touched (their `xmin` stays), and the
   fingerprint is unchanged.
-- **The watermark** becomes the newest commit time read, and is written
-  after every other write of the cycle. A crash before it leaves the old
+- **The watermark** becomes the newest commit time read, never earlier than
+  it was unless a composition failed, and is written after every other write
+  of the cycle. A crash before it leaves the old
   watermark, so the next cycle reads the same window and completes the work.
   The store has no transaction that spans several upserts and `meta`; this
   ordering, with idempotent writes, gives the same guarantee for change
   detection: nothing is lost, and a composition can be at two versions in the
   index until the next cycle.
-- **Failures fail closed.** A composition that cannot be fetched, whose
-  flattening, assignment or embedding raises, or whose upsert the store
-  refuses with a `ValueError`, is logged with its version UID and the
-  exception's class name and listed in `CycleReport.failed`; the cycle goes on
-  and the composition's earlier records stay as they were. If the index does
-  not hold the composition yet, the watermark is held at its commit time, so
-  every following cycle reads it again until it succeeds; a failed update of
-  an indexed composition is retried by the version comparison. A composition
-  that cannot be indexed is therefore never silently lost, at the cost that a
-  composition that always fails keeps the window open behind it (rows behind
-  it are compared, not written, and the failure is logged every cycle).
+- **Only new texts are embedded.** The comparison with the stored record and
+  text comes before the embedder: a record whose text is stored keeps its
+  vector (one model per index, so the vector depends on the text alone). An
+  idle cycle embeds nothing, and a window held open by a failure embeds only
+  the failing composition again.
+- **A page must advance.** Each page's (commit time, UID) keys, or UIDs in the
+  live listing, must strictly follow the previous ones; otherwise the read
+  stops with `ProtocolError` instead of paging forever.
+- **Failures fail closed (rule 6).** When processing a new version of a
+  composition fails at any step (the fetch, which leaves its content unknown;
+  flattening, assignment or embedding raising; the store refusing an upsert
+  with a `ValueError`), all records of that composition are withdrawn from
+  every tier in the same cycle: those of an earlier version and those already
+  written from this one. The composition stays withdrawn until a version of it
+  is processed completely. It is logged with its version UID and a reason code
+  (the exception's class name) only, and the cycle goes on. It is kept for
+  retry: the watermark is held at its commit time (moved back if the
+  composition was refreshed from outside the window), so every following
+  cycle reads it again and lists it in `CycleReport.failed` until it
+  succeeds. A composition that always fails therefore keeps the window open
+  behind it; the rows behind it are compared, not written. The case this
+  closes: version 1 has an entry in Tier 0, version 2 makes it about a
+  relative (Tier 2) and fails; a reader without the Tier 2 scope must not go
+  on reading the version 1 copy.
 - **Partial compositions.** Entries the flattener skips (`entry_skipped`) are
   deterministic: reading again gives the same. Such a composition is stored
   with exactly the records the flattener built; a record from an earlier
@@ -147,9 +161,14 @@ Discourse thread; every derived index has to solve this.
   nothing: one index holds one of each, and moving `as_of` or the rules is
   retier's job (ADR-0013).
 - **Logs** hold version UIDs (and the versioned object ID of a deleted
-  composition), counts, flattener problem codes and exception class names, or
-  the text of an openEHR client error, which is safe by construction. Never an
-  EHR ID, a diagnostic path, a value or the text of another exception.
+  composition), counts, flattener problem codes and exception class names as
+  reason codes. Never an EHR ID, a diagnostic path, a value or the text of an
+  exception.
+  Whoever wires the worker into a service must also silence the HTTP
+  libraries of the client, which log EHR IDs: the logger `httpx2` at
+  `WARNING` (at `INFO` it writes every URL) and the `httpcore2` loggers above
+  `DEBUG` (response headers), as `docs/openehr-client.md` says; `strata`
+  (`ehr_strata.cli`) sets `httpx2`.
 - **Overlap** defaults to five minutes (`DEFAULT_OVERLAP`). A contribution of
   400 compositions took about 3 s on the Compose stack;
   `test_a_long_contribution_that_becomes_visible_behind_the_watermark_is_not_lost`
@@ -175,9 +194,18 @@ Departures from the decision above and known costs:
   at all is not, because the index cannot tell a composition with no indexable
   records (all unassigned, or no entries) from one that was missed, and
   fetching all of those on every cycle would cost a read per such composition
-  per cycle. Such a composition is read when it is in the window; a missed one
-  can only come from a failure, which holds the watermark, or from a
-  watermark set by hand. A rebuild reads everything.
+  per cycle. A failed composition is withdrawn but held in the window, so it
+  is not missed. What only a rebuild (drop, init, `run_cycle`) brings back:
+  - anything older than a watermark that was set by hand;
+  - after a change of the flattener or the serialiser code: compositions with
+    no indexed record, and the skipped entries of partial compositions (their
+    version is unchanged, so no cycle reads them again);
+  - after a rules change: records the old rules left unassigned. They were
+    never stored, so retier, which works from the index alone, cannot add
+    them.
+
+  `meta` records no flattener or serialiser version yet, so nothing detects
+  the second case; that is a follow-up.
 - **Every cycle reads the whole index and the whole live listing.**
   `iter_records` returns full records and vectors; for a large index a store
   method that lists only (versioned object ID, version UID) per composition

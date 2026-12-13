@@ -25,18 +25,20 @@ A write is skipped when the stored record, text, tiers, band, rule trace and
 ``as_of`` are already what the cycle computed, so a second cycle without a
 change in EHRbase writes nothing.
 
-Failures. A composition that cannot be fetched, whose flattening, assignment
-or embedding raises, or that the store refuses with a ``ValueError``, is
-logged with its version UID and the exception's class name and listed in
-``CycleReport.failed``; the cycle goes on. Its earlier records, if any, stay
-as they were. The watermark does not pass the commit time of a failed
-composition the index does not hold yet, so the next cycle reads it again; a
-failed update of a composition the index does hold is retried by the version
-comparison of step 4 on every cycle. A composition the flattener can read
-only in part (entries reported as ``entry_skipped``) is not a failure: its
-readable entries are stored, records of the skipped entries from earlier
-versions are removed, and it is logged with its UID and the problem codes and
-listed in ``CycleReport.partial``. Retrying it would give the same result.
+Failures fail closed. A composition whose new version cannot be processed
+completely (the fetch fails, flattening, assignment or embedding raises, or
+the store refuses an upsert with a ``ValueError``) is withdrawn: all of its
+records are removed from every tier in the same cycle, whether they belong to
+an earlier version or were written in part from this one. It is logged with
+its version UID and a reason code (the exception's class name) only, listed in
+``CycleReport.failed``, and the cycle goes on. The watermark is held at its
+commit time, moved back if need be, so every following cycle reads it again
+and reports it again until a version is processed completely; until then
+nothing of it is in the index. A composition the flattener can read only in
+part (entries reported as ``entry_skipped``) is not a failure: its readable
+entries are stored, records of the skipped entries from earlier versions are
+removed, and it is logged with its UID and the problem codes and listed in
+``CycleReport.partial``. Retrying it would give the same result.
 
 Crashes. Writes are idempotent and the watermark is written last, so a cycle
 that stops half way (an exception from the store, a lost connection, a killed
@@ -44,9 +46,16 @@ process) leaves a watermark that makes the next cycle read the same window
 again, compare, and finish the work. Nothing is lost; at most a composition is
 briefly in the index at two versions.
 
+Only records whose text changed are embedded; a record whose text is stored
+already keeps its vector. An idle cycle embeds nothing.
+
 Nothing from the content of a composition is logged: only version UIDs,
 counts, problem codes and exception class names. Only one worker may write to
-an index at a time.
+an index at a time. The openEHR client's HTTP libraries log more than that:
+whoever wires the worker into a service must set the logger ``httpx2`` to
+``WARNING`` (at ``INFO`` it writes every URL, with EHR IDs) and keep the
+``httpcore2`` loggers above ``DEBUG`` (response headers with version UIDs);
+``ehr_strata.cli`` does the first (``docs/openehr-client.md``).
 """
 
 from __future__ import annotations
@@ -233,6 +242,16 @@ def _unchanged(stored: StoredRecord, entry: _Entry) -> bool:
     return True
 
 
+def _is_stored(stored: Mapping[str, StoredRecord], entry: _Entry) -> bool:
+    current = stored.get(entry.record.record_id)
+    return current is not None and _unchanged(current, entry)
+
+
+def _stored_text(stored: Mapping[str, StoredRecord], entry: _Entry) -> str | None:
+    current = stored.get(entry.record.record_id)
+    return None if current is None else current.text
+
+
 def _removal(stored: StoredRecord, rules: RuleSet, as_of: datetime) -> TierAssignment:
     """An assignment to no tier: an upsert with it removes the record from every tier."""
     return TierAssignment(
@@ -304,7 +323,11 @@ class _Cycle:
         logger.info("composition %s deleted: %d records removed", object_id, removed)
 
     async def refresh(self, version: VersionRow, stored: Mapping[str, StoredRecord]) -> bool:
-        """Bring one composition to ``version``; return ``False`` if it failed."""
+        """Bring one composition to ``version``; return ``False`` if it failed.
+
+        On failure the composition is withdrawn from the index (see
+        :meth:`_fail`); the caller keeps it for retry.
+        """
         object_id = version.versioned_object_id
         try:
             fetched = await self.cdr.get_composition(version.ehr_id, version.uid)
@@ -314,17 +337,21 @@ class _Cycle:
                 await self.delete(object_id, stored)
             return True
         except OpenEhrError as exc:
-            # str() of a client error is safe to log (docs/openehr-client.md).
-            self._fail(version, exc, str(exc))
+            await self._fail(version, bool(stored), exc)
             return False
         self.tally.compositions_read += 1
         try:
             paths = await self._paths(version.ehr_id, object_id)
             result = self._flattened(version, fetched, paths)
             entries, unassigned, empty = self._entries(result)
-            vectors = self.embedder.embed([entry.text for entry in entries])
+            pending = [e for e in entries if not _is_stored(stored, e)]
+            # A vector depends on the text alone (one model per index), so only
+            # a new text is embedded; an idle cycle embeds nothing.
+            new_texts = [e for e in pending if _stored_text(stored, e) != e.text]
+            embedded = self.embedder.embed([e.text for e in new_texts]) if new_texts else []
+            vectors = {e.record.record_id: v for e, v in zip(new_texts, embedded, strict=True)}
         except Exception as exc:
-            self._fail(version, exc, None)
+            await self._fail(version, bool(stored), exc)
             return False
         self._report_partial(version, result)
         self.tally.unassigned.extend(unassigned)
@@ -340,10 +367,11 @@ class _Cycle:
         wanted = {entry.record.record_id for entry in entries}
         written = removed = 0
         try:
-            for entry, vector in zip(entries, vectors, strict=True):
-                current = stored.get(entry.record.record_id)
-                if current is not None and _unchanged(current, entry):
-                    continue
+            for entry in pending:
+                record_id = entry.record.record_id
+                vector = vectors.get(record_id)
+                if vector is None:
+                    vector = list(stored[record_id].vector)
                 await self.store.upsert(entry.record, entry.assignment, entry.text, vector)
                 written += 1
             stale = [s for rid, s in stored.items() if rid not in wanted]
@@ -356,18 +384,21 @@ class _Cycle:
                     )
                     removed += 1
         except ValueError as exc:
-            self._fail(version, exc, None)
+            self._count(version.ehr_id, written, removed)
+            await self._fail(version, bool(stored) or written > 0, exc)
             return False
-        finally:
-            self.tally.records_written += written
-            self.tally.records_removed += removed
-            if written or removed:
-                self.tally.touched.add(version.ehr_id)
+        self._count(version.ehr_id, written, removed)
         if written or removed:
             logger.info(
                 "composition %s: %d records written, %d removed", version.uid, written, removed
             )
         return True
+
+    def _count(self, ehr_id: UUID, written: int, removed: int) -> None:
+        self.tally.records_written += written
+        self.tally.records_removed += removed
+        if written or removed:
+            self.tally.touched.add(ehr_id)
 
     def _entries(self, result: FlattenResult) -> tuple[list[_Entry], list[str], int]:
         """The assigned records with their texts, the unassigned IDs, the count without text."""
@@ -411,15 +442,25 @@ class _Cycle:
                 ", ".join(problems),
             )
 
-    def _fail(self, version: VersionRow, exc: BaseException, detail: str | None) -> None:
+    async def _fail(self, version: VersionRow, in_index: bool, exc: BaseException) -> None:
+        """Report a failed composition and withdraw whatever the index holds of it.
+
+        Fail closed (rule 6): the new version could not be processed in full,
+        so neither an earlier version nor part of this one may stay readable;
+        the new version could, for example, have moved an entry to Tier 2.
+        """
         reason = type(exc).__name__
         self.tally.failed.append(CompositionProblem(version.uid, reason))
-        # The text of an arbitrary exception may quote content; only its class
-        # name is logged, or the text of an openEHR client error, which is safe.
+        removed = 0
+        if in_index:
+            removed = await self.store.delete_composition(version.versioned_object_id)
+            self._count(version.ehr_id, 0, removed)
+        # The text of an exception may quote content: only its class name is logged.
         logger.warning(
-            "composition %s failed and will be retried: %s",
+            "composition %s failed and will be retried (%d records withdrawn): %s",
             version.uid,
-            detail if detail is not None else reason,
+            removed,
+            reason,
         )
 
 
@@ -499,8 +540,8 @@ async def run_cycle(
         versions = {s.record.provenance.composition_uid for s in stored.values()}
         if object_id not in changed and versions == {version.uid}:
             continue
-        ok = await cycle.refresh(version, stored)
-        if not ok and not stored:
+        if not await cycle.refresh(version, stored):
+            # Withdrawn from the index, so only the window can bring it back.
             held.append(version.committed)
 
     watermark = meta.ingestion_watermark

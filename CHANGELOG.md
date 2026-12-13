@@ -264,9 +264,12 @@ Keep a Changelog; the project has not made a release yet.
   for deletions, and `run_cycle` fetches, flattens, assigns, embeds and
   upserts changed compositions, removes deleted ones and records of entries
   that are gone, writes only what differs, and advances the watermark last.
-  A composition that fails is logged with its UID and retried; one the
-  flattener reads only in part is stored as far as it can be read. The
-  ADR-0008 amendment records the design (#23).
+  Only records whose text changed are embedded. A composition that fails at
+  any step is withdrawn from every tier (fail closed), logged with its UID and
+  a reason code, and retried every cycle until it is processed completely; one
+  the flattener reads only in part is stored as far as it can be read. The
+  ADR-0008 amendment records the design and what only a rebuild brings back
+  (#23).
 - `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target, absolute
   or relative and with its path percent-decoded once, resolves to a given
   entry of the same EHR) and `SharedCodeSource` (`shared_code`
