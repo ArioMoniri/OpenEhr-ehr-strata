@@ -414,6 +414,18 @@ def _final_paths(found: list[_Found]) -> list[str]:
     return paths
 
 
+def _enumerate(
+    composition: Mapping[str, Any], report: list[Diagnostic]
+) -> list[tuple[_Found, str]]:
+    """Return every ENTRY of the content with its final entry path, in document order.
+
+    The one enumeration of entries and paths: :func:`flatten` builds its
+    records from it and ``resolve.py`` reads entries back by it (ADR-0021).
+    """
+    found = _find_entries(composition.get("content"), "content", "", 0, report)
+    return list(zip(found, _final_paths(found), strict=True))
+
+
 # --- inside an entry --------------------------------------------------------------
 
 
@@ -818,10 +830,9 @@ def flatten(
     if not isinstance(composition, Mapping) or composition.get("_type") != "COMPOSITION":
         return FlattenResult(records=(), diagnostics=(Diagnostic("/", "not_a_composition"),))
     facts = _composition_facts(composition, composition_uid, report)
-    found = _find_entries(composition.get("content"), "content", "", 0, report)
     records = []
     folders = tuple(folder_paths)
-    for entry, entry_path in zip(found, _final_paths(found), strict=True):
+    for entry, entry_path in _enumerate(composition, report):
         record = _record(
             entry,
             entry_path,

@@ -271,6 +271,27 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
   its own `LIMIT` is 422. A column without `AS` is named `#<position>`.
 - A query that uses `$name` without passing the parameter is 400 with the
   message "Not implemented: Only primitive operands are supported".
+- **Rows of repeated siblings come back in heap order, not document
+  order.** The SQL EHRbase generates has no `ORDER BY`; repeated siblings tie
+  on the index it reads (`comp_data_path_idx (vo_id, parent_num,
+  entity_concept)`), so their rows come back in `ctid` order. A composition
+  whose rows were partly written into space freed by earlier deletes or
+  updates (once VACUUM has recorded it) returns them out of document order,
+  in the same wrong order on every query. Canonical JSON from `GET`, and
+  `SELECT c`, is in document order. Measured: in the review of #23, 1 of 100
+  and 1 of 300 fresh compositions with eight same-named siblings after
+  mixed-size creates, deletes and a VACUUM, and 2 of 4,979 compositions in
+  the database; for issue 95, 4 of 100 twice after 200 mixed-size creates and
+  100 deletes with autovacuum only, and 0, 0 and 1 of 150 in runs that waited
+  for autovacuum first. Do not pick an AQL row by position; resolve the
+  flattener's `#<n>` in canonical JSON (`resolve_entry`, ADR-0021 amendment).
+- **`ORDER BY` does not restore document order.** No RM attribute holds a
+  sibling's position, and ordering by name, time or `uid` keeps the heap
+  order of the ties. `ORDER BY o` on a `CONTAINS` variable is 400.
+  `ORDER BY c/content[<archetype ID>,'<name>']` is accepted and sorts by
+  EHRbase's internal node index as a string (`c0.`, `c1.`, `c10.`, `c11.`,
+  `c2.`, ...): document order for at most ten entries in `content`, not
+  beyond (pinned by `test_flatten_roundtrip.py`).
 - RM `links`: `SELECT o/links` and `o/links/target/value` work for an ENTRY
   and for the composition. Each link is a row of its own: an entry with two
   links gives two rows, an entry without links one row with `null`. This is
