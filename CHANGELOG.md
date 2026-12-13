@@ -333,3 +333,10 @@ Keep a Changelog; the project has not made a release yet.
   (blank evidence among them) are counted and reported. The asyncpg store gains
   `iter_edges`; golden edge tests on synthetic patients. Recorded in amendments
   to ADR-0008, ADR-0017 and ADR-0020 (#31).
+- Flat vector mode, `ehr_strata.retrieval.flat_vector.FlatVectorRetriever`: one
+  nearest-neighbour search per searched tier, Tier 2 only through a store with
+  the Tier 2 scope, the lists merged by distance (score = negative cosine
+  distance), at most `k_per_tier` per tier, the index's embedder enforced
+  (`EmbedderMismatchError`), past-band records only with a filter or primacy,
+  look-ups of a page run concurrently; passes the retriever conformance suite
+  in memory and on PostgreSQL. ADR-0022 amended (#35).
