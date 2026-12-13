@@ -4,6 +4,10 @@
 # Tests that need the running compose stack are excluded from `make test`.
 UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
 
+# Compose reads .env by itself. The tests get the same file through uv, which,
+# like Compose, lets a variable already set in the shell win over the file.
+ENV_FILE := $(if $(wildcard .env),--env-file .env)
+
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
 
@@ -28,7 +32,7 @@ down: ## Stop the compose stack and remove its volumes
 	docker compose down -v
 
 test-int: ## Run integration and golden tests against the running stack
-	uv run --frozen pytest -m "integration or golden"
+	uv run --frozen $(ENV_FILE) pytest -m "integration or golden"
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .

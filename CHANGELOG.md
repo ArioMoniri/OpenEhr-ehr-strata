@@ -19,4 +19,6 @@ Keep a Changelog; the project has not made a release yet.
 - Compose stack (`compose.yaml`, `make up`, `make down`, `make test-int`):
   EHRbase 2.40.0 on PostgreSQL 16.16 and an index database on PostgreSQL 18
   with pgvector 1.0.0, all pinned by tag and digest, all with health checks;
-  integration tests for the stack; `httpx2` and `asyncpg` pinned (#3).
+  integration tests for the stack; one `.env` file drives both Compose and
+  the tests. Pinned `httpx2` 2.18.1 and `asyncpg` 0.32.0 (runtime) and `anyio`
+  4.16.0 and `pyyaml` 6.0.4 (tests) (#3).

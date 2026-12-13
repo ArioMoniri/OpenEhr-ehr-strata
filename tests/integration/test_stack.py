@@ -135,8 +135,8 @@ def test_one_env_file_drives_compose_and_the_integration_tests(
     checkout = _makefile_copy(repo_root, tmp_path)
     (checkout / ".env").write_text("EHRBASE_PORT=28099\n", encoding="utf-8")
     test_int = _make_dry_run(checkout, "test-int")
-    assert "--env-file .env" in test_int
-    assert test_int.index("--env-file .env") < test_int.index("pytest")
+    # The option belongs to uv, so it comes before the command uv runs.
+    assert "uv run --frozen --env-file .env pytest " in test_int
 
 
 def test_integration_tests_run_without_an_env_file(repo_root: Path, tmp_path: Path) -> None:

@@ -20,6 +20,9 @@ and Streamable HTTP transports, targeting protocol revision 2026-07-28.
   `httpx2`. Our own HTTP client therefore uses `httpx2` as well, to have one
   HTTP stack.
 - FastAPI 0.168.0, Pydantic 2.14.4, uvicorn 0.56.0 (PyPI, December 2026).
+- `httpx2` 2.18.1 (2026-12-07, BSD-3-Clause, github.com/pydantic/httpx2) is
+  the current stable release and is the version pinned. PyPI, checked
+  2026-12-13.
 
 ## Security notes
 No regulator-issued guidance for MCP in healthcare was found. We follow the

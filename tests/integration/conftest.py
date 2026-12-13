@@ -8,10 +8,10 @@ Environment variables (defaults match ``compose.yaml``):
 
 ``STRATA_EHRBASE_URL``
     Base URL of EHRbase including its ``/ehrbase`` context path. Default
-    ``http://localhost:${EHRBASE_PORT:-8080}/ehrbase``.
+    ``http://127.0.0.1:${EHRBASE_PORT:-8080}/ehrbase``.
 ``STRATA_INDEX_DSN``
     DSN of the index database. Default
-    ``postgresql://postgres:<password>@localhost:${INDEX_DB_PORT:-5433}/strata_index``
+    ``postgresql://postgres:<password>@127.0.0.1:${INDEX_DB_PORT:-5433}/strata_index``
     with the password from ``INDEX_DB_PASSWORD`` or the Compose default.
 ``STRATA_STACK_TIMEOUT``
     Seconds to wait for the stack to answer. Default 120.
@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -47,14 +48,17 @@ class Stack:
 def _stack_from_environment() -> Stack:
     ehrbase_port = os.environ.get("EHRBASE_PORT", "8080")
     index_port = os.environ.get("INDEX_DB_PORT", "5433")
-    index_password = os.environ.get("INDEX_DB_PASSWORD", _DEV_INDEX_DB_PASSWORD)
+    # Percent-encoded, so a password with "@", ":" or "/" still gives a valid DSN.
+    index_password = urllib.parse.quote(
+        os.environ.get("INDEX_DB_PASSWORD", _DEV_INDEX_DB_PASSWORD), safe=""
+    )
     return Stack(
         ehrbase_url=os.environ.get(
-            "STRATA_EHRBASE_URL", f"http://localhost:{ehrbase_port}/ehrbase"
+            "STRATA_EHRBASE_URL", f"http://127.0.0.1:{ehrbase_port}/ehrbase"
         ).rstrip("/"),
         index_dsn=os.environ.get(
             "STRATA_INDEX_DSN",
-            f"postgresql://postgres:{index_password}@localhost:{index_port}/strata_index",
+            f"postgresql://postgres:{index_password}@127.0.0.1:{index_port}/strata_index",
         ),
     )
 
