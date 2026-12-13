@@ -1076,8 +1076,10 @@ async def test_a_contribution_is_refused_as_a_whole(
     invalid = copy.deepcopy(valid)
     invalid["category"]["defining_code"]["code_string"] = "431"
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as refused:
         await client.create_contribution(ehr.ehr_id, _contribution([valid, invalid]))
+    # 400 here, where the composition endpoint answers 422 for the same content.
+    assert refused.value.status == 400
 
     stored = await client.query(
         "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id",

@@ -25,8 +25,10 @@ async with OpenEhrClient("http://127.0.0.1:8080/ehrbase") as client:
 
 `base_url` is EHRbase's root including its context path (`/ehrbase`). An
 `httpx2.AsyncClient` can be passed in (`http=`); it is then used as configured
-and not closed. `auth_headers=` is a function, plain or async, that returns the
-authentication headers for each request.
+and not closed. `timeout=` (seconds, default 30) is sent with every request,
+so it also holds for a passed-in client that has no timeout of its own.
+`auth_headers=` is a function, plain or async, that returns the authentication
+headers for each request.
 
 ## Methods and endpoints
 
@@ -50,6 +52,8 @@ Paths are relative to `<base_url>/rest/openehr/v1` unless they start with
 | `get_composition` | `GET /ehr/{ehr_id}/composition/{version UID or versioned object ID}[?version_at_time=]` | 200 |
 | `delete_composition` | `DELETE /ehr/{ehr_id}/composition/{preceding version UID}` | 204 |
 | `get_revision_history` | `GET /ehr/{ehr_id}/versioned_composition/{id}/revision_history` | 200 |
+| `get_version` | `GET /ehr/{ehr_id}/versioned_composition/{id}/version/{version UID}` | 200 |
+| `create_contribution` | `POST /ehr/{ehr_id}/contribution` with `Prefer: return=representation` | 201 |
 | `query`, `query_pages`, `query_all` | `POST /query/aql` with `q`, `query_parameters`, `offset`, `fetch` | 200 |
 | `create_directory` | `POST /ehr/{ehr_id}/directory` | 204 or 201 |
 | `update_directory` | `PUT /ehr/{ehr_id}/directory` with `If-Match` | 204 or 200 |
@@ -61,11 +65,39 @@ the FLAT format (`application/openehr.wt.flat.schema+json`), chosen with
 `format=CompositionFormat.CANONICAL` or `.FLAT`. A FLAT write needs
 `template_id`, sent as the `templateId` query parameter.
 
+`get_version` returns one ORIGINAL_VERSION as a typed `Version`: its commit
+audit (time, change type, committer), the contribution it belongs to, the
+preceding version UID and the composition as `data`. It also answers for the
+version that is a deletion, which `get_composition` cannot show.
+`create_contribution` commits several versions in one request. It is not in
+the endpoint table of SPEC section 7 and nothing in the product uses it yet;
+it exists because the change-detection tests need a commit with several
+compositions. Whether the loader should use it is a decision for its issue.
+
+Results are frozen pydantic models. Frozen is shallow: `body` and `data` are
+the dictionaries the answer was parsed into and can be changed, and a result
+that holds one is not hashable.
+
 ## Errors
 
-Every error is an `OpenEhrError` with `status`, `method`, `url` (without query
-string and credentials), `server_error` and `server_message` (the `error` and
-`message` fields of EHRbase's answer, read from JSON or XML).
+Every error is an `OpenEhrError`. Its text (`str()`, `repr()`, and so a
+traceback) is the method, the path template, the status and a fixed phrase
+for the status, and nothing else:
+
+```
+GET /rest/openehr/v1/ehr/{ehr_id}/composition/{uid} -> 404 Not Found
+```
+
+The text can be logged. The attributes carry the rest: `status`, `method`,
+`path_template`, `url` (without query string and credentials),
+`server_error` and `server_message` (the `error` and `message` fields of
+EHRbase's answer, read from JSON or XML). **`url`, `server_error` and
+`server_message` must never be logged.** The URL holds the EHR ID and the
+composition UID, and EHRbase's message quotes identifiers and values from
+the rejected request, so both can hold patient-related values. They are for
+the caller to act on. Errors are not chained to the exception of the HTTP
+library or of the parser, whose texts hold the URL or parts of the answer,
+and a `ValueError` for a bad argument does not repeat the argument.
 
 | Exception | When |
 |---|---|
@@ -97,9 +129,15 @@ method, the path template, the status and the duration; `DEBUG` below 500,
 patient data and are never logged, and neither are query strings, identifiers,
 headers or server messages.
 
-The HTTP library logs by itself: logger `httpx2` writes the full URL of every
-request at `INFO`, which includes EHR IDs and the `subject_id` query parameter.
-A service that uses this client should keep that logger at `WARNING`.
+What a service that uses this client has to do:
+
+- Set the logger `httpx2` to `WARNING`. At `INFO` it writes the full URL of
+  every request, with EHR IDs and the `subject_id` query parameter.
+- Keep the loggers under `httpcore2` above `DEBUG`. At `DEBUG` they write the
+  response headers; `ETag` and `Location` hold version UIDs and EHR IDs.
+- Log an error as `str(exc)` or with its traceback, which hold what is
+  described under Errors, and never its `url`, `server_error` or
+  `server_message`.
 
 ## Item tags
 
@@ -130,6 +168,10 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
 - The upload endpoint produces XML only (`Accept: application/json` is 406).
   Error bodies follow the `Accept` header: JSON, or XML
   (`<HashMap><error>..</error><message>..</message></HashMap>`).
+- `GET /definition/template/adl1.4/{id}` returns the web template for
+  `Accept: application/openehr.wt+json` and also for
+  `Accept: application/json`; the OPT comes with `Accept: application/xml`.
+  The client asks for the web template with the specific media type.
 - `GET /definition/template/adl2` is 501.
 
 **Compositions**
@@ -155,12 +197,26 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
 - Validation failures are 422 with the offending path in the message;
   unreadable content is 400.
 - **Template validation does not catch a wrong data value type.** The test
-  template constrains its one element to `DV_TEXT`; a composition carrying a
-  `DV_QUANTITY`, `DV_COUNT` or `DV_BOOLEAN` there is stored (201) and read
-  back as sent. Wrong codes, missing mandatory attributes, unknown nodes and
-  broken invariants are rejected. Committing to EHRbase is therefore not a
-  complete check of builder output (ADR-0004); seen with this template and
-  the default configuration of the image, other settings not tried.
+  template constrains its one element to `DV_TEXT`. What EHRbase did with
+  other values there, with the default configuration of the image
+  (`ehrbase.validation.*` all `true`, external terminology validation off):
+
+  | Value put where the template wants a `DV_TEXT` | Answer |
+  |---|---|
+  | `DV_QUANTITY` with units, `DV_COUNT`, `DV_BOOLEAN`, `DV_DATE_TIME`, `DV_DATE`, `DV_TIME`, `DV_DURATION`, `DV_IDENTIFIER`, `DV_URI`, `DV_EHR_URI`, `DV_ORDINAL`, `DV_SCALE`, `DV_PARSABLE`, `DV_PARAGRAPH`, `DV_INTERVAL`, `DV_PROPORTION` (type 0), `DV_MULTIMEDIA` with a URI | stored (201 or 204), read back as sent |
+  | `DV_CODED_TEXT` with an unknown terminology or an unknown code | stored |
+  | `DV_QUANTITY` without units, `DV_ORDINAL` without symbol, `DV_CODED_TEXT` without code, `DV_PROPORTION` that breaks its own type, `DV_INTERVAL` with lower above upper, `DV_TEXT` with value `null` | 422 |
+  | unknown `_type`, a value that is not a data value (`CLUSTER`, a string, a list), a number or date that cannot be parsed | 400 |
+  | `DV_TEXT` whose value has a NUL character | **500** |
+
+  So EHRbase rejects a value that is invalid as an RM object in itself and
+  does not compare its type with the template. Committing to EHRbase is not a
+  complete check of builder output (ADR-0004). The first, third and last row
+  are pinned by `test_what_ehrbase_validation_lets_through` for one or more
+  of their values; the rest was probed once on 2026-12-13 and is indicative.
+  All of it is for this one template. No wrong data value type was answered
+  with 500 here; templates edited by hand to carry other constraints were
+  not tried in this issue.
 - FLAT: without `templateId` a FLAT `POST` is **500**, not a client error
   (the client refuses it before sending). For the test template, whose
   context has no archetyped `other_context`, FLAT output (the example endpoint
@@ -181,27 +237,58 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
 - **`WHERE` and `ORDER BY` work on `v/commit_audit/time_committed` but not on
   `v/commit_audit/time_committed/value`** (400 "Not implemented: WHERE:
   VERSION path … is not supported"). `ORDER BY` also needs the path in the
-  `SELECT` list. The query in ADR-0008 is written with `/value` and has to
-  drop it:
+  `SELECT` list. The query of ADR-0008:
 
   ```
-  SELECT e/ehr_id/value, v/uid/value, v/commit_audit/time_committed,
-         v/commit_audit/change_type/defining_code/code_string
+  SELECT e/ehr_id/value AS ehr_id, v/uid/value AS uid,
+         v/commit_audit/time_committed AS committed,
+         v/commit_audit/change_type/defining_code/code_string AS change_type
   FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c
-  WHERE v/commit_audit/time_committed > $watermark
-  ORDER BY v/commit_audit/time_committed
+  WHERE v/commit_audit/time_committed >= $from
+  ORDER BY v/commit_audit/time_committed ASC, v/uid/value ASC
   ```
 
-  `>` and `>=` compare at microsecond resolution; a parameter with a numeric
-  UTC offset is understood.
+  `>`, `>=` and `=` compare at microsecond resolution; a parameter with
+  microseconds and a numeric UTC offset is understood.
+- **`time_committed` is the time the request started, not the time of the
+  commit.** EHRbase reads the clock once per HTTP request. A contribution of
+  400 compositions got a commit time 0.65 s earlier than a single composition
+  that was committed and read while the contribution was still running; a
+  reader with a strict `>` on the commit time of that single composition then
+  got none of the 400. A change reader therefore re-reads an overlap that is
+  longer than the longest write (ADR-0008).
+- **Ties.** All versions stored by one contribution have the same
+  `time_committed`, to the microsecond. An order by commit time alone is not
+  total; `v/uid/value` is the tie-breaker.
+- **Keyset paging works.** `… AND (v/commit_audit/time_committed > $t OR
+  (v/commit_audit/time_committed = $t AND v/uid/value > $uid))` with the
+  `ORDER BY` above and `fetch` returned every row exactly once, with a page
+  size that cut through a tie.
+- The `value` of a returned `time_committed` has a fraction of varying length
+  (trailing zeros are dropped) and ends in `Z`. Parse it; the strings do not
+  sort.
 - Paging: `offset` needs `fetch` (422 otherwise), and `fetch` on a query with
   its own `LIMIT` is 422. A column without `AS` is named `#<position>`.
 - A query that uses `$name` without passing the parameter is 400 with the
   message "Not implemented: Only primitive operands are supported".
 - RM `links`: `SELECT o/links` and `o/links/target/value` work for an ENTRY
-  and for the composition. One link comes back as one object per row, an
-  entry without links as `null`. This is an observation; the flattener reads
-  links from canonical JSON (ADR-0002) and nothing is built on the AQL form.
+  and for the composition. Each link is a row of its own: an entry with two
+  links gives two rows, an entry without links one row with `null`. This is
+  an observation; the flattener reads links from canonical JSON (ADR-0002)
+  and nothing is built on the AQL form.
+
+**Versions and contributions**
+- `GET …/versioned_composition/{id}/version/{version UID}` returns an
+  `ORIGINAL_VERSION` with `uid`, `contribution`, `commit_audit`,
+  `lifecycle_state` and `data`. For a deletion it has
+  `preceding_version_uid` and change type 523 and no `data`. An unknown
+  version is 404.
+- `POST /ehr/{ehr_id}/contribution` needs `system_id` and `committer` in the
+  `audit` and in every `commit_audit` (400 without). The contribution ID is
+  in the answer body with `Prefer: return=representation`. A contribution
+  with one composition that breaks its template is refused as a whole and
+  stores nothing. The answer is 400, where the composition endpoint answers
+  422 for the same content.
 
 **RM links**
 - `links` on an ENTRY and on the COMPOSITION survive create, read and update

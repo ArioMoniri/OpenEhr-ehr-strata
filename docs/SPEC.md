@@ -109,7 +109,7 @@ Components and their package paths:
    compositions into per-episode FOLDERs through the directory API, and writes
    a manifest mapping generator IDs to the composition UIDs EHRbase assigned.
 2. **Detect.** The worker polls AQL over `VERSION` for compositions whose
-   `commit_audit/time_committed` is later than its watermark (ADR-0008). A
+   `commit_audit/time_committed` is `>= watermark − overlap` (ADR-0008). A
    reconciliation pass compares live composition UIDs with indexed ones to
    find deletions.
 3. **Flatten.** Each changed composition is fetched as canonical JSON and
@@ -358,9 +358,9 @@ failure mode for agents over health records (EHR-MCP, 2025).
 
 | Purpose | Endpoint |
 |---|---|
-| Templates | `POST /definition/template/adl1.4`, `GET /definition/template/adl1.4/{id}` (web template) |
-| EHR | `POST /ehr`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=` |
-| Composition | `POST`, `PUT`, `GET`, `DELETE /ehr/{ehr_id}/composition[/{uid}]` (canonical JSON and FLAT) |
+| Templates | `POST /definition/template/adl1.4`, `GET /definition/template/adl1.4` (list), `GET /definition/template/adl1.4/{id}` (web template), `GET /definition/template/adl1.4/{id}/example` |
+| EHR | `POST /ehr`, `PUT /ehr/{ehr_id}`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=&subject_namespace=` (both required) |
+| Composition | `POST`, `PUT`, `GET`, `DELETE /ehr/{ehr_id}/composition[/{uid}]` (canonical JSON and FLAT). `PUT` takes the versioned object ID with the preceding version UID in `If-Match`; `DELETE` takes the preceding version UID; FLAT needs `?templateId=` |
 | History | `GET /ehr/{ehr_id}/versioned_composition/{uid}/revision_history` |
 | Directory | `POST`, `PUT`, `GET /ehr/{ehr_id}/directory` |
 | Query | `POST /query/aql` |

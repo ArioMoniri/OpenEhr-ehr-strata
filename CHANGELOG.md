@@ -57,9 +57,15 @@ Keep a Changelog; the project has not made a release yet.
   (#17).
 - openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
   for EHR, template, composition (canonical JSON and FLAT), revision history,
-  AQL with paging, directory and, behind `item_tags_enabled`, the experimental
-  composition tags; typed errors carrying the status and EHRbase's message;
-  bounded retries for reads only; request logging without payloads. Tested
-  against the EHRbase of the Compose stack. What EHRbase 2.40.0 really answers
-  is recorded in `docs/openehr-client.md`. Adds EHRbase's test template
-  `minimal_observation` under `third_party/ckm/test-templates/` (#4).
+  single versions with their commit audit, contributions, AQL with paging,
+  directory and, behind `item_tags_enabled`, the experimental composition
+  tags; typed errors whose text is the method, the path template and the
+  status, with the URL and EHRbase's message as attributes only; a timeout on
+  every request; bounded retries for reads only; request logging without
+  payloads. Tested against the EHRbase of the Compose stack. What EHRbase
+  2.40.0 really answers is recorded in `docs/openehr-client.md`. Adds
+  EHRbase's test template `minimal_observation` under
+  `third_party/ehrbase/test-templates/`. ADR-0002 (feature notes), ADR-0004
+  (validation), ADR-0008 (query, overlap, keyset paging, reconciliation), SPEC
+  sections 4 and 7 and `docs/TEST_STRATEGY.md` are amended with what the
+  client's tests found (#4).

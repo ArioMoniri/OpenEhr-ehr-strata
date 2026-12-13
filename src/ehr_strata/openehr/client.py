@@ -643,7 +643,9 @@ class OpenEhrClient:
 
         Raises:
             ValidationError: the contribution or one of its versions is
-                malformed (400) or breaks its template (422); nothing is stored.
+                malformed or breaks its template; nothing is stored. EHRbase
+                answers 400 for both, where the composition endpoint answers
+                422 for a broken template constraint.
             NotFoundError: there is no such EHR.
         """
         response = await self._request(
