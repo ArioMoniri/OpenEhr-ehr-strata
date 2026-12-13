@@ -21,14 +21,14 @@ other contracts; a contract test asserts that they are the same objects. All
 models are frozen and refuse unknown fields. Changes against the spec text:
 
 - `Scope(tiers, ehr_ids)` and `IndexVersion(rules_version, as_of,
-  embedding_model_id, ingestion_watermark)` are defined (below).
+  embedding_model_id, fts_config, ingestion_watermark)` are defined (below).
 - `ContextItem` gains `band` (below).
 - `LayeredContext` gains `searched_tiers` and `not_requested_tiers` beside
-  `withheld_tiers` (below), and `mode` is the `RetrievalMode` literal instead
-  of `str`.
+  `withheld_tiers` (below), echoes the applied `ablations`, and `mode` is the
+  `RetrievalMode` literal instead of `str`.
 - `Retriever` gains a `mode` attribute (below).
-- `EhrAccessError` (a `PermissionError`), `TierPlan` and `plan_tiers` are
-  added.
+- `EhrAccessError` (a `PermissionError`), `IndexNotReadyError` (a
+  `RuntimeError`), `TierPlan` and `plan_tiers` are added.
 
 Nothing in the spec is removed or renamed.
 
@@ -46,7 +46,11 @@ written without it. #41 imports it.
 A request for an EHR outside `scope.ehr_ids` raises `EhrAccessError`, which
 the API turns into 403 (#42). An item reached through an edge may belong to
 another EHR (a relative, ADR-0012), but only to one in `scope.ehr_ids`;
-entry items always belong to the requested EHR.
+entry items always belong to the requested EHR. An edge whose other end is
+in an EHR outside the scope is never followed and never shown: the result
+over all the data must equal the result over the data of the scope's EHRs
+alone, which the suite checks, so no score, order or count may depend on
+another EHR either.
 
 ### Three tier statuses, decided by one function
 Every tier is named in exactly one of `searched_tiers`, `withheld_tiers` and
@@ -74,9 +78,16 @@ withheld Tier 2 items would tell a reader without the scope that a family
 history or variant exists. More than that, the result must be the same
 whether or not Tier 2 holds anything when Tier 2 is withheld: no item,
 score, order or edge may depend on it (a score normalised over all tiers
-would leak). The model cannot see the data, so the conformance suite checks
-this by comparing a retriever's result with that of the same retriever over
-the data without Tier 2.
+would leak), nor may the budget of `k_per_tier` for Tiers 0 and 1 be spent
+on Tier 2 records. The model cannot see the data, so the conformance suite
+checks this by comparing a retriever's result with that of the same
+retriever over the data without Tier 2, for every scope without Tier 2,
+every `max_tier`, with and without `no_tier2`, several `k_per_tier`, a
+primacy variant, and `no_links` and `no_time` for the tiered mode; its
+corpus holds a Tier 1 record reachable only through a Tier 2 record, which
+must not appear. `index_version` is excepted from the comparison: it is
+global metadata of the index (the rule file, the model, the watermark), the
+same for every caller, and says nothing about one patient's Tier 2.
 
 Within the result the model enforces what it can see: an item is listed
 under one of its own tiers, only a searched tier holds items, no item names a
@@ -105,9 +116,14 @@ How an item was reached is part of the result:
   entry item to a Tier 2 item is in the result, and #44 can explain it.
 - An item appears once in the whole result, in the list of one of its tiers.
 
-Frozen models can still be built without validation through
-`model_construct`; no producer may do that, and the suite checks results
-through the public fields.
+Pydantic models can still be built without validation through
+`model_construct`, and `model_copy(update=...)` changes fields without
+validating them. Both models set `revalidate_instances="always"`, so an
+item changed that way is validated again when a `LayeredContext` is built
+from it; a `LayeredContext` itself changed that way is not. No producer may
+use either, and the suite validates every result it receives again,
+`LayeredContext.model_validate(result.model_dump())`, and requires the
+same result back.
 
 ### `ContextItem.tiers` and `band`
 `tiers` is the set of tiers the record is in **within the caller's scope**:
@@ -125,7 +141,17 @@ weighting" and is never an entry point for semantic search. The contract
 turns that into one obligation every mode keeps: an entry item is of the
 `past` band only if the request has a filter or a primacy weight above
 zero. Issue #37's criterion "entry candidates come only from Tier 0, band
-current" is stricter and satisfies it.
+current" is stricter and satisfies it. #34 owns the primacy formula; the
+contract fixes only that a primacy weight above zero allows a past entry.
+
+`flat_aql` is exempt. ADR-0013 forbids past records as entry points of
+semantic search; the AQL baseline does no semantic search, it reads the
+patient's compositions in time order, and a past record is a legitimate
+answer of that query. Holding it to the rule would remove from the baseline
+exactly what it is there to show. The flat vector mode is semantic search
+and keeps the rule. So that the exemption does not bias the comparison, the
+evaluation (#46) reports the questions whose relevant set holds a record of
+the past band separately from the rest.
 
 `question` is natural language. How a mode searches with it, semantically,
 lexically or both and fused (ADR-0017 leaves fusion to the retriever, #37
@@ -138,7 +164,9 @@ through `filters`, which are `StructuredFilter`s with a `QuantityPredicate`
 Every filter matches every **entry** item. Items reached through edges are
 context for the entry items and are not filtered: a filter "troponin above
 40 ng/L" selects the observation, and the problem it links to is still
-shown. In the flat modes every item is an entry item, so every item matches.
+shown. Linked context items are exempt from filters. In the flat modes
+every item is an entry item, so every item matches; a flat mode never
+follows an edge.
 
 ### One ranking per result; scores are ranking signals
 Within each tier the items are in ranking order: `score` descending, then
@@ -146,7 +174,10 @@ Within each tier the items are in ranking order: `score` descending, then
 the items of one result, across its three lists, and nowhere else.
 `LayeredContext.ranked()` merges the three lists in that order; the
 evaluation (#48, #49) reads every mode through it, so recall@k and nDCG@k
-mean the same for a layered and a flat result.
+mean the same for a layered and a flat result. For that, #37 must make the
+scores of entry items and of items reached through edges comparable with
+each other; how is its own decision. Per-tier metrics count an item in
+every tier of `item.tiers`, not only in the list that holds it.
 
 A score is a ranking signal. It is not a probability, a relevance judgement,
 a risk or a clinical weight, and no field of the contract states a
@@ -161,7 +192,11 @@ checked by the same suite:
 - `plan_tiers` gives the same tier statuses in every mode;
 - a flat mode places each item in the list of its lowest searched tier and
   leaves `reached_by` empty;
-- the bound is the same, `k_per_tier` per tier;
+- the bound is the same: every mode returns at most `k_per_tier` items in
+  each tier's list. Issue #35's "top k" means this per-tier bound, not a
+  total. The evaluation compares modes by cutting `ranked()` at the same
+  total k for every mode, so a mode that fills three lists has no advantage
+  over one that fills fewer;
 - `no_tier2` is an ablation of every mode. `no_links` and `no_time` switch
   off parts only the tiered mode has, and a flat request naming one is
   refused, rather than run unchanged under a label that suggests otherwise;
@@ -169,16 +204,28 @@ checked by the same suite:
   have fixed orders of their own (#35: distance; #36: time descending) and
   record that with the mode.
 
-The contract tests run the suite against a tiered and a flat fake.
+The contract tests run the suite against a tiered, a flat vector and a
+flat AQL fake.
 
 ### `IndexVersion`
-`IndexVersion(rules_version, as_of, embedding_model_id,
+`IndexVersion(rules_version, as_of, embedding_model_id, fts_config,
 ingestion_watermark)`: the rule file version and the instant the tier
-memberships were computed for (ADR-0013), the embedding model and the commit
-time of the last ingested composition (ADR-0008), as in `public.meta`.
-`embedding_model_id` may be `None` only in a `flat_aql` result, which reads
-no index; `ingestion_watermark` is `None` for `flat_aql` or before the first
-ingestion.
+memberships were computed for (ADR-0013), the embedding model, the text
+search configuration and the commit time of the last ingested composition
+(ADR-0008), as `IndexMeta` carries them (ADR-0017). Every field is
+required. A mode that reads the index names all five; `flat_aql`, which
+reads no index, names the rule file version and `as_of` and sets the other
+three to `None`, and the model refuses any other combination.
+
+An index that has never been ingested has no version: a retriever over it
+raises `IndexNotReadyError` instead of answering, and the API turns that
+into 503 (#42). `flat_aql` does not read the index and never raises it.
+
+`flat_aql` assigns tiers itself (#36). It assigns them at the request's
+`as_of` if given, otherwise at an instant configured on the retriever, which
+the evaluation harness sets equal to the index's `as_of`, so that both
+baselines and the tiered mode tier the same records the same way. It never
+reads the clock: a result must not depend on when it was asked.
 
 `LayeredContext.as_of` is the reference instant of the time weighting: the
 request's `as_of`, or `index_version.as_of` when it gives none. Memberships
@@ -214,25 +261,34 @@ One `check_*` coroutine per obligation:
 
 - the members and the mode;
 - the example is not vacuous (items in every tier under the full scope);
-- the result's EHR, mode, `as_of` and index version;
+- the result's EHR, mode, ablations, `as_of` and index version;
 - tier statuses for all eight scopes, every `max_tier` and `no_tier2`,
   against an oracle written in the suite, not `plan_tiers`;
-- every item is a stored record with a tier, with the record's provenance,
-  codes, quantities, entry time and rule trace, its tiers within the scope,
-  its band, an EHR in the scope and stored edges only;
+- every item is a stored record with a tier, with the record's text,
+  provenance, codes, quantities, entry time and rule trace, its tiers within
+  the scope, its band, an EHR in the scope and stored edges only;
 - entry items match the filters and are `past` only with a filter or
-  primacy;
+  primacy (`flat_aql` exempt); a flat mode has entry items only;
 - the bound `k_per_tier`;
 - determinism over repeated calls;
 - the result without the Tier 2 scope equals the result over the data
-  without Tier 2;
+  without Tier 2, over the grid above, `index_version` aside;
+- the result equals the result over the data of the requested EHR alone,
+  when the scope holds that EHR only;
 - `EhrAccessError` for an EHR outside the scope, `ValueError` for another
-  mode.
+  mode, `IndexNotReadyError` over an index never ingested.
+
+Every result is validated again before any check reads it.
 
 The contract tests show that each check catches a retriever built to break
-it, from an item without provenance (which cannot be built at all) to Tier 2
-items in a result without the scope, a withheld tier reported as not
-requested, random tie-breaking and scores that count Tier 2 records.
+it, each pinned to the reason it fails: from an item without provenance
+(which cannot be built at all) or stranded by `model_copy`, to Tier 2 items
+in a result without the scope, a withheld tier reported as not requested,
+random tie-breaking, scores that count Tier 2 records or other EHRs, Tier 2
+records that take the budget of Tier 1, leaks only under a Tier 0 scope, a
+low `max_tier`, `no_links` or primacy, and changed text, codes, quantities,
+times, rules, bands and echoes. A test requires a broken retriever for every
+check.
 
 What the suite cannot check, and the mode issues test themselves:
 
@@ -242,6 +298,9 @@ What the suite cannot check, and the mode issues test themselves:
 - that `flat_aql` places items by the same tier assignment as the index:
   it reads EHRbase, not the index, so it must run the flattener and `assign`
   with the rule file and `as_of` it reports (#36);
+- that a retriever never reads the clock, beyond repeated calls agreeing;
+- that `model_copy` or `model_construct` was not used on the result itself,
+  beyond validating it again;
 - that scores mean what the mode documents;
 - that the band rule holds for requests other than the example.
 
@@ -273,15 +332,19 @@ What the suite cannot check, and the mode issues test themselves:
   tests; the index modes can load the standard corpus into a store, #36
   loads equivalent compositions and gives the corpus its flattener reads.
 - #36 tiers its results with the flattener and `assign`, so that the Tier 2
-  scope holds without the index; its `IndexVersion` names the rule file
-  version and `as_of`, with no model and no watermark.
+  scope holds without the index, at `req.as_of` or its configured instant;
+  its `IndexVersion` names the rule file version and that instant, with no
+  model, configuration or watermark.
 - #37 enters at Tier 0, current band, which satisfies the band rule; its
-  fusion and scores are its own ADR.
+  fusion and scores, comparable between entry and expansion, are its own
+  ADR. #34 owns the primacy formula.
 - #41 imports `Scope` and generates the schemas from these models.
-- #42 and #43 map `EhrAccessError` to 403, and set the scope from the
-  token, never from the body.
+- #42 and #43 map `EhrAccessError` to 403 and `IndexNotReadyError` to 503,
+  and set the scope from the token, never from the body.
 - #44 explains an item from its provenance and its `reached_by` chain.
-- #48 and #49 read results through `LayeredContext.ranked()`.
+- #48 and #49 read results through `LayeredContext.ranked()`, cut at the
+  same total k for every mode, and count per-tier metrics by `item.tiers`;
+  #46 reports past-band questions separately.
 
 ## Status
 Proposed.

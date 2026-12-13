@@ -417,7 +417,8 @@ class IndexVersion(BaseModel, frozen=True):        # ADR-0022
     rules_version: str
     as_of: datetime               # the instant the memberships were computed for
     embedding_model_id: str | None                # None only for flat_aql
-    ingestion_watermark: datetime | None          # last ingested commit time
+    fts_config: str | None                        # text search configuration; None only for flat_aql
+    ingestion_watermark: datetime | None          # last ingested commit time; None only for flat_aql
 
 class LayeredContext(BaseModel, frozen=True):
     ehr_id: UUID
@@ -429,7 +430,8 @@ class LayeredContext(BaseModel, frozen=True):
     searched_tiers: tuple[Tier, ...]               # ADR-0022: searched; empty list = nothing found
     withheld_tiers: tuple[Tier, ...]   # tiers the caller's scope did not allow
     not_requested_tiers: tuple[Tier, ...]          # ADR-0022: allowed, but left out by the request
-    index_version: IndexVersion
+    ablations: frozenset[Literal["no_links", "no_time", "no_tier2"]]   # ADR-0022: the request's, echoed
+    index_version: IndexVersion                    # global metadata of the index
     def ranked(self) -> tuple[ContextItem, ...]: ...   # all items by score, then record_id
 
 def plan_tiers(req: RetrievalRequest, scope: Scope) -> TierPlan: ...   # the statuses; pure
@@ -442,11 +444,17 @@ class Retriever(Protocol):
 # scope is withheld whatever the request says; above max_tier, or Tier 2
 # under no_tier2, not requested. A withheld tier reports nothing, not even a
 # count, and without the Tier 2 scope the result is what it would be with
-# Tier 2 empty. An item appears once, under one of its tiers; every edge in
-# reached_by starts at another item, and every reached item leads back to an
-# entry item of the requested EHR. An EHR outside the scope raises
-# EhrAccessError (a PermissionError). An entry item is in the past band only
-# if the request has a filter or primacy above zero (ADR-0013).
+# Tier 2 empty (index_version aside). An item appears once, under one of
+# its tiers; every edge in reached_by starts at another item, and every
+# reached item leads back to an entry item of the requested EHR; an edge to
+# an EHR outside the scope is never followed or shown. An EHR outside the
+# scope raises EhrAccessError (a PermissionError); an index never ingested
+# raises IndexNotReadyError (a RuntimeError). An entry item is in the past
+# band only if the request has a filter or primacy above zero (ADR-0013),
+# except in flat_aql, which does no semantic search. Flat modes follow no
+# edge. flat_aql tiers at req.as_of, else at an instant configured on the
+# retriever, never the clock. Every mode returns at most k_per_tier items
+# per tier; the evaluation cuts ranked() at the same total k for each mode.
 ```
 
 ### REST

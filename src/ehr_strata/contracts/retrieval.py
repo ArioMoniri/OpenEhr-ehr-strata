@@ -42,6 +42,7 @@ __all__ = [
     "Edge",
     "EdgeType",
     "EhrAccessError",
+    "IndexNotReadyError",
     "IndexVersion",
     "LayeredContext",
     "QuantityPredicate",
@@ -82,6 +83,14 @@ K_PER_TIER_MAX: Final[int] = 100
 """Upper bound on ``RetrievalRequest.k_per_tier``. Output is bounded (SPEC
 section 7, MCP); 100 is ten times the default and above every cut-off the
 evaluation reports (recall@10, nDCG@10)."""
+
+
+class IndexNotReadyError(RuntimeError):
+    """The index has never been ingested: it has no rules version, ``as_of`` or watermark.
+
+    A retriever over the index raises this instead of answering, so that an
+    empty result never stands for an index that holds nothing yet.
+    """
 
 
 class EhrAccessError(PermissionError):
@@ -256,7 +265,7 @@ def plan_tiers(req: RetrievalRequest, scope: Scope) -> TierPlan:
     return TierPlan(searched=searched, withheld=withheld, not_requested=not_requested)
 
 
-class ContextItem(BaseModel, frozen=True, extra="forbid"):
+class ContextItem(BaseModel, frozen=True, extra="forbid", revalidate_instances="always"):
     """One record in a result, with where it came from and how it was reached.
 
     ``provenance`` is required: an item without it cannot be constructed
@@ -326,19 +335,25 @@ class IndexVersion(BaseModel, frozen=True, extra="forbid"):
     rules_version: str = Field(min_length=1)
     """Version of the rule file every item's tiers were computed with."""
     as_of: datetime
-    """The instant the tier memberships were computed for (ADR-0013)."""
+    """The instant the tier memberships were computed for (ADR-0013). For
+    ``flat_aql``, which assigns tiers itself, the request's ``as_of`` or the
+    instant the retriever was configured with; never the clock."""
     embedding_model_id: str | None = Field(min_length=1)
-    """Model of the index's embeddings. ``None`` only for ``flat_aql``,
-    which does not read the index."""
+    """Model of the index's embeddings (``public.meta``). ``None`` for
+    ``flat_aql`` and only there: it does not read the index."""
+    fts_config: str | None = Field(min_length=1)
+    """Text search configuration of the index (``public.meta``). ``None``
+    for ``flat_aql`` and only there."""
     ingestion_watermark: datetime | None
-    """Commit time of the last composition ingested. ``None`` for
-    ``flat_aql``, or when nothing has been ingested yet."""
+    """Commit time of the last composition ingested (``public.meta``).
+    ``None`` for ``flat_aql`` and only there: an index that was never
+    ingested is refused with ``IndexNotReadyError``."""
 
     _aware = field_validator("as_of")(ensure_aware)
     _aware_watermark = field_validator("ingestion_watermark")(_optional_aware)
 
 
-class LayeredContext(BaseModel, frozen=True, extra="forbid"):
+class LayeredContext(BaseModel, frozen=True, extra="forbid", revalidate_instances="always"):
     """The result of one retrieval: items by tier, and what happened to each tier.
 
     Every tier is named in exactly one of ``searched_tiers``,
@@ -367,7 +382,13 @@ class LayeredContext(BaseModel, frozen=True, extra="forbid"):
     """Tiers the caller's scope did not allow."""
     not_requested_tiers: tuple[Tier, ...]
     """Tiers the scope allows but the request left out."""
+    ablations: frozenset[Ablation]
+    """The ablations that were applied: the request's."""
     index_version: IndexVersion
+    """What the result was computed from. Global metadata: it describes the
+    whole index (the watermark depends on every composition ingested), so
+    it is the one part of a result that is not required to be the same
+    whether or not Tier 2 holds anything."""
 
     _aware = field_validator("as_of")(ensure_aware)
     _statuses_are_integers = field_validator(
@@ -380,9 +401,34 @@ class LayeredContext(BaseModel, frozen=True, extra="forbid"):
         self._check_placement()
         self._check_order()
         self._check_paths()
-        if self.mode != "flat_aql" and self.index_version.embedding_model_id is None:
-            raise ValueError(f"mode {self.mode!r} reads the index, which has an embedding model")
+        self._check_ablations()
+        self._check_index_version()
         return self
+
+    def _check_ablations(self) -> None:
+        tiered_only = self.ablations & ABLATIONS_OF_THE_TIERED_MODE
+        if tiered_only and self.mode != "tiered":
+            raise ValueError(f"ablations {sorted(tiered_only)} exist only in the tiered mode")
+        if "no_tier2" in self.ablations and 2 in self.searched_tiers:
+            raise ValueError("Tier 2 was searched under the no_tier2 ablation")
+
+    def _check_index_version(self) -> None:
+        version = self.index_version
+        index_fields = (version.embedding_model_id, version.fts_config, version.ingestion_watermark)
+        if self.mode == "flat_aql":
+            if any(value is not None for value in index_fields):
+                raise ValueError(
+                    "flat_aql reads no index; it names no model, configuration or watermark"
+                )
+        elif any(value is None for value in index_fields):
+            raise ValueError(
+                f"mode {self.mode!r} reads the index: it names its embedding model, "
+                "text search configuration and ingestion watermark"
+            )
+
+    @field_serializer("ablations")
+    def _ablations_in_order(self, value: frozenset[Ablation]) -> list[Ablation]:
+        return sorted(value)
 
     def _check_statuses(self) -> None:
         named: list[Tier] = []
@@ -488,20 +534,28 @@ class Retriever(Protocol):
 
     * it answers only requests of its own ``mode`` and raises ``ValueError``
       for another, so a result is never labelled with a mode that did not
-      produce it. The result's ``mode`` is the request's;
-    * it raises ``EhrAccessError`` if the requested EHR is not in the scope;
+      produce it. The result's ``mode`` and ``ablations`` are the request's;
+    * it raises ``EhrAccessError`` if the requested EHR is not in the scope,
+      and ``IndexNotReadyError`` over an index that was never ingested;
     * the result's tier statuses are ``plan_tiers(req, scope)``; nothing is
-      read from a withheld tier, and the result is the same whether or not
-      Tier 2 holds anything when Tier 2 is withheld: no item, count, score,
-      order or edge depends on it;
+      read from a withheld tier, and without the Tier 2 scope the result,
+      ``index_version`` aside, is the same whether or not Tier 2 holds
+      anything: no item, count, score, order, budget or edge depends on it;
+    * likewise no edge is followed through, and nothing depends on, a record
+      of an EHR outside the scope;
     * every item is a stored record with at least one tier; its provenance,
-      codes, quantities and entry time are the record's, its ``tiers`` are
-      the record's tiers within the scope, and its EHR is in the scope;
-    * every entry item matches every filter of the request, and is of the
+      text, codes, quantities, entry time and rule trace are the record's,
+      its ``tiers`` are the record's tiers within the scope, and its EHR is in
+      the scope;
+    * every entry item matches every filter of the request. Except in
+      ``flat_aql``, which does no semantic search, an entry item is of the
       ``past`` band of Tier 0 only if the request has a filter or a primacy
       weight above zero (ADR-0013);
+    * in the flat modes every item is an entry item;
     * each tier holds at most ``req.k_per_tier`` items;
-    * the same request, scope and data give the same result.
+    * the same request, scope and data give the same result; the result is
+      built through validation (never ``model_construct`` or
+      ``model_copy(update=...)``), so validating it again changes nothing.
 
     ``isinstance(obj, Retriever)`` checks only that both members exist.
     """
@@ -515,5 +569,7 @@ class Retriever(Protocol):
         Raises:
             EhrAccessError: if ``req.ehr_id`` is not in ``scope.ehr_ids``.
             ValueError: if ``req.mode`` is not this retriever's mode.
+            IndexNotReadyError: if the retriever reads an index that was
+                never ingested.
         """
         ...
