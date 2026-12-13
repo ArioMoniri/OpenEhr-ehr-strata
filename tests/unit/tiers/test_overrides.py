@@ -25,6 +25,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from tier_factory import (
     AS_OF,
+    BLOOD_PRESSURE,
     FAMILY_HISTORY,
     PROBLEM,
     VARIANT_CLUSTER,
@@ -40,6 +41,7 @@ from ehr_strata.tiers.overrides import (
     Override,
     OverrideConflictError,
     OverrideDocumentError,
+    OverrideMismatchError,
     load_overrides,
 )
 
@@ -584,3 +586,147 @@ def test_the_storage_decision_is_recorded_in_an_adr() -> None:
     text = adr.read_text(encoding="utf-8")
     assert "override" in text.lower()
     assert "ITEM_TAG" in text
+
+
+# --- Review of PR #76: time, UUID spelling, format, positional paths ---------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [1764511200, "1764511200", 1.7e9, 0, -1, "1764511200.5", True, 20261130],
+    ids=repr,
+)
+def test_a_number_is_not_a_time(value: Any) -> None:
+    # Lax pydantic would read these as Unix timestamps.
+    (problem,) = problems_of(document(entry(time=value)))
+    assert problem.startswith("overrides[0] (OVR-0001): time")
+    assert "ISO 8601" in problem
+
+
+def test_a_number_is_not_a_time_in_the_file(tmp_path: Path) -> None:
+    text = SAMPLE.replace("2026-11-30T14:00:00Z", "20261130")
+    with pytest.raises(OverrideDocumentError, match=r"overrides\[0\] \(OVR-0001\): time.*ISO"):
+        load_overrides(write(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-11-30T14:00:00+00:00",
+        "2026-11-30T14:00:00.250Z",
+        "2026-11-30T15:00:00+01:00",
+        datetime(2026, 11, 30, 14, 0, tzinfo=UTC),
+    ],
+    ids=str,
+)
+def test_an_iso_time_with_an_offset_is_accepted(value: Any) -> None:
+    assert override(time=value).time.utcoffset() is not None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"urn:uuid:{VOID}",
+        "{" + VOID + "}",
+        VOID.replace("-", ""),
+        f" {VOID}",
+        f"{VOID}\n",
+        UUID(VOID).int,
+    ],
+    ids=repr,
+)
+def test_only_the_canonical_uuid_spelling_is_accepted(value: Any) -> None:
+    (problem,) = problems_of(document(entry(versioned_object_id=value)))
+    assert "versioned_object_id" in problem
+    assert "8-4-4-4-12" in problem
+
+
+def test_a_canonical_uuid_in_any_case_is_normalised() -> None:
+    mixed = VOID[:8].upper() + VOID[8:]
+    assert override(versioned_object_id=mixed).versioned_object_id == UUID(VOID)
+    assert str(override(versioned_object_id=VOID.upper()).versioned_object_id) == VOID
+
+
+@pytest.mark.parametrize("fmt", [True, 1.0, "1", None])
+def test_format_must_be_the_integer_1(fmt: Any) -> None:
+    problems = problems_of({"format": fmt, "overrides": []})
+    assert any(problem.startswith("format:") for problem in problems)
+
+
+def entry_at(record: CanonicalRecord, archetype: str, version: int) -> CanonicalRecord:
+    """Another entry, of ``archetype``, at the same path in version ``version``."""
+    moved = make_record(archetype=archetype)
+    return version_of(moved, f"{VOID}::local.ehrbase.org::{version}")
+
+
+def test_a_path_is_positional_and_an_override_follows_the_position() -> None:
+    # Version 1 has entry A (a blood pressure) at items[0]; the override is
+    # for it. Version 2 has another entry B (a problem) at items[0]. The key
+    # is the same, so without a guard the override applies to B. This pins
+    # the behaviour ADR-0019 describes; it is a question for clinical review.
+    rules = rule_set(("T1-R", TRUE, [1]), ("T1-P", {"rm_type": "EVALUATION"}, [1]))
+    pinned = one(tiers=[0], band="past")
+    first = assign(make_record(), rules, AS_OF, pinned)
+    assert first.override is not None
+    second = assign(entry_at(make_record(), PROBLEM, 2), rules, AS_OF, pinned)
+    assert second.tiers == frozenset({0})
+    assert second.override is not None
+
+
+def test_an_override_that_follows_its_position_into_tier_2_is_refused() -> None:
+    record = entry_at(make_record(), FAMILY_HISTORY, 2)
+    assert assign(record, HEREDITARY, AS_OF).tiers == frozenset({2})
+    with pytest.raises(OverrideConflictError, match="T2-FAMILY"):
+        assign(record, HEREDITARY, AS_OF, one(tiers=[1], band=None))
+
+
+def test_the_archetype_guard_applies_while_the_entry_is_the_same() -> None:
+    guarded = one(archetype_id=BLOOD_PRESSURE)
+    result = assign(
+        version_of(make_record(), f"{VOID}::local.ehrbase.org::2"), CHRONIC, AS_OF, guarded
+    )
+    assert result.tiers == frozenset({0})
+    assert result.override is not None
+
+
+def test_the_archetype_guard_refuses_another_entry_at_the_same_path() -> None:
+    guarded = one(archetype_id=BLOOD_PRESSURE)
+    record = entry_at(make_record(), PROBLEM, 2)
+    with pytest.raises(OverrideMismatchError) as caught:
+        assign(record, CHRONIC, AS_OF, guarded)
+    message = str(caught.value)
+    assert "OVR-0001" in message
+    assert BLOOD_PRESSURE in message and PROBLEM in message
+    # Never applied: it is not an OverrideConflictError about Tier 2 either.
+    assert not isinstance(caught.value, OverrideConflictError)
+
+
+def test_the_archetype_guard_is_checked_before_tier_2() -> None:
+    with pytest.raises(OverrideMismatchError):
+        assign(
+            entry_at(make_record(), FAMILY_HISTORY, 2),
+            HEREDITARY,
+            AS_OF,
+            one(tiers=[1], band=None, archetype_id=BLOOD_PRESSURE),
+        )
+
+
+@pytest.mark.parametrize("value", ["", "  ", f" {PROBLEM}", 3])
+def test_a_malformed_archetype_guard_is_rejected(value: Any) -> None:
+    (problem,) = problems_of(document(entry(archetype_id=value)))
+    assert problem.startswith("overrides[0] (OVR-0001): archetype_id")
+
+
+def test_the_archetype_guard_does_not_change_the_contract() -> None:
+    result = assign(make_record(), CHRONIC, AS_OF, one(archetype_id=BLOOD_PRESSURE))
+    assert set(OverrideRef.model_fields) == {"override_id", "author", "time", "reason"}
+    assert result.override == override().ref
+
+
+def test_the_archetype_guard_is_read_from_the_file(tmp_path: Path) -> None:
+    text = SAMPLE.replace(
+        "    tiers: [0]\n", f"    archetype_id: {BLOOD_PRESSURE}\n    tiers: [0]\n", 1
+    )
+    first, second = load_overrides(write(tmp_path, text))
+    assert first.archetype_id == BLOOD_PRESSURE
+    assert second.archetype_id is None
