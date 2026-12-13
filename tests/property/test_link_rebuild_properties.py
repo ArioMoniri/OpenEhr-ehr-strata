@@ -16,6 +16,12 @@ of a test-only terminology; entries about the mother put a record in Tier 2,
 an override puts one in Tier 1. Directory filings are made with the commit
 they name, because a change to the directory alone is found only by a
 rebuild (ADR-0020 amendment).
+
+The link builder is bounded at three members per group, so that groups
+straddle the bound and grow past it and shrink back between cycles; entries
+of either EHR may be placed in Tier 2 by an override, so the mother's EHR has
+Tier 2 records of its own and ``patient_to_relative`` edges come and go
+(the recompute of the proband when they change, ADR-0020 amendment).
 """
 
 from __future__ import annotations
@@ -27,12 +33,12 @@ from uuid import UUID
 
 import anyio
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 
 from ehr_strata.contracts import EntryRef, RelativeLink
 from ehr_strata.embed import HashingEmbedder
-from ehr_strata.links.builder import LinkBuilder, LinkConfig, run_linked_cycle
+from ehr_strata.links.builder import LinkBuilder, LinkConfig, LinkedCycleReport, run_linked_cycle
 from ehr_strata.openehr import Directory, NotFoundError
 from ehr_strata.tiers import Override, OverrideSet, RuleSet, load_rules
 from support.ingest_fakes import FakeCdr, RecordingStore
@@ -59,6 +65,8 @@ AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
 OVERLAP = timedelta(minutes=5)
 CODES: tuple[tuple[str, str] | None, ...] = (None, (SNOMED, "38341003"), (TEST_TERMINOLOGY, "T-2"))
 RULES: RuleSet = load_rules()
+BOUND = 3
+"""Small, so that groups straddle the bound and cross it both ways between cycles."""
 EMBEDDER = HashingEmbedder(dim=8)
 
 
@@ -67,6 +75,7 @@ class EntryPlan:
     code: int
     relative: bool
     chronic: bool
+    tier2: bool = False
 
 
 entries = st.lists(
@@ -75,6 +84,7 @@ entries = st.lists(
         code=st.integers(0, len(CODES) - 1),
         relative=st.booleans(),
         chronic=st.booleans(),
+        tier2=st.booleans(),
     ),
     min_size=1,
     max_size=3,
@@ -93,7 +103,7 @@ operations = st.lists(
         st.tuples(st.just("delete"), st.integers(0, 9)),
         st.tuples(st.just("cycle"), crashes),
     ),
-    max_size=14,
+    max_size=18,
 )
 
 
@@ -152,7 +162,7 @@ class World:
         # the update, which the next cycle reads.
         self.overrides = [o for o in self.overrides if o.versioned_object_id != _object_id(uid)]
         for spec, plan in zip(specs, plans, strict=True):
-            if plan.chronic and not plan.relative:
+            if (plan.chronic or plan.tier2) and not plan.relative:
                 path = entry_path(spec.name if len(specs) > 1 else None)
                 self.overrides.append(
                     Override(
@@ -160,7 +170,7 @@ class World:
                         versioned_object_id=_object_id(uid),
                         entry_path=path,
                         archetype_id=OBSERVATION,
-                        tiers=frozenset({1}),
+                        tiers=frozenset({2} if plan.tier2 else {1}),
                         band=None,
                         author="SYNTHETIC author",
                         time=T0,
@@ -212,7 +222,7 @@ class World:
                 )
             )
         return LinkBuilder(
-            LinkConfig(episode_parent="episodes"),
+            LinkConfig(episode_parent="episodes", max_group_size=BOUND),
             relative_links=links,
             directory=self.directories,
         )
@@ -226,8 +236,8 @@ def new_store() -> RecordingStore:
     return RecordingStore(EMBEDDER.dim, EMBEDDER.model_id)
 
 
-async def run(world: World, store: RecordingStore, builder: LinkBuilder) -> None:
-    await run_linked_cycle(
+async def run(world: World, store: RecordingStore, builder: LinkBuilder) -> LinkedCycleReport:
+    return await run_linked_cycle(
         world.cdr,
         store,
         builder=builder,
@@ -263,7 +273,10 @@ async def scenario(steps: list[tuple[Any, ...]]) -> None:
     world.ehr_of[_object_id(first_uid)] = EHR_A
     first = (first_uid, [s.name for s in specs])
     world.live.append(first)
-    world.apply(("commit", EHR_B, [EntryPlan(1, False, True)], False, 0))
+    # The mother's own entry, placed in Tier 2 by an override: the relative
+    # link gives a patient_to_relative edge to it, which commits to B and
+    # updates of it move.
+    world.apply(("commit", EHR_B, [EntryPlan(1, False, False, tier2=True)], False, 0))
     builder = world.builder(first)
 
     store = new_store()
@@ -289,8 +302,13 @@ async def scenario(steps: list[tuple[Any, ...]]) -> None:
     await run(world, store, builder)
     assert_rows_within_their_tiers(store)
     fresh = new_store()
-    await run(world, fresh, builder)
+    clean = await run(world, fresh, builder)
     assert await store.fingerprint() == await fresh.fingerprint()
+    # What the examples exercised, for --hypothesis-show-statistics.
+    if any(r.edge.edge_type == "patient_to_relative" for r in store.edge_rows()):
+        event("patient_to_relative edges")
+    if clean.links.limited:
+        event("a group over the bound")
     report = await builder.rebuild(store)
     assert report.replaced == frozenset()
 

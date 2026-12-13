@@ -44,7 +44,7 @@ from ehr_strata.links.builder import (
     LinkedCycleReport,
     run_linked_cycle,
 )
-from ehr_strata.openehr import ConflictError, OpenEhrClient
+from ehr_strata.openehr import ConflictError, OpenEhrClient, ValidationError
 from ehr_strata.tiers import OverrideSet, RuleSet, load_rules
 from support.index_database import IndexDatabase, index_databases
 from support.link_compositions import TEMPLATE_ID, Spec, build
@@ -367,6 +367,95 @@ async def test_a_crash_before_the_edges_leaves_no_edge_to_a_record_moved_into_ti
     finally:
         await store.close()
         await probe.close()
+
+
+KILL_ONCE = """
+CREATE SEQUENCE public.strata_test_kill;
+CREATE FUNCTION public.strata_test_kill() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    -- nextval is not rolled back with the transaction it ends: once only.
+    IF nextval('public.strata_test_kill') = 1 THEN
+        PERFORM pg_terminate_backend(pg_backend_pid());
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER strata_test_kill BEFORE INSERT ON public.edges
+    FOR EACH ROW EXECUTE FUNCTION public.strata_test_kill();
+CREATE TRIGGER strata_test_kill BEFORE INSERT ON tier2.edges
+    FOR EACH ROW EXECUTE FUNCTION public.strata_test_kill();
+"""
+"""Ends the server process of the first session that inserts an edge row,
+inside its ``replace_edges`` transaction: a real lost connection mid-write."""
+
+
+async def test_a_connection_lost_inside_replace_edges_is_rolled_back_and_repaired(
+    client: OpenEhrClient,
+    example: dict[str, Any],
+    make_index: Callable[[], Awaitable[IndexDatabase]],
+    rules: RuleSet,
+    embedder: HashingEmbedder,
+) -> None:
+    index, probe_index = await make_index(), await make_index()
+    store, probe = await index.open(), await probe_index.open()
+    try:
+        for target in (store, probe):
+            await start_here(target)
+        committed = await commit_scenario(client, example, SCENARIO)
+        builder = builder_for(client, committed)
+        overrides = committed.override_set()
+        await cycle(client, store, builder, rules, embedder, overrides)
+        watermark = (await store.meta()).ingestion_watermark
+
+        ehr_p = committed.ehrs["P"]
+        moved = build(
+            example,
+            [
+                Spec("P-acute", code=SNOMED_CODE, relative=True),
+                Spec("P-mother", code=SNOMED_CODE, relative=True),
+            ],
+        )
+        await client.update_composition(ehr_p, committed.compositions["P-c1"], moved)
+        await index.admin.execute(KILL_ONCE)
+        with pytest.raises((asyncpg.PostgresError, ConnectionError, OSError)):
+            await cycle(client, store, builder, rules, embedder, overrides)
+        await store.close()
+        store = await index.open()
+        assert (await index.admin.fetchval("SELECT last_value FROM public.strata_test_kill")) == 1
+
+        # The edge transaction was rolled back; the record writes before it
+        # stand, and with them the store's removal of the moved record's rows.
+        assert (await store.meta()).ingestion_watermark == watermark
+        names = await ids_by_name(store, committed)
+        hidden = {names[n] for n in (*TIER2_NAMES, "P-acute")}
+        rows = await physical_rows(index.admin, committed.ehrs.values())
+        for row in rows["public"]:
+            assert not {row["src_record_id"], row["dst_record_id"]} & hidden
+        await assert_reader_sees_no_tier2_edge(index, committed, hidden, set())
+
+        await cycle(client, store, builder, rules, embedder, overrides)
+        await cycle(client, probe, builder, rules, embedder, overrides)
+        assert await stored_edges(store, committed) == await stored_edges(probe, committed)
+        assert await store.fingerprint() == await probe.fingerprint()
+    finally:
+        await store.close()
+        await probe.close()
+
+
+# --- EHRbase cannot report directory changes ----------------------------------------------
+
+
+async def test_ehrbase_refuses_contains_folder_in_aql(client: OpenEhrClient) -> None:
+    # Why a change of the directory alone is not seen by a cycle (ADR-0008 and
+    # ADR-0020 amendments for #31, docs/openehr-client.md). If an EHRbase
+    # upgrade enables it, this fails and the gap can be closed.
+    with pytest.raises(ValidationError) as refused:
+        await client.query("SELECT f/uid/value FROM EHR e CONTAINS FOLDER f")
+    assert refused.value.status == 400
+    assert (
+        "CONTAINS FOLDER is an experimental feature and currently disabled"
+        in refused.value.server_message
+    )
 
 
 # --- Criterion 3: rebuild -----------------------------------------------------------------

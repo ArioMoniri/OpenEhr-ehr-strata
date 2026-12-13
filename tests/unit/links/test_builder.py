@@ -21,6 +21,7 @@ a test-only terminology, nothing from a patient.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -42,10 +43,12 @@ from ehr_strata.data.variants import load_catalogue, load_conditions
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.index.store import StoredEdge
 from ehr_strata.links.builder import (
+    DEFAULT_MAX_GROUP_SIZE,
     HTTP_LOGGERS,
     LinkBuilder,
     LinkConfig,
     LinkedCycleReport,
+    LinkSourceError,
     quiet_http_logging,
     run_linked_cycle,
 )
@@ -744,10 +747,17 @@ async def test_blank_evidence_is_refused_reported_and_never_stored(
 
 
 class _Misbehaving:
-    """A source that breaks the contract in every way the builder checks."""
+    """A test-only source that proposes the edges it is told to, by entry name.
+
+    ``claimed`` is the name it puts in each edge (its own by default). An
+    end in no tier cannot be given: every stored record is in a tier, so the
+    builder's check that an end is given is also the check that it is
+    assigned.
+    """
 
     def __init__(self, name: str, edges: Sequence[tuple[str, str, str, dict[str, str]]]) -> None:
         self.name = name
+        self.claimed = name
         self._edges = edges
 
     def propose(
@@ -759,7 +769,7 @@ class _Misbehaving:
                 src_record_id=by_name.get(src, src),
                 dst_record_id=by_name.get(dst, dst),
                 edge_type=kind,  # type: ignore[arg-type]
-                source=self.name,
+                source=self.claimed,
                 evidence=evidence,
                 weight=1.0,
             )
@@ -767,37 +777,199 @@ class _Misbehaving:
         ]
 
 
-async def test_edges_that_break_the_contract_are_refused_by_reason(
-    rules: RuleSet, embedder: HashingEmbedder
+# A source that breaks the contract of ADR-0020 ("What every edge satisfies")
+# is a bug: the builder raises, the cycle stops before its watermark, and the
+# next cycle tries again. Blank evidence is the exception, refused and
+# counted, because shared_code proposes it for a white-space code the
+# flattener keeps (a known gap of the data, not a broken source).
+BROKEN = [
+    ("wrong_source", ("A-acute", "A-note", "rm_link", {"k": "v"}), "SYNTHETIC-other"),
+    ("self_edge", ("A-acute", "A-acute", "shared_code", {"k": "v"}), None),
+    ("end_not_given", ("A-acute", "nowhere", "shared_code", {"k": "v"}), None),
+    # Only the relative source is given records of several EHRs (every Tier 2
+    # record); elsewhere another EHR's record is an end not given.
+    ("crosses_ehrs", ("A-mother", "B-own", "shared_code", {"k": "v"}), "relative"),
+    (
+        "hereditary_outside_tier2",
+        ("A-acute", "A-note", "condition_to_family_history", {"k": "v"}),
+        None,
+    ),
+    ("duplicate", ("A-acute", "A-note", "rm_link", {"k": "v"}), "twice"),
+]
+
+
+@pytest.mark.parametrize(("reason", "edge", "twist"), BROKEN, ids=[b[0] for b in BROKEN])
+async def test_a_source_that_breaks_the_contract_fails_the_cycle_before_its_watermark(
+    rules: RuleSet,
+    embedder: HashingEmbedder,
+    reason: str,
+    edge: tuple[str, str, str, dict[str, str]],
+    twist: str | None,
 ) -> None:
     fam = family()
     store = new_store(embedder)
     builder = builder_for(fam)
     await cycle(fam, store, builder, rules, embedder)
     before = rows(store)
-    ok = {"k": "v"}
+    watermark = (await store.meta()).ingestion_watermark
+    fam.cdr.update(fam.a3, build(unit_base(), [Spec("A-note", code=OTHER_CODE)]), later(10))
+
+    bad = _Misbehaving("SYNTHETIC-bad", [edge, edge] if twist == "twice" else [edge])
+    if twist == "SYNTHETIC-other":
+        bad.claimed = twist
+    if twist == "relative":
+        builder._relative = bad  # type: ignore[assignment]  # a test-only source
+    else:
+        builder._sources = (*builder._sources, bad)  # a test-only source
+    with pytest.raises(LinkSourceError, match=reason) as raised:
+        await cycle(fam, store, builder, rules, embedder)
+
+    assert "SYNTHETIC-bad" in str(raised.value)
+    assert (await store.meta()).ingestion_watermark == watermark
+    assert rows(store) <= before  # nothing new written; A-note's old rows may go
+
+
+async def test_a_hereditary_edge_whose_tier2_end_is_also_in_another_tier_is_refused(
+    embedder: HashingEmbedder,
+) -> None:
+    # The tier engine keeps a Tier 2 record in Tier 2 only (ADR-0020); a
+    # record stored in Tier 2 and another tier must still never give a
+    # hereditary row outside tier2.edges. Hand-built: the worker cannot write it.
+    store = new_store(embedder)
+    both = _record(1, OBSERVATION, code=("local", "c1"))
+    plain = _record(2, OBSERVATION, code=("local", "c1"))
+    await store.upsert(both, make_assignment(both, {1, 2}), "SYNTHETIC one", [1.0] * embedder.dim)
+    await store.upsert(plain, make_assignment(plain, {0}), "SYNTHETIC two", [1.0] * embedder.dim)
+    builder = LinkBuilder(LinkConfig())
     bad = _Misbehaving(
-        "SYNTHETIC-bad",
-        [
-            ("A-acute", "A-acute", "shared_code", ok),
-            ("A-acute", "nowhere", "shared_code", ok),
-            ("A-acute", "A-note", "shared_code", {"k": " "}),
-            ("A-acute", "A-note", "condition_to_family_history", ok),
-            ("A-acute", "A-note", "rm_link", ok),
-            ("A-acute", "A-note", "rm_link", ok),
-        ],
+        "SYNTHETIC-hereditary",
+        [(both.name, plain.name, "condition_to_family_history", {"k": "v"})],
     )
-    builder._sources = (*builder._sources, bad)  # a test-only source
+    builder._sources = (bad,)  # a test-only source
     report = await builder.update(store, {EHR_A})
-    assert report.refused == {
-        ("SYNTHETIC-bad", "blank_evidence"): 1,
-        ("SYNTHETIC-bad", "duplicate"): 1,
-        ("SYNTHETIC-bad", "end_not_given"): 1,
-        ("SYNTHETIC-bad", "hereditary_outside_tier2"): 1,
-        ("SYNTHETIC-bad", "self_edge"): 1,
-    }
-    (extra,) = rows(store) - before
-    assert extra[:4] == ("public", "A-acute", "A-note", "rm_link")
+    assert report.refused == {("SYNTHETIC-hereditary", "tier2_end_in_other_tier"): 1}
+    assert store.edge_rows() == []
+
+
+# --- the bound on group size (#86, review of PR #107) ------------------------------------
+
+
+def grow_c(fam: Family, count: int, *, start: int = 0) -> tuple[list[str], list[Override]]:
+    """Commit ``count`` one-entry compositions of EHR C that share a code and a folder.
+
+    Every second one is put in Tier 1, so the shared code and the folder link
+    across tiers. Returns their version UIDs and the overrides.
+    """
+    uids: list[str] = []
+    placed: list[Override] = []
+    for i in range(start, start + count):
+        uid = fam.cdr.commit(EHR_C, build(unit_base(), [Spec(f"C-{i}", code=CODE)]), later(20 + i))
+        uids.append(uid)
+        if i % 2:
+            placed.append(override(uid, None, {1}, f"C-{i}"))
+    return uids, placed
+
+
+def file_c(fam: Family, uids: Sequence[str]) -> None:
+    fam.directories.bodies[EHR_C] = folder(
+        "root",
+        folders=[folder("episodes", folders=[folder("e1", items=[object_id(u) for u in uids])])],
+    )
+
+
+def bounded(fam: Family, bound: int) -> LinkBuilder:
+    return builder_for(fam, config=LinkConfig(episode_parent="episodes", max_group_size=bound))
+
+
+def c_sources(store: RecordingStore) -> Counter[str]:
+    return Counter(r[3] for r in rows(store) if r[7] == "C")
+
+
+async def test_a_group_over_the_bound_gives_no_edge_and_is_reported_by_count_only(
+    rules: RuleSet, embedder: HashingEmbedder, caplog: pytest.LogCaptureFixture
+) -> None:
+    fam = family()
+    uids, placed = grow_c(fam, 4)
+    file_c(fam, uids)
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    store = new_store(embedder)
+    with caplog.at_level(logging.WARNING, logger="ehr_strata.links"):
+        report = await cycle(fam, store, bounded(fam, 3), rules, embedder, overrides)
+
+    assert c_sources(store) == Counter()
+    assert report.links.limited == {"same_folder": 1, "shared_code": 1}
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name == "ehr_strata.links")
+    assert "shared_code: groups over the bound of 3 members held back: 1" in text
+    for secret in (str(EHR_C), "38341003", EPISODE, "e1", *names_of(store)):
+        assert secret not in text
+    # A's and B's groups are within the bound: their edges are the same.
+    assert {r for r in rows(store) if r[7] != "C"} == expected_family_rows(fam)
+
+
+async def test_a_group_at_the_bound_is_linked(rules: RuleSet, embedder: HashingEmbedder) -> None:
+    fam = family()
+    uids, placed = grow_c(fam, 3)
+    file_c(fam, uids)
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    store = new_store(embedder)
+    report = await cycle(fam, store, bounded(fam, 3), rules, embedder, overrides)
+    # One Tier 1 member and two Tier 0 members: 4 shared_code edges across
+    # tiers, 6 same_folder edges between the three compositions.
+    assert c_sources(store) == Counter({"same_folder": 6, "shared_code": 4})
+    assert report.links.limited == {}
+
+
+async def test_a_group_that_grows_past_the_bound_and_back_equals_a_rebuild_each_time(
+    rules: RuleSet, embedder: HashingEmbedder
+) -> None:
+    fam = family()
+    uids, placed = grow_c(fam, 3)
+    file_c(fam, uids)
+    builder = bounded(fam, 3)
+    store = new_store(embedder)
+
+    async def step(overrides: OverrideSet) -> Counter[str]:
+        await cycle(fam, store, builder, rules, embedder, overrides)
+        fresh = new_store(embedder)
+        await cycle(fam, fresh, builder, rules, embedder, overrides)
+        assert await store.fingerprint() == await fresh.fingerprint()
+        return c_sources(store)
+
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    assert await step(overrides) == Counter({"same_folder": 6, "shared_code": 4})
+    more, extra = grow_c(fam, 1, start=3)
+    file_c(fam, [*uids, *more])
+    overrides = OverrideSet((*overrides.overrides, *extra))
+    # The fourth member comes with its own composition: the group is over.
+    assert await step(overrides) == Counter()
+    fam.cdr.delete(uids[0], later(40))
+    assert await step(overrides) == Counter({"same_folder": 6, "shared_code": 4})
+
+
+def test_the_bound_is_configured_as_a_positive_int_and_defaults_to_64() -> None:
+    assert LinkConfig().max_group_size == DEFAULT_MAX_GROUP_SIZE == 64
+    assert LinkConfig.model_validate({"max_group_size": 3}).max_group_size == 3
+    for bad in (0, -1, True, 1.5, "64", None):
+        with pytest.raises(ValueError, match="max_group_size"):
+            LinkConfig.model_validate({"max_group_size": bad})
+
+
+async def test_an_ehr_with_more_rows_than_the_warning_threshold_is_logged(
+    rules: RuleSet, embedder: HashingEmbedder, caplog: pytest.LogCaptureFixture
+) -> None:
+    fam = family()
+    store = new_store(embedder)
+    config = LinkConfig(episode_parent="episodes", edge_warning=13)
+    with caplog.at_level(logging.WARNING, logger="ehr_strata.links"):
+        await cycle(fam, store, builder_for(fam, config=config), rules, embedder)
+    warned = [r.getMessage() for r in caplog.records if "warning threshold" in r.getMessage()]
+    # A has 14 rows, B has 2: only A is over 13.
+    assert warned == ["an EHR has 14 edge rows, more than the warning threshold of 13 (issue #86)"]
+    caplog.clear()
+    quiet = LinkConfig(episode_parent="episodes", edge_warning=14)
+    with caplog.at_level(logging.WARNING, logger="ehr_strata.links"):
+        await cycle(fam, new_store(embedder), builder_for(fam, config=quiet), rules, embedder)
+    assert not [r for r in caplog.records if "warning threshold" in r.getMessage()]
 
 
 # --- what a cycle writes ------------------------------------------------------------------
