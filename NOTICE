@@ -22,4 +22,31 @@ Planned entries (added by the issue that introduces each):
   (repository Apache-2.0; embedded archetype content CC BY-SA 4.0).
 - LOINC codes, (c) Regenstrief Institute, used under the LOINC licence.
 - SNOMED CT IPS Terminology content, (c) SNOMED International, CC BY 4.0.
-- ClinVar variant records, NCBI; GenCC gene-disease data, CC0 1.0.
+
+Third-party data in this repository:
+
+- data/variant_catalogue.csv and its copy in src/ehr_strata/data/variants/
+  hold variant records copied from ClinVar (National Center for Biotechnology
+  Information, U.S. National Library of Medicine), file variant_summary.txt.gz
+  dated 2026-12-09. NCBI places no restrictions on the use or distribution of
+  the data and asks for acknowledgment; submitters may hold rights in the data
+  they submitted.
+  The columns phenotype_ids and phenotype_list are ClinVar's fields copied
+  verbatim. They contain OMIM identifiers and some condition titles in OMIM's
+  style. OMIM is a trademark of Johns Hopkins University and its content has
+  its own terms of use. No OMIM file is used, and the project takes condition
+  identifiers and names from the MONDO and GenCC table below, not from these
+  two columns.
+- data/variant_conditions.csv and its copy in src/ehr_strata/data/variants/
+  hold gene-disease curations (condition, mode of inheritance, classification
+  and submitter) obtained from the Gene Curation Coalition (GenCC,
+  www.thegencc.org) on 2026-12-13, available under the CC0 1.0 Universal
+  Public Domain Dedication, including contributions from the following
+  organisations: Ambry Genetics, ClinGen, G2P, Genomics England PanelApp,
+  Labcorp Genetics (formerly Invitae), Laboratory for Molecular Medicine,
+  Myriad Women's Health, Natera and PanelApp Australia.
+  Citation: The Gene Curation Coalition.
+  https://thegencc.org/download/action/submissions-export-tsv?format=new
+  [accessed 2026-12-13].
+- Checksums of both source files and their terms as read are in
+  data/SOURCES.md.

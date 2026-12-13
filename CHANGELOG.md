@@ -31,3 +31,13 @@ Keep a Changelog; the project has not made a release yet.
   integration tests for the stack; one `.env` file drives both Compose and
   the tests. Pinned `httpx2` 2.18.1 and `asyncpg` 0.32.0 (runtime) and `anyio`
   4.16.0 and `pyyaml` 6.0.4 (tests) (#3).
+- Variant catalogue: 43 variant definitions selected from ClinVar by
+  `config/variant_selection.toml` (`data/variant_catalogue.csv`) and, for each
+  condition of a disease variant, its mode of inheritance from GenCC
+  (`data/variant_conditions.csv`, 170 rows). Typed loaders
+  `ehr_strata.data.variants.load_catalogue` and `load_conditions`, the build
+  script `scripts/build_variant_catalogue.py`, and a provenance record with
+  the checksum of every source line and record. `make verify-catalogue
+  CLINVAR=<file> GENCC=<file>` checks the committed files against the
+  downloaded sources (new pytest marker `source_data`, excluded from
+  `make test`) (#11).

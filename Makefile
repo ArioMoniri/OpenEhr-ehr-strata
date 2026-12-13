@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test licences format up down test-int
+.PHONY: help setup lint typecheck test licences verify-catalogue format up down test-int
 
-# Tests that need the running compose stack are excluded from `make test`.
-UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
+# Tests that need the running compose stack are excluded from `make test`, and
+# so is the check that needs the downloaded ClinVar and GenCC files.
+UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke and not source_data
 
 # Compose reads .env by itself. The tests get the same file through uv, which,
 # like Compose, lets a variable already set in the shell win over the file.
@@ -36,6 +37,10 @@ test-int: ## Run integration and golden tests against the running stack
 
 licences: ## Check dependency licences against ADR-0010
 	uv run --frozen python scripts/check_licences.py
+
+verify-catalogue: ## Check the variant catalogue against its sources: CLINVAR=file GENCC=file
+	EHR_STRATA_CLINVAR_VARIANT_SUMMARY="$(CLINVAR)" EHR_STRATA_GENCC_SUBMISSIONS="$(GENCC)" \
+		uv run --frozen pytest -m source_data
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .

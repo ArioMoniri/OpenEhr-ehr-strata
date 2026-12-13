@@ -29,8 +29,18 @@ EXACT_PIN = re.compile(
     re.VERBOSE,
 )
 
-REQUIRED_MARKERS = {"contract", "property", "integration", "golden", "smoke", "eval_smoke"}
+REQUIRED_MARKERS = {
+    "contract",
+    "property",
+    "integration",
+    "golden",
+    "smoke",
+    "eval_smoke",
+    "source_data",
+}
 SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke"}
+# Needs downloaded source files rather than a service; has its own make target.
+SOURCE_DATA_MARKER = "source_data"
 
 
 def _dependency_specifiers(pyproject: dict[str, Any]) -> dict[str, list[str]]:
@@ -184,6 +194,10 @@ def test_make_test_excludes_service_markers(repo_root: Path) -> None:
     assert "pytest" in commands
     for marker in SERVICE_MARKERS:
         assert f"not {marker}" in commands
+
+
+def test_make_test_excludes_the_source_data_marker(repo_root: Path) -> None:
+    assert f"not {SOURCE_DATA_MARKER}" in _make_dry_run(repo_root, "test")
 
 
 def test_make_format_exists(repo_root: Path) -> None:
