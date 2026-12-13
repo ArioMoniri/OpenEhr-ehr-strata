@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ehr-strata tier rule file",
+  "description": "Schema of rules/tier_model.yaml. Tier rules are data: each rule has a condition over the fields of a canonical record and the set of tiers it assigns. The condition language is closed; an unknown key anywhere is an error. Rule ids must also be unique, which ehr_strata.contracts.validate_rule_document checks because JSON Schema cannot.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "rules"],
+  "properties": {
+    "version": {
+      "description": "Version of the rule set; recorded in every tier assignment as rules_version.",
+      "type": "string",
+      "minLength": 1
+    },
+    "settings": {
+      "description": "Named day counts that conditions refer to as \"$recent_days\" and \"$episode_window_days\".",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recent_days": {
+          "description": "How many days back from as_of still counts as recent.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "episode_window_days": {
+          "description": "Length in days of the current episode window, counted back from as_of.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/rule"}
+    }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "assign", "when"],
+      "properties": {
+        "id": {
+          "description": "Unique within the file; reported in TierAssignment.rules_fired.",
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_-]*$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assign": {
+          "description": "Tiers the rule adds to the membership set. Empty only for a rule that reports a record as unassigned (report: true).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "integer", "enum": [0, 1, 2]}
+        },
+        "band": {
+          "description": "Tier 0 band (ADR-0013) the rule gives the record. Only on a rule that assigns tier 0.",
+          "type": "string",
+          "enum": ["current", "past"]
+        },
+        "report": {
+          "description": "List the records this rule matches in the unassigned report.",
+          "type": "boolean"
+        },
+        "priority": {
+          "description": "Integer used by the rules engine to order rules.",
+          "type": "integer"
+        },
+        "when": {"$ref": "#/$defs/condition"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"assign": {"type": "array", "maxItems": 0}}, "required": ["assign"]},
+          "then": {"properties": {"report": {"const": true}}, "required": ["report"]}
+        },
+        {
+          "if": {"required": ["band"]},
+          "then": {"properties": {"assign": {"contains": {"const": 0}}}}
+        }
+      ]
+    },
+    "condition": {
+      "description": "Exactly one key: a combinator (all, any, not) or a leaf predicate over one record field.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "all": {
+          "description": "True when every listed condition is true.",
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/condition"}
+        },
+        "any": {
+          "description": "True when at least one listed condition is true.",
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/condition"}
+        },
+        "not": {
+          "description": "True when the condition is false.",
+          "$ref": "#/$defs/condition"
+        },
+        "rm_type": {
+          "description": "The record's rm_type equals this value.",
+          "type": "string",
+          "enum": ["OBSERVATION", "EVALUATION", "INSTRUCTION", "ACTION", "ADMIN_ENTRY"]
+        },
+        "archetype": {
+          "description": "The archetype ID of the entry (provenance.archetype_node_id) equals this value. A '*' matches any run of characters; there is no other wildcard.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.*-]+$"
+        },
+        "composition_category": {
+          "description": "The record's composition_category equals this value.",
+          "type": "string",
+          "enum": ["event", "persistent", "episodic"]
+        },
+        "subject_is_relative": {
+          "description": "The record's subject_is_relative equals this value.",
+          "type": "boolean"
+        },
+        "qualifier": {
+          "description": "The record has the named qualifier and its value is one of the listed values.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "in"],
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "in": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "has_code": {
+          "description": "The record carries a code from the terminology; with 'code', that exact code.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["terminology"],
+          "properties": {
+            "terminology": {"type": "string", "minLength": 1},
+            "code": {"type": "string", "minLength": 1}
+          }
+        },
+        "within_days": {
+          "description": "The named time of the record is present and no more than 'days' days before as_of. 'days' is a positive integer or a reference to a setting.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "days"],
+          "properties": {
+            "field": {"type": "string", "enum": ["entry_time", "composition_start"]},
+            "days": {
+              "oneOf": [
+                {"type": "integer", "minimum": 1},
+                {"type": "string", "enum": ["$recent_days", "$episode_window_days"]}
+              ]
+            }
+          }
+        },
+        "resolved": {
+          "description": "Whether the record is marked as resolved equals this value.",
+          "type": "boolean"
+        },
+        "unknown_archetype": {
+          "description": "Whether the entry's archetype is unknown to the rule set equals this value.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

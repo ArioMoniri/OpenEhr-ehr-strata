@@ -288,7 +288,8 @@ def test_tier_assignment_round_trips_through_json(assignment: TierAssignment) ->
 def test_tiers_serialise_in_ascending_order() -> None:
     # A set has no order; a stable one keeps golden files and diffs stable.
     for tiers in ([2, 0, 1], [1, 0], [2, 1], [0, 1, 2]):
-        assignment = TierAssignment(**assignment_kwargs(tiers=tiers, band="past"))
+        band = "past" if 0 in tiers else None
+        assignment = TierAssignment(**assignment_kwargs(tiers=tiers, band=band))
         dumped = json.loads(assignment.model_dump_json())
         assert dumped["tiers"] == sorted(tiers)
         assert assignment.model_dump(mode="json")["tiers"] == sorted(tiers)

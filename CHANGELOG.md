@@ -16,3 +16,8 @@ Keep a Changelog; the project has not made a release yet.
   a README (#1).
 - `scripts/check_skips.py`, run by `make lint`: fails on a `skip`, `skipif` or
   `xfail` whose reason does not name an issue (#1).
+- Contracts of SPEC section 7 for records and tiers in `ehr_strata.contracts`:
+  `Provenance`, `Coded`, `Quantity`, `RmLink`, `CanonicalRecord`, `OverrideRef`
+  and `TierAssignment`, plus the JSON Schema of the tier rule file
+  (`rules/tier_model.schema.json`) and `validate_rule_document`. Adds
+  `jsonschema` 4.26.0 (#7).

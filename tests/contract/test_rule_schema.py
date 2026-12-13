@@ -122,6 +122,22 @@ def test_condition_language_is_exactly_the_agreed_vocabulary() -> None:
     assert set(condition["properties"]) == PREDICATES | COMBINATORS
 
 
+def test_rule_id_pattern_is_the_one_tier_assignments_enforce() -> None:
+    from ehr_strata.contracts.tiers import RULE_ID_PATTERN
+
+    assert load_rule_schema()["$defs"]["rule"]["properties"]["id"]["pattern"] == RULE_ID_PATTERN
+
+
+def test_schema_tiers_and_bands_match_the_type_aliases() -> None:
+    from typing import get_args
+
+    from ehr_strata.contracts import Band, Tier
+
+    rule = load_rule_schema()["$defs"]["rule"]["properties"]
+    assert tuple(rule["assign"]["items"]["enum"]) == get_args(Tier)
+    assert tuple(rule["band"]["enum"]) == get_args(Band)
+
+
 # --- A valid document ------------------------------------------------------
 
 
