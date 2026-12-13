@@ -32,7 +32,7 @@ URI and refuses a target whose absolute path holds ``[``, ``]`` or a space
 with 400, and any target with a space, so every flattener entry path must be
 percent-encoded (RFC 3986, as the Architecture Overview asks of URIs for
 machine use); the encoded form is stored and returned verbatim
-(``tests/integration/test_rm_link.py``). The path is decoded exactly once,
+(``tests/integration/test_rm_link_targets.py``). The path is decoded exactly once,
 as UTF-8: a ``%`` not followed by two hexadecimal digits, or bytes that are
 not UTF-8, make the target malformed, and a double-encoded path
 (``%255B``) stays encoded and names no record. Characters that are not

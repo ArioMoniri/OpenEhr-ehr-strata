@@ -38,7 +38,7 @@ from ehr_strata.contracts import (
     Tier,
     TierAssignment,
 )
-from ehr_strata.links.rm_link import RmLinkSource
+from ehr_strata.links.rm_link import RmLinkSource, RmLinkTarget, parse_target
 from support.index_examples import EHR_A, EHR_B, make_assignment, make_record
 from support.link_source_suite import LinkExample, LinkSourceSuite
 
@@ -708,3 +708,12 @@ def test_the_weight_does_not_depend_on_how_many_links_the_carrier_has() -> None:
 
     assert to_problem(few) == to_problem(many)
     assert {e.weight for e in to_problem(many)} == {0.75}
+
+
+def test_parse_target_returns_what_a_target_names_or_none() -> None:
+    problem = entry(2, PROBLEM)
+    oid = UUID(object_id(problem))
+    assert parse_target(uri(problem, encoded(PROBLEM))) == RmLinkTarget(EHR_A, oid, PROBLEM)
+    assert parse_target(relative(problem, "/")) == RmLinkTarget(None, oid, "")
+    assert parse_target(uri(problem, f"{PROBLEM}%")) is None
+    assert parse_target("not a uri") is None

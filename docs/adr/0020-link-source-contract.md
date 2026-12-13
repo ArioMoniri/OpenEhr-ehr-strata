@@ -299,7 +299,7 @@ edge.
 refuses an absolute target whose path holds `[`, `]` or a space, which every
 flattener entry path does, and any target with a space, with 400; it stores
 a percent-encoded path verbatim (checked on the stack and pinned by
-`tests/integration/test_rm_link.py`, so an upgrade that changes it is
+`tests/integration/test_rm_link_targets.py`, so an upgrade that changes it is
 noticed). The Architecture Overview asks for RFC 3986 encoding of URIs meant
 for machines. So the source percent-decodes the path exactly once, as UTF-8,
 before comparing it: a malformed escape (a `%` without two hexadecimal
