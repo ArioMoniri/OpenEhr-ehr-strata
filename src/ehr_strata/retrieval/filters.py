@@ -39,10 +39,13 @@ tables only, so a Tier 2 row can never influence a Tier 0 or Tier 1 result,
 and a store without the Tier 2 scope never reads Tier 2 (project rule 6).
 
 What this module adds is the one check the contract cannot make:
-PostgreSQL text cannot hold the NUL character, so no stored value contains
-one and a filter that compares one can never match. Sent to the database,
-such a value is an encoding error, not an empty result; :func:`check_filters`
-refuses it before any query is built.
+PostgreSQL text cannot hold the NUL character, and a string with a lone
+surrogate cannot be encoded as UTF-8 at all, so no stored value is either
+and a filter that compares one can never match. Sent to the database, such
+a value is an error, not an empty result; :func:`check_filters` refuses it
+before any query is built. The store itself does not check: a caller that
+builds a ``TierQuery`` without :func:`filtered_query` gets the database's
+error.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from ehr_strata.contracts import CanonicalRecord, StructuredFilter, TierQuery
 __all__ = [
     "FilterValueError",
     "check_filters",
+    "compared_fields",
     "compared_strings",
     "filtered_query",
     "matches_all",
@@ -71,61 +75,67 @@ class FilterValueError(ValueError):
     """
 
 
-def compared_strings(f: StructuredFilter) -> tuple[str, ...]:
-    """Return every string ``f`` compares with a stored value, in a fixed order.
+def compared_fields(f: StructuredFilter) -> tuple[tuple[str, str], ...]:
+    """Return every string ``f`` compares with a stored value, with the name of its field.
 
-    These are the values the store sends as parameters: the terminology and
-    code of ``code``, ``archetype_node_id``, and the name, the terminology and
-    code of the code, and the units of ``quantity``. ``display`` and ``path``
-    of a code are not compared and are not listed.
+    In a fixed order: ``code.terminology``, ``code.code``,
+    ``archetype_node_id``, ``quantity.name``, ``quantity.code.terminology``,
+    ``quantity.code.code``, ``quantity.units``; a field that is not set is
+    left out. These are the values the store sends as parameters.
+    ``display`` and ``path`` of a code are not compared and are not listed.
+    :func:`compared_strings` and :func:`check_filters` both read this list.
     """
-    values: list[str] = []
+    fields: list[tuple[str, str]] = []
     if f.code is not None:
-        values += [f.code.terminology, f.code.code]
+        fields += [("code.terminology", f.code.terminology), ("code.code", f.code.code)]
     if f.archetype_node_id is not None:
-        values.append(f.archetype_node_id)
+        fields.append(("archetype_node_id", f.archetype_node_id))
     if f.quantity is not None:
         p = f.quantity
         if p.name is not None:
-            values.append(p.name)
+            fields.append(("quantity.name", p.name))
         if p.code is not None:
-            values += [p.code.terminology, p.code.code]
-        values.append(p.units)
-    return tuple(values)
-
-
-def _first_nul_field(f: StructuredFilter) -> str | None:
-    fields: list[tuple[str, str | None]] = []
-    if f.code is not None:
-        fields += [("code.terminology", f.code.terminology), ("code.code", f.code.code)]
-    fields.append(("archetype_node_id", f.archetype_node_id))
-    if f.quantity is not None:
-        p = f.quantity
-        fields.append(("quantity.name", p.name))
-        if p.code is not None:
-            fields += [("quantity.code.terminology", p.code.terminology)]
-            fields += [("quantity.code.code", p.code.code)]
+            fields += [
+                ("quantity.code.terminology", p.code.terminology),
+                ("quantity.code.code", p.code.code),
+            ]
         fields.append(("quantity.units", p.units))
-    return next((name for name, value in fields if value is not None and _NUL in value), None)
+    return tuple(fields)
+
+
+def compared_strings(f: StructuredFilter) -> tuple[str, ...]:
+    """Return the values of :func:`compared_fields`, in the same order."""
+    return tuple(value for _, value in compared_fields(f))
+
+
+def _unstorable(value: str) -> str | None:
+    """Return why the index can never hold ``value``, or ``None`` if it can."""
+    if _NUL in value:
+        return "contains NUL, which PostgreSQL text cannot hold"
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return "cannot be encoded as UTF-8 (it holds a lone surrogate)"
+    return None
 
 
 def check_filters(filters: Iterable[StructuredFilter]) -> tuple[StructuredFilter, ...]:
     """Return ``filters`` as a tuple, unchanged, after checking that each can reach the index.
 
-    Any other string, however hostile, passes: it is a bound parameter and
-    compared as data.
+    Every compared string (see :func:`compared_fields`) must be one the
+    database can store: no NUL, and encodable as UTF-8. Any other string,
+    however hostile, passes: it is a bound parameter and compared as data.
 
     Raises:
-        FilterValueError: if a compared string (see :func:`compared_strings`)
-            contains NUL, which PostgreSQL text cannot hold.
+        FilterValueError: if a compared string contains NUL or a lone
+            surrogate; the message names the filter and the field.
     """
     checked = tuple(filters)
     for position, f in enumerate(checked):
-        field = _first_nul_field(f)
-        if field is not None:
-            raise FilterValueError(
-                f"filter {position}: {field} contains NUL, which no stored value can hold"
-            )
+        for field, value in compared_fields(f):
+            reason = _unstorable(value)
+            if reason is not None:
+                raise FilterValueError(f"filter {position}: {field} {reason}")
     return checked
 
 

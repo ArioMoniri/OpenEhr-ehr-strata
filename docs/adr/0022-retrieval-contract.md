@@ -375,15 +375,19 @@ Proposed.
   SQL by the retrievers: the store also owns the tier scope check and the
   Tier 0 band literal, which a composed statement would have to repeat.
 - **What the tests pin on the real database.** The store's results equal
-  `matches_all` over the stored records for a grid of 3,132 filters in
+  `matches_all` over the stored records for a grid of 4,464 filters in
   Tier 0 (with and without the past band) and Tier 1, and for every pair of
-  40 one-condition filters: magnitudes as doubles (`"10" < "9.5"` as text
+  44 one-condition filters: a predicate holds for one quantity (the code or
+  name of one row and the units and magnitude of another never match
+  together), magnitudes as doubles (`"10" < "9.5"` as text
   does not matter, `0.1 + 0.2 = 0.3` is false, `-0.0 = 0.0` is true, `5e-324`
   and `1e308` compare), `between` with both bounds included, units as exact
   strings under the database's collation (case, spaces, the micro sign
   against Greek mu and NFC against NFD are different units; nothing is
   converted), codes by terminology and code, `time_from` inclusive and
-  `time_to` exclusive as instants whatever the offset, no record without an
+  `time_to` exclusive as instants whatever the offset, with the sessions in
+  a zone with summer time and entries on both sides of its end (so a
+  comparison through the text form of an instant would fail), no record without an
   entry time under a time filter, and no restriction from an empty filter
   or an empty tuple.
 - **Hostile strings are data.** For each compared field (code,
@@ -392,14 +396,24 @@ Proposed.
   arguments, a hostile value selects exactly the record stored with that
   value through the store's own write path, and the catalogue, row counts
   and `fingerprint()` are unchanged afterwards.
-- **NUL is refused.** PostgreSQL text cannot hold NUL: no stored value
-  contains one, and a filter value with one reaches the database as an
-  encoding error (`CharacterNotInRepertoireError`), not as an empty
-  result. `check_filters` raises `FilterValueError`, a `ValueError`, before
-  any query is built; the API answers it as invalid input (#42). Pydantic
-  already refuses strings that are not valid Unicode, such as lone
-  surrogates. `display` and `path` of a filter's code are not compared and
-  not checked.
+- **NUL and lone surrogates are refused.** PostgreSQL text cannot hold
+  NUL, and a string with a lone surrogate cannot be encoded as UTF-8: no
+  stored value is either. Sent to the database, such a filter value is an
+  error (`CharacterNotInRepertoireError` for NUL, an `asyncpg.DataError`
+  for a surrogate), not an empty result. Pydantic refuses lone surrogates
+  only in some fields: the constrained strings (`Coded.terminology` and
+  `code`, `archetype_node_id`, `QuantityPredicate.name`) refuse them,
+  `QuantityPredicate.units`, a plain `str`, accepts them. `check_filters`
+  therefore checks every compared string, as `compared_fields` lists them
+  (the same list `compared_strings` reads), and raises `FilterValueError`,
+  a `ValueError` naming the filter and the field, before any query is
+  built; the API answers it as invalid input (#42). `display` and `path`
+  of a filter's code are not compared and not checked.
+- **The store does not check.** `PostgresIndexStore` still accepts NUL and
+  lone surrogates from a caller that builds a `TierQuery` without
+  `filtered_query`, and answers with the database's error. That, and a
+  negative `tier` that selects a schema by Python negative indexing, is
+  the store's side, issue #94; this record does not change the store.
 - **Contradictory filters are not refused.** Within one filter the
   contract refuses what can never match (an empty time range, an inverted
   `between`, NaN or infinite bounds). Filters of a tuple that contradict

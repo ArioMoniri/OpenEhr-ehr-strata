@@ -387,7 +387,7 @@ async def test_every_filter_of_the_grid_selects_what_the_contract_selects(index:
     records = corpus()
     await store_all(index.writer, records)
     filters = grid()
-    assert len(filters) > 3000
+    assert len(filters) > 4400
     checked = non_empty = 0
     for f in filters:
         for tier, include_past in ((0, False), (0, True), (1, False)):
