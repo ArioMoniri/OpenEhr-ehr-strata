@@ -17,7 +17,10 @@
    stored records of entries the version no longer has;
 5. removes every composition the index holds that is no longer live (a
    deletion; AQL never shows one);
-6. writes the new watermark, after every other write of the cycle.
+6. if an edge hook is given (``edges``, the link builder of #31), hands it
+   the EHRs whose edges may have changed, and lets it bring their edges in
+   step with the records now stored;
+7. writes the new watermark, after every other write of the cycle.
 
 Each record is upserted with its assignment, so it lands in exactly its
 tiers and a Tier 2 record only in the Tier 2 index; the store enforces that.
@@ -65,6 +68,17 @@ composition again: none is forgotten. If the store
 fails during a withdraw (``delete_composition`` raises), the cycle stops
 there, the stale copy stays readable until the store works again, and the
 watermark is not written, so the next cycle retries.
+
+Edges. With an ``edges`` hook (the link builder, ``run_linked_cycle`` in
+``ehr_strata.links.builder``), the hook is awaited after every record write
+of the cycle and before the watermark, with the EHRs of the change window
+and every EHR read, written or deleted (``CycleReport.linked_ehrs``). The
+store removes an edge row when either of its records leaves the row's tier,
+so a crash between the record writes and the edge writes leaves edges that
+are stale, never wider than the tiers of the records now stored, and none
+for a withdrawn or deleted record; the watermark is then not written, and
+the next cycle hands the same EHRs over again. If the hook raises, the cycle
+raises and the watermark is not written.
 
 Only records whose text changed are embedded; a record whose text is stored
 already keeps its vector. An idle cycle embeds nothing.
@@ -120,6 +134,15 @@ FolderPaths = Callable[[UUID], Awaitable[Mapping[UUID, Sequence[str]]]]
 
 ``ehr_strata.links.folder.folder_paths_by_composition`` over the EHR's
 directory is the intended source (#31)."""
+
+EdgeHook = Callable[[frozenset[UUID]], Awaitable[object]]
+"""Brings the edges of the given EHRs in step with the records stored (#31).
+
+Called once per cycle, after every record write and before the watermark is
+written, with :attr:`CycleReport.linked_ehrs`. If it raises, the cycle stops
+there and the watermark is not written, as for any failure of the store, so
+the next cycle reads the same window again. ``LinkBuilder.update`` of
+``ehr_strata.links.builder`` is the hook (ADR-0008, amendment for #31)."""
 
 
 class CompositionSource(AqlSource, Protocol):
@@ -204,6 +227,9 @@ class CycleReport:
     failed: tuple[CompositionProblem, ...]
     touched_ehrs: frozenset[UUID]
     """EHRs whose records changed: the ones whose edges need rebuilding (#31)."""
+    linked_ehrs: frozenset[UUID] = frozenset()
+    """EHRs handed to the edge hook: those with a composition in the change
+    window, or read, written or deleted in this cycle. Empty without a hook."""
 
     @property
     def writes(self) -> int:
@@ -221,6 +247,7 @@ class _Tally:
     partial: list[CompositionProblem] = field(default_factory=list)
     failed: list[CompositionProblem] = field(default_factory=list)
     touched: set[UUID] = field(default_factory=set)
+    read: set[UUID] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +389,7 @@ class _Cycle:
         :meth:`_fail`); the caller keeps it for retry.
         """
         object_id = version.versioned_object_id
+        self.tally.read.add(version.ehr_id)
         try:
             fetched = await self.cdr.get_composition(version.ehr_id, version.uid)
         except CompositionDeletedError:
@@ -592,6 +620,7 @@ async def run_cycle(
     overlap: timedelta = DEFAULT_OVERLAP,
     folder_paths: FolderPaths | None = None,
     page_size: int = DEFAULT_PAGE_SIZE,
+    edges: EdgeHook | None = None,
 ) -> CycleReport:
     """Run one ingestion cycle: make the index reflect EHRbase as it is now.
 
@@ -613,6 +642,9 @@ async def run_cycle(
             without it every record has none. Asked once per EHR that has a
             composition to read in this cycle.
         page_size: rows per AQL page.
+        edges: the edge hook (:data:`EdgeHook`); without it no edge is
+            written. It is awaited after every record write of the cycle and
+            before the watermark.
 
     Returns:
         What the cycle read and wrote.
@@ -675,6 +707,16 @@ async def run_cycle(
             # Kept for retry: only the window brings back what was withdrawn.
             held.append(version.committed)
 
+    tally = cycle.tally
+    linked: frozenset[UUID] = frozenset()
+    if edges is not None:
+        # The window, not only what was written: a cycle that stopped between
+        # its record writes and its edge writes left its watermark behind, so
+        # the next cycle reads the same window and the hook sees those EHRs
+        # again (ADR-0008, amendment for #31).
+        linked = frozenset({row.ehr_id for row in changes} | tally.read | tally.touched)
+        await edges(linked)
+
     watermark = meta.ingestion_watermark
     if changes:
         newest = max(row.committed for row in changes)
@@ -688,7 +730,6 @@ async def run_cycle(
         meta_written = True
     meta_written = meta_written or cycle.meta_written
 
-    tally = cycle.tally
     report = CycleReport(
         window_start=start,
         watermark_before=meta.ingestion_watermark,
@@ -703,6 +744,7 @@ async def run_cycle(
         partial=tuple(tally.partial),
         failed=tuple(tally.failed),
         touched_ehrs=frozenset(tally.touched),
+        linked_ehrs=linked,
     )
     logger.info(
         "cycle: %d changes read, %d compositions read, %d deleted, %d records written, "
@@ -723,6 +765,7 @@ __all__ = [
     "CompositionProblem",
     "CompositionSource",
     "CycleReport",
+    "EdgeHook",
     "FolderPaths",
     "IngestStateError",
     "IngestStore",

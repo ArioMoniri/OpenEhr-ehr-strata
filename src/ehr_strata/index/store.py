@@ -29,7 +29,11 @@ not of the ``IndexStore`` protocol, which changes only with an ADR:
   every tier the store may read;
 - :meth:`PostgresIndexStore.iter_records` enumerates the stored records, of
   one EHR or all, in one tier or all, with what an upsert needs to store them
-  again.
+  again;
+- :meth:`PostgresIndexStore.iter_edges` enumerates the stored edge rows, of
+  one EHR or all, with the tiers of both ends, so the link builder (#31) can
+  tell whether ``replace_edges`` would change anything (ADR-0017, amendment
+  for #31).
 
 SQL text is fixed. The only things ever placed into it are the names of the
 three tier schemas, the pgvector type recorded in ``meta`` (``vector`` or
@@ -154,6 +158,21 @@ class StoredRecord:
     def tiers(self) -> frozenset[Tier]:
         """The tiers the record is in, as far as the store may see."""
         return frozenset(self.hits)
+
+
+@dataclass(frozen=True, slots=True)
+class StoredEdge:
+    """One edge row as the index holds it: the edge, the EHR whose call wrote it, both tiers.
+
+    An edge between records in several tiers has one row per pair of tiers
+    (ADR-0017); each row is one ``StoredEdge``.
+    """
+
+    ehr_id: UUID
+    """The EHR of the ``replace_edges`` call that wrote the row."""
+    edge: Edge
+    src_tier: Tier
+    dst_tier: Tier
 
 
 def _check_tier(tier: object) -> None:
@@ -963,5 +982,83 @@ class PostgresIndexStore:
                 return
             after = ids[-1]
 
+    async def iter_edges(
+        self,
+        *,
+        ehr_id: UUID | None = None,
+        edge_types: Collection[EdgeType] | None = None,
+        batch_size: int = 1000,
+    ) -> AsyncIterator[StoredEdge]:
+        """Yield the stored edge rows of both edge tables, a batch at a time.
 
-__all__ = ["KEEP", "TIERS", "PostgresIndexStore", "StoredRecord"]
+        With ``ehr_id`` only the rows written by ``replace_edges`` for that
+        EHR, with ``edge_types`` only rows of those types (an empty collection
+        yields nothing). Rows come in key order, ``public.edges`` first. Each
+        batch is read in a snapshot of its own; with one writer (the
+        ingestion worker) nothing changes while the worker iterates.
+
+        It needs every tier, as writing does: the rows of ``tier2.edges`` are
+        Tier 2 data.
+
+        Raises:
+            ValueError: if ``batch_size`` is below 1, or an edge type holds
+                NUL or a lone surrogate.
+            TierAccessError: if the store may not read Tier 2.
+        """
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        for edge_type in edge_types or ():
+            _check_storable("edge_types: an edge type", edge_type)
+        self._require_every_tier("iter_edges")
+        if edge_types is not None and not edge_types:
+            return
+        types = None if edge_types is None else sorted(edge_types)
+        key = (
+            'src_record_id COLLATE "C", src_tier, dst_record_id COLLATE "C", dst_tier, '
+            'edge_type COLLATE "C", source COLLATE "C", evidence::text COLLATE "C"'
+        )
+        for table in ("public.edges", "tier2.edges"):
+            after: tuple[Any, ...] | None = None
+            while True:
+                where = [
+                    "($1::uuid IS NULL OR ehr_id = $1::uuid)",
+                    "($2::text[] IS NULL OR edge_type = ANY($2::text[]))",
+                ]
+                args: list[Any] = [ehr_id, types, batch_size]
+                if after is not None:
+                    where.append(
+                        f'({key}) > ($4 COLLATE "C", $5::smallint, $6 COLLATE "C", '
+                        '$7::smallint, $8 COLLATE "C", $9 COLLATE "C", $10 COLLATE "C")'
+                    )
+                    args.extend(after)
+                sql = (
+                    f"SELECT {_EDGE_COLUMNS.replace('evidence', 'evidence::text AS evidence')} "
+                    f"FROM {table} WHERE {' AND '.join(where)} ORDER BY {key} LIMIT $3"
+                )
+                async with (
+                    self._acquire("iter_edges", TierAccessError) as connection,
+                    connection.transaction(isolation="repeatable_read", readonly=True),
+                ):
+                    rows = await connection.fetch(sql, *args)
+                for row in rows:
+                    yield StoredEdge(
+                        ehr_id=row["ehr_id"],
+                        edge=_edge_from_row(row),
+                        src_tier=row["src_tier"],
+                        dst_tier=row["dst_tier"],
+                    )
+                if len(rows) < batch_size:
+                    break
+                last = rows[-1]
+                after = (
+                    last["src_record_id"],
+                    last["src_tier"],
+                    last["dst_record_id"],
+                    last["dst_tier"],
+                    last["edge_type"],
+                    last["source"],
+                    last["evidence"],
+                )
+
+
+__all__ = ["KEEP", "TIERS", "PostgresIndexStore", "StoredEdge", "StoredRecord"]
