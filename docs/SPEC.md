@@ -1,0 +1,384 @@
+# ehr-strata: specification
+
+Status: draft for review (Phase 0). Version 0.1, 2026-12-13.
+
+A tiered, navigable context index over openEHR records. It sits on top of an
+openEHR clinical data repository (EHRbase), organises each patient's entries
+into three linked tiers, and returns them in the order a clinician reads a
+record: what is going on now, what is chronic, what runs in the family.
+
+## 1. Scope
+
+In scope:
+
+- A tier model (rules as data) mapping openEHR entries to Tier 0 (acute and
+  episodic), Tier 1 (chronic and persistent) and Tier 2 (hereditary).
+- A derived index in a separate PostgreSQL database with pgvector: one HNSW
+  index per tier, an edge table, structured columns for numbers and codes.
+- An ingestion worker that reads EHRbase only through the openEHR REST API and
+  AQL, and a rebuild command that recreates the index from nothing.
+- Three retrieval modes behind one interface: tiered, flat AQL, flat vector.
+- A REST service and an MCP server exposing `get_layered_context`, `descend`
+  and `explain_provenance`.
+- Synthetic data: converted Synthea patients, a hereditary generator, ten
+  hand-written fixture patients, and an evaluation harness.
+- One `docker compose up` that starts everything and passes a smoke test.
+
+## 2. Non-goals
+
+- No new CDR and no change to how EHRbase stores data.
+- No diagnosis, treatment recommendation or decision-support logic. The system
+  retrieves and orders; it does not interpret.
+- No real patient data, including de-identified real datasets.
+- No training of embedding or foundation models.
+- No genomic pipeline (VCF processing, variant calling). Only the clinically
+  reported result is modelled.
+- No production security hardening. Tier-level access control is designed and
+  tested, but identity management is static tokens for the demo.
+- No polished user interface.
+
+## 3. Invariants
+
+These hold for every component and are tested.
+
+| # | Invariant | How it is tested |
+|---|---|---|
+| I1 | EHRbase is the only source of truth; the index can be dropped and rebuilt. | Property test: rebuild equals incremental state. |
+| I2 | Every returned item carries composition UID and path. | Contract test on every response model; property test resolves each to a live composition. |
+| I3 | Numeric values are stored and compared as numbers, never through embeddings. | Structured-filter tests on fixtures. |
+| I4 | Tier 2 is physically separate and readable only with the Tier 2 scope. | Database role test and API scope test. |
+| I5 | No entry is dropped silently; unassigned entries are reported. | Golden test on the unknown-archetype fixture. |
+| I6 | Tier assignment is a pure function of (record, rules, overrides, as_of). | Unit and property tests. |
+
+## 4. Architecture
+
+```
+                 +-----------------------------+
+ Synthea, family |  data builders and loader   |  writes compositions through
+ generator,      |  (synthetic data only)      |  the openEHR REST API only
+ fixtures  ----> +--------------+--------------+
+                                |
+                                v
++---------------------------------------------------------------+
+|  EHRbase 2.40.0  +  PostgreSQL 16      (source of truth)       |
+|  REST: EHR, COMPOSITION, DIRECTORY, DEFINITION, QUERY (AQL)    |
++-------------------------------+-------------------------------+
+                                | read only: AQL + REST GET
+                                v
++---------------------------------------------------------------+
+|  ingestion worker                                             |
+|  change detector -> flattener -> tier assigner -> link builder |
+|                                   -> serialiser -> embedder    |
++-------------------------------+-------------------------------+
+                                v
++---------------------------------------------------------------+
+|  index store: PostgreSQL 18 + pgvector 1.0.0 (derived)         |
+|  schema tier0 | schema tier1 | schema tier2 (own role)         |
+|  one HNSW index each; edges; structured numeric and code cols  |
++-------------------------------+-------------------------------+
+                                v
++---------------------------------------------------------------+
+|  retrieval: tiered | flat_aql | flat_vector  (one interface)   |
++---------------+-------------------------------+---------------+
+                v                               v
+        REST service (FastAPI)          MCP server (mcp 2.x)
+        get_layered_context, descend, explain_provenance
+```
+
+Components and their package paths:
+
+| Component | Package | Responsibility |
+|---|---|---|
+| openEHR client | `ehr_strata.openehr` | Thin typed client for the REST endpoints we use. |
+| Data builders | `ehr_strata.data` | Synthea conversion, family generator, fixtures, loader. |
+| Flattener | `ehr_strata.canonical` | Composition JSON to canonical records. |
+| Tier assigner | `ehr_strata.tiers` | Rules engine over `rules/tier_model.yaml`, overrides. |
+| Link builder | `ehr_strata.links` | Edge sources and the edge set. |
+| Embedding | `ehr_strata.embed` | Serialiser and swappable embedder backends. |
+| Index store | `ehr_strata.index` | Schema, migrations, read and write access. |
+| Ingestion | `ehr_strata.ingest` | Change detection, incremental ingest, rebuild, retier. |
+| Retrieval | `ehr_strata.retrieval` | The three modes, time weighting, filters. |
+| API | `ehr_strata.api`, `ehr_strata.mcp_server` | REST and MCP. |
+| Evaluation | `ehr_strata.eval` | Questions, metrics, ablations, report. |
+
+## 5. Data flow
+
+1. **Load (synthetic data only).** Builders produce compositions against our
+   templates. The loader creates one EHR per synthetic person, commits
+   compositions through `POST /ehr/{ehr_id}/composition`, files event
+   compositions into per-episode FOLDERs through the directory API, and writes
+   a manifest mapping generator IDs to the composition UIDs EHRbase assigned.
+2. **Detect.** The worker polls AQL over `VERSION` for compositions whose
+   `commit_audit/time_committed` is later than its watermark (ADR-0008). A
+   reconciliation pass compares live composition UIDs with indexed ones to
+   find deletions.
+3. **Flatten.** Each changed composition is fetched as canonical JSON and
+   walked generically. Every ENTRY becomes one canonical record holding codes,
+   quantities, times, the archetype ID, the template ID, the composition
+   category and the path. RM `links` and `other_participations` are kept.
+4. **Assign.** The rules engine returns a set of tiers and the rule IDs that
+   fired. Overrides are applied last.
+5. **Link.** Edge sources propose edges; the link builder deduplicates them.
+6. **Embed and store.** The serialiser writes a short text form of the record;
+   the embedder returns a vector; the store upserts one row per (record, tier)
+   and the edges.
+7. **Retrieve.** A request enters at Tier 0, expands along edges into Tier 1
+   and Tier 2 within the caller's scope, and returns a layered result in which
+   every item has provenance and the path by which it was reached.
+
+## 6. Tier model
+
+Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
+
+- **Tier 0:** entries in `event` compositions inside the current episode
+  window; problem/diagnosis entries that are active and not on the persistent
+  problem list; observations and instructions from the last N days.
+- **Tier 1:** entries in `persistent` compositions (problem list, medication
+  list, adverse reaction risk, care plan); problem/diagnosis entries marked
+  chronic or ongoing; long-term medication orders.
+- **Tier 2:** family history entries; genomic variant results; any entry whose
+  subject is a relative (`PARTY_RELATED`).
+- Membership is a set. An acute flare of a chronic disease is in {0, 1}.
+- Unknown archetype: Tier 0 if recent, otherwise unassigned and reported.
+
+openEHR signals the rules read (archetype IDs and at-codes verified against the
+CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
+
+| Signal | Where |
+|---|---|
+| Composition category | `COMPOSITION.category` (`event`, `persistent`, `episodic`) |
+| Course label | `CLUSTER.problem_qualifier.v2` `at0077`: Acute `at0081`, Acute-on-chronic `at0094`, Chronic `at0079` |
+| Active or inactive | `CLUSTER.problem_qualifier.v2` `at0003`: Active `at0026`, Inactive `at0027` |
+| Episodicity | `CLUSTER.problem_qualifier.v2` `at0001`: New `at0034`, Ongoing `at0035` |
+| Resolution | `EVALUATION.problem_diagnosis.v1` `at0030` Date/time of resolution |
+| Entry subject | `ENTRY.subject` is `PARTY_RELATED` |
+| Archetype | e.g. `EVALUATION.family_history.v2`, `CLUSTER.genomic_variant_result.v1` |
+| Entry time | Observation event time, evaluation onset, instruction/action time, else composition start time |
+
+### Two open points in the v0.1 rules (for clinical review)
+
+1. **Old event data has no tier.** A laboratory result from five years ago is
+   not recent, not persistent and not hereditary. Under the v0.1 rules it would
+   be unassigned, yet "earliest event" time weighting needs it. Proposal:
+   Tier 0 has two bands, `current` (in the entry index) and `past` (same tier,
+   reachable through edges, structured filters and primacy weighting, but not
+   an entry point). To be confirmed with the supervisor.
+2. **Tier 0 depends on time.** Recency is relative to a reference instant, so
+   the assigner takes `as_of`. Membership is materialised with the `as_of` it
+   was computed for, and a `retier` job moves records between bands as time
+   passes without any CDR change. Synthetic cohorts use a fixed `as_of`.
+
+## 7. Interfaces (typed contracts)
+
+Python 3.12+ type notation. These are the contracts that the contract tests
+pin; implementation issues must not change them without an ADR.
+
+```python
+Tier = Literal[0, 1, 2]
+Band = Literal["current", "past"]
+
+class Provenance(BaseModel, frozen=True):
+    ehr_id: UUID
+    composition_uid: str          # OBJECT_VERSION_ID, e.g. "<uuid>::<system>::<n>"
+    entry_path: str               # archetype path of the ENTRY in the composition
+    template_id: str
+    archetype_node_id: str        # archetype ID of the ENTRY
+    time_committed: datetime
+
+class Coded(BaseModel, frozen=True):
+    terminology: str              # "SNOMED-CT", "LOINC", "HGVS", "local", ...
+    code: str
+    display: str | None
+    path: str                     # path of the element inside the entry
+
+class Quantity(BaseModel, frozen=True):
+    name: str                     # element name, e.g. "Systolic"
+    code: Coded | None            # analyte or element code if present
+    magnitude: float
+    units: str                    # UCUM
+    path: str
+
+class CanonicalRecord(BaseModel, frozen=True):
+    record_id: str                # sha256(versioned_object_id + entry_path), stable across versions
+    provenance: Provenance
+    rm_type: Literal["OBSERVATION", "EVALUATION", "INSTRUCTION", "ACTION", "ADMIN_ENTRY"]
+    composition_category: Literal["event", "persistent", "episodic"]
+    composition_start: datetime | None
+    entry_time: datetime | None   # clinically meaningful time of the entry
+    subject_is_relative: bool
+    relationship: Coded | None    # PARTY_RELATED.relationship when subject is a relative
+    name: str                     # entry name
+    codes: tuple[Coded, ...]
+    quantities: tuple[Quantity, ...]
+    text_items: tuple[tuple[str, str], ...]   # (element name, text value)
+    qualifiers: Mapping[str, str] # e.g. {"course_label": "at0094", "active": "at0026"}
+    links: tuple[RmLink, ...]     # RM LINK objects found on the entry or composition
+    folder_paths: tuple[str, ...] # FOLDER paths that reference the composition
+
+class TierAssignment(BaseModel, frozen=True):
+    record_id: str
+    tiers: frozenset[Tier]        # empty means unassigned
+    band: Band | None             # only for tier 0
+    rules_fired: tuple[str, ...]  # rule IDs from tier_model.yaml
+    rules_version: str
+    as_of: datetime
+    override: OverrideRef | None
+
+def assign(record: CanonicalRecord, rules: RuleSet, as_of: datetime,
+           overrides: OverrideSet = EMPTY) -> TierAssignment: ...   # pure
+
+EdgeType = Literal["rm_link", "shared_code", "same_composition", "same_folder",
+                   "item_tag", "condition_to_family_history",
+                   "condition_to_variant", "drug_to_variant", "patient_to_relative"]
+
+class Edge(BaseModel, frozen=True):
+    src_record_id: str
+    dst_record_id: str
+    edge_type: EdgeType
+    source: str                   # the LinkSource that produced it
+    evidence: Mapping[str, str]   # e.g. {"code": "SNOMED-CT:44054006"}
+    weight: float
+
+class LinkSource(Protocol):
+    name: str
+    def propose(self, records: Sequence[CanonicalRecord],
+                assignments: Mapping[str, TierAssignment]) -> Iterable[Edge]: ...
+
+class Embedder(Protocol):
+    model_id: str
+    dim: int
+    def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
+
+class IndexStore(Protocol):
+    async def upsert(self, rec: CanonicalRecord, asg: TierAssignment,
+                     text: str, vector: Sequence[float]) -> None: ...
+    async def delete_composition(self, versioned_object_id: str) -> int: ...
+    async def replace_edges(self, ehr_id: UUID, edges: Iterable[Edge]) -> None: ...
+    async def search(self, tier: Tier, q: TierQuery) -> list[Hit]: ...
+    async def neighbours(self, record_ids: Sequence[str], to_tier: Tier,
+                         edge_types: Collection[EdgeType] | None) -> list[EdgeHit]: ...
+    async def fingerprint(self) -> str: ...        # order-independent hash, for the rebuild test
+
+class StructuredFilter(BaseModel, frozen=True):
+    code: Coded | None = None
+    archetype_node_id: str | None = None
+    quantity: QuantityPredicate | None = None      # name or code, operator, magnitude, units
+    time_from: datetime | None = None
+    time_to: datetime | None = None
+
+class TimeWeighting(BaseModel, frozen=True):
+    recency: float = 1.0          # weight of exponential decay towards as_of
+    primacy: float = 0.0          # weight favouring the earliest events
+    half_life_days: float = 30.0
+
+class RetrievalRequest(BaseModel, frozen=True):
+    ehr_id: UUID
+    question: str
+    mode: Literal["tiered", "flat_aql", "flat_vector"] = "tiered"
+    filters: tuple[StructuredFilter, ...] = ()
+    time: TimeWeighting = TimeWeighting()
+    max_tier: Tier = 2
+    k_per_tier: int = 10
+    as_of: datetime | None = None
+    ablations: frozenset[Literal["no_links", "no_time", "no_tier2"]] = frozenset()
+
+class ContextItem(BaseModel, frozen=True):
+    record_id: str
+    tiers: frozenset[Tier]
+    text: str
+    codes: tuple[Coded, ...]
+    quantities: tuple[Quantity, ...]
+    entry_time: datetime | None
+    score: float
+    reached_by: tuple[Edge, ...]  # empty for entry-tier hits
+    rules_fired: tuple[str, ...]
+    provenance: Provenance        # never optional
+
+class LayeredContext(BaseModel, frozen=True):
+    ehr_id: UUID
+    mode: str
+    as_of: datetime
+    tier0: tuple[ContextItem, ...]
+    tier1: tuple[ContextItem, ...]
+    tier2: tuple[ContextItem, ...]
+    withheld_tiers: tuple[Tier, ...]   # tiers the caller's scope did not allow
+    index_version: IndexVersion        # rules version, model id, last ingested commit time
+
+class Retriever(Protocol):
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext: ...
+```
+
+### REST
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /v1/context` | `RetrievalRequest` | `LayeredContext` |
+| `POST /v1/descend` | `{record_id, to_tier, edge_types?}` | items in the lower tier linked to the record |
+| `GET /v1/provenance/{record_id}` | | `Provenance`, the rule trace, the edges, and the live entry re-read from EHRbase |
+| `GET /healthz` | | index version, EHRbase reachability |
+
+Authorisation: bearer token mapped to a scope `{tier:0, tier:1, tier:2}` and a
+set of EHR IDs. A request above the scope returns the permitted tiers and names
+the withheld ones; it never silently omits them.
+
+### MCP
+
+Server built on the official Python SDK, transports stdio and Streamable HTTP,
+protocol revision 2026-07-28. Tools: `get_layered_context`, `descend`,
+`explain_provenance`, with the same schemas as REST. Tool output is compact and
+bounded (`k_per_tier`), because long repetitive tool output is a documented
+failure mode for agents over health records (EHR-MCP, 2025).
+
+### openEHR endpoints used
+
+| Purpose | Endpoint |
+|---|---|
+| Templates | `POST /definition/template/adl1.4`, `GET /definition/template/adl1.4/{id}` (web template) |
+| EHR | `POST /ehr`, `GET /ehr/{ehr_id}`, `GET /ehr?subject_id=` |
+| Composition | `POST`, `PUT`, `GET`, `DELETE /ehr/{ehr_id}/composition[/{uid}]` (canonical JSON and FLAT) |
+| History | `GET /ehr/{ehr_id}/versioned_composition/{uid}/revision_history` |
+| Directory | `POST`, `PUT`, `GET /ehr/{ehr_id}/directory` |
+| Query | `POST /query/aql` |
+| Tags (optional, experimental in EHRbase) | `/rest/experimental/tags/ehr/{ehr_id}/composition/{uid}/item_tag` |
+
+## 8. Index schema (summary; ADR-0003)
+
+- Schemas `tier0`, `tier1`, `tier2`, each with a `records` table of the same
+  shape: `record_id`, `ehr_id`, provenance columns, `entry_time`, `band`,
+  `text`, `embedding vector(D)`, `fts tsvector`, `rules_fired`, `as_of`.
+- Child tables per tier: `codes(record_id, terminology, code, display, path)`
+  and `quantities(record_id, name, terminology, code, magnitude double
+  precision, units, path)`, indexed for filtering.
+- `public.edges(src_record_id, dst_record_id, src_tier, dst_tier, edge_type,
+  source, evidence jsonb, weight)`. Edges whose destination is in Tier 2 live
+  in `tier2.edges`.
+- `public.meta`: rules version, embedding model ID and dimension, `as_of`,
+  ingestion watermark.
+- Roles: `strata_writer` (ingestion), `strata_reader` (schemas `tier0`,
+  `tier1`, `public`), `strata_reader_t2` (adds `tier2`). The flat vector mode
+  queries each tier index and merges the results, so Tier 2 is never copied
+  into a shared index. A config flag `index.merge_tier2` exists and is off.
+
+## 9. Configuration
+
+One file, `config/strata.yaml`, overridable by environment variables. Secrets
+only through the environment. Key settings: EHRbase URL, index DSNs per role,
+embedding backend and model, `tier0.recent_days`, `tier0.episode_window`,
+`index.merge_tier2`, `openehr.item_tags_enabled`, token-to-scope map.
+
+## 10. Pinned versions
+
+See `docs/adr/` for the reasons. Exact pins are written into the lock file and
+Compose file by the foundation issues and re-verified at that moment.
+
+| Thing | Pin | ADR |
+|---|---|---|
+| EHRbase | 2.40.0 | 0002 |
+| CDR database | PostgreSQL 16 | 0002 |
+| Index database | PostgreSQL 18 + pgvector 1.0.0 | 0003 |
+| Python | 3.12 minimum, 3.14 runtime | 0001 |
+| MCP SDK | `mcp` 2.3.x, spec 2026-07-28 | 0009 |
+| Synthea | 4.0.0 | 0004 |
+| CKM archetypes | CKM-mirror commit `1801d13` | 0005 |
+| Embedding (laptop and CI) | `minishlab/potion-base-8M`; hashing embedder for unit tests | 0006 |
+| Embedding (evaluation) | decided by the bake-off: BGE-M3, Qwen3-Embedding-0.6B, Granite multilingual R2 | 0006 |

@@ -1,0 +1,17 @@
+ehr-strata
+Copyright 2026 Ariorad Moniri
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party material is recorded here as it is added. Material under other
+licences is kept in third_party/ with its own licence file and is not covered
+by the Apache-2.0 grant.
+
+Planned entries (added by the issue that introduces each):
+- openEHR CKM archetypes and templates, CC BY-SA 4.0, (c) openEHR Foundation.
+- International Patient Summary OPT files from FHIRconnect-mapping-lib
+  (repository Apache-2.0; embedded archetype content CC BY-SA 4.0).
+- EHRbase createdb.sql, Apache-2.0, (c) vitasystems GmbH and contributors.
+- LOINC codes, (c) Regenstrief Institute, used under the LOINC licence.
+- SNOMED CT IPS Terminology content, (c) SNOMED International, CC BY 4.0.
+- ClinVar variant records, NCBI; GenCC gene-disease data, CC0 1.0.

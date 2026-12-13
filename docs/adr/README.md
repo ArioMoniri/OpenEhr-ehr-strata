@@ -1,0 +1,24 @@
+# Decision records
+
+Each record names the candidates, the evidence with dates, the criteria and
+what was rejected. All evidence was gathered on 2026-12-13. Where a source
+could only be read through search snippets (several hosts were unreachable
+from the build environment), the record says so and the claim is re-verified
+by the issue that pins the version.
+
+| # | Decision | Status |
+|---|---|---|
+| 0001 | Language and tooling: Python 3.12+, uv, ruff, mypy | Proposed |
+| 0002 | CDR: EHRbase 2.40.0 on PostgreSQL 16 | Proposed |
+| 0003 | Index store and schema: PostgreSQL 18 + pgvector 1.0.0, one schema per tier | Proposed |
+| 0004 | FHIR to openEHR: our own builder, not openFHIR | Proposed |
+| 0005 | Templates and archetypes: reuse IPS OPTs, export the rest from Archetype Designer | Proposed, needs fellow's input |
+| 0006 | Embedding model: interface plus measured bake-off | Proposed, bake-off pending |
+| 0007 | Reranker: optional stage, measured bake-off | Proposed, bake-off pending |
+| 0008 | Change detection: AQL watermark on VERSION plus reconciliation | Proposed |
+| 0009 | API and MCP: FastAPI and the official `mcp` SDK 2.x | Proposed |
+| 0010 | Licence policy and recorded exceptions | Proposed, needs fellow's decision |
+| 0011 | Terminology in published data (SNOMED CT, LOINC) | Proposed, needs fellow's decision |
+| 0012 | Hereditary data: families as separate EHRs, ClinVar and GenCC catalogue | Proposed |
+| 0013 | Time-dependent tiering: materialised `as_of` and Tier 0 bands | Proposed, needs clinical review |
+| 0014 | GPU use: optional, Lambda `gpu_1x_a10` | Proposed |
