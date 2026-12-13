@@ -263,7 +263,8 @@ class TierAssignment(BaseModel, frozen=True):
 class Override(BaseModel, frozen=True):          # ADR-0019; one entry of the override file
     override_id: str
     versioned_object_id: UUID     # without ::system::version; with entry_path, the key
-    entry_path: str
+    entry_path: str               # positional; see archetype_id
+    archetype_id: str | None      # optional guard: refused if the entry's archetype differs
     tiers: frozenset[Tier]        # replaces the rules' tiers; tier 2 only alone
     band: Band | None             # set if and only if 0 is in tiers
     author: str
@@ -279,7 +280,8 @@ def assign(record: CanonicalRecord, rules: RuleSet, as_of: datetime,
 # With an override for the record's entry, its tiers and band replace the
 # rules'; rules_fired still names the rules that fired, and override carries
 # its OverrideRef. An override never takes a record out of Tier 2: assign
-# raises OverrideConflictError instead (ADR-0019).
+# raises OverrideConflictError instead; a failed archetype guard raises
+# OverrideMismatchError (ADR-0019).
 
 # Every rule that assigns tier 0 states a band. When several fire for a record:
 # "current" if any says "current", otherwise "past"; None with no tier 0 rule.

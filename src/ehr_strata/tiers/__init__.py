@@ -16,6 +16,7 @@ from ehr_strata.tiers.overrides import (
     Override,
     OverrideConflictError,
     OverrideDocumentError,
+    OverrideMismatchError,
     OverrideSet,
     load_overrides,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "Override",
     "OverrideConflictError",
     "OverrideDocumentError",
+    "OverrideMismatchError",
     "OverrideSet",
     "Rule",
     "RuleSet",

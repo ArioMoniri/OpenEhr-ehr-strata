@@ -26,6 +26,7 @@ reads a file.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +34,9 @@ from pathlib import Path
 from typing import Any, Self
 from uuid import UUID
 
+# PyYAML ships no type information; the stub package would be a second
+# dependency, so the module is treated as Any here (as in the rule loader).
+import yaml  # type: ignore[import-untyped]
 from pydantic import (
     BaseModel,
     Field,
@@ -43,9 +47,14 @@ from pydantic import (
 
 from ehr_strata.contracts.records import CanonicalRecord, ensure_aware
 from ehr_strata.contracts.tiers import Band, OverrideRef, Tier, TierAssignment
+from ehr_strata.tiers._yaml import UniqueKeyLoader, structure_problem
 
 OVERRIDE_FORMAT = 1
 """The value of ``format`` in an override file this module reads."""
+
+_CANONICAL_UUID = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+)
 
 OverrideKey = tuple[UUID, str]
 """(versioned object ID, entry path): what an override is keyed on."""
@@ -78,6 +87,16 @@ class OverrideConflictError(ValueError):
     """
 
 
+class OverrideMismatchError(ValueError):
+    """The entry at an override's path is not the entry the override was made for.
+
+    An entry path is positional (``/items[0]``): in a new version of the
+    composition another entry can stand where the overridden one stood. An
+    override that records ``archetype_id`` is refused, not applied, when the
+    record at its key has another archetype (ADR-0019).
+    """
+
+
 def _not_blank(value: str) -> str:
     if not value.strip():
         raise ValueError("must not be empty or only white space")
@@ -97,6 +116,10 @@ class Override(BaseModel, frozen=True, extra="forbid"):
     """The composition's versioned object ID, without ``::system::version``."""
     entry_path: str = Field(min_length=1)
     """The entry's archetype path in the composition; matched exactly."""
+    archetype_id: str | None = None
+    """Optional guard: the archetype ID of the entry the override was made for.
+    When set, the override is refused for a record at its key whose
+    ``provenance.archetype_node_id`` differs (``OverrideMismatchError``)."""
     tiers: frozenset[Tier]
     band: Band | None = None
     author: str = Field(min_length=1)
@@ -108,14 +131,45 @@ class Override(BaseModel, frozen=True, extra="forbid"):
     _aware = field_validator("time")(ensure_aware)
     _filled = field_validator("override_id", "author", "reason")(_not_blank)
 
+    @field_validator("time", mode="before")
+    @classmethod
+    def _iso_time(cls, value: object) -> object:
+        # Lax pydantic reads a number, or a string of digits, as a Unix
+        # timestamp; YAML reads 20261130 as an integer. Neither is accepted.
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(value)
+            except ValueError:
+                pass
+        raise ValueError(
+            f"must be an ISO 8601 date and time with a UTC offset, such as "
+            f"2026-11-30T14:00:00Z, not {value!r}"
+        )
+
     @field_validator("versioned_object_id", mode="before")
     @classmethod
-    def _no_version(cls, value: object) -> object:
+    def _canonical_uuid(cls, value: object) -> object:
+        if isinstance(value, UUID):
+            return value
         if isinstance(value, str) and "::" in value:
             raise ValueError(
                 "give the versioned object ID alone, without '::system::version': "
                 "an override applies to every version of the composition"
             )
+        if isinstance(value, str) and _CANONICAL_UUID.fullmatch(value):
+            return UUID(value.lower())
+        raise ValueError(
+            "must be a UUID in its canonical form, 8-4-4-4-12 hexadecimal digits with "
+            f"hyphens and nothing else, not {value!r}"
+        )
+
+    @field_validator("archetype_id")
+    @classmethod
+    def _archetype_guard(cls, value: str | None) -> str | None:
+        if value is not None and (not value or value != value.strip()):
+            raise ValueError("must be an archetype ID without surrounding white space")
         return value
 
     @field_validator("entry_path")
@@ -288,17 +342,30 @@ EMPTY = OverrideSet()
 """The override set with no overrides."""
 
 
-def apply_override(result: TierAssignment, override: Override) -> TierAssignment:
-    """Replace the tiers and band of a rule result with those of ``override``.
+def apply_override(
+    record: CanonicalRecord, result: TierAssignment, override: Override
+) -> TierAssignment:
+    """Replace the tiers and band of ``record``'s rule result with those of ``override``.
 
     ``rules_fired``, ``rules_version``, ``as_of`` and ``record_id`` are kept,
     so the assignment still says which rules fired; ``override`` names who
     made the override, when and why.
 
     Raises:
+        OverrideMismatchError: if the override records an ``archetype_id``
+            and the record's entry has another one. Checked first.
         OverrideConflictError: if the rules put the record in Tier 2 and the
             override pins anything other than tier 2 alone.
     """
+    found = record.provenance.archetype_node_id
+    if override.archetype_id is not None and override.archetype_id != found:
+        raise OverrideMismatchError(
+            f"override {override.override_id} was made for an entry of {override.archetype_id}, "
+            f"but the entry at its path ({override.entry_path}) in composition "
+            f"{record.provenance.composition_uid} is {found}; an entry path is positional, so "
+            "another entry now stands there. The override is not applied: check it and "
+            "change its entry_path or remove it (ADR-0019)"
+        )
     if 2 in result.tiers and override.tiers != frozenset({2}):
         pinned = sorted(override.tiers)
         raise OverrideConflictError(
@@ -324,9 +391,11 @@ def load_overrides(path: str | os.PathLike[str]) -> OverrideSet:
 
     The file is YAML, read with the safe loader of the rule file
     (:func:`ehr_strata.tiers.load_rules`): plain data only, a key written
-    twice in one mapping is refused, and so is an alias that refers to itself.
-    A ``time`` must carry a UTC offset (``2026-11-30T14:00:00Z``); a date alone
-    or a time without an offset is refused.
+    twice in one mapping is refused, and so are an alias that refers to itself
+    and aliases that expand to more than ``MAX_EXPANDED_VALUES`` values.
+    A ``time`` must be an ISO 8601 date and time with a UTC offset
+    (``2026-11-30T14:00:00Z``); a date alone, a time without an offset and a
+    number are refused.
 
     Returns:
         The immutable override set. Each call reads the file again; nothing
@@ -339,25 +408,19 @@ def load_overrides(path: str | os.PathLike[str]) -> OverrideSet:
         OSError: if the file cannot be read (for example
             ``FileNotFoundError``).
     """
-    # Imported here: the loader imports the engine, which imports this module.
-    import yaml  # type: ignore[import-untyped]
-
-    from ehr_strata.tiers.loader import _refers_to_itself, _UniqueKeyLoader
-
     source = os.fspath(path)
     data = Path(path).read_bytes()
     try:
         # The loader is a SafeLoader subclass: this is safe loading.
-        document = yaml.load(data.decode("utf-8"), Loader=_UniqueKeyLoader)
+        document = yaml.load(data.decode("utf-8"), Loader=UniqueKeyLoader)
     except UnicodeDecodeError as error:
         raise OverrideDocumentError([f"{source}: not UTF-8 text: {error}"]) from error
     except yaml.YAMLError as error:
         detail = " ".join(str(error).split())
         raise OverrideDocumentError([f"{source}: not valid YAML: {detail}"]) from error
-    if _refers_to_itself(document):
-        raise OverrideDocumentError(
-            [f"{source}: not an override document: a YAML alias refers to itself"]
-        )
+    problem = structure_problem(document)
+    if problem is not None:
+        raise OverrideDocumentError([f"{source}: not an override document: {problem}"])
     try:
         return OverrideSet.from_document(document)
     except OverrideDocumentError as error:

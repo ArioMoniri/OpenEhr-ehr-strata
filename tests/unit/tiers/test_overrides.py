@@ -730,3 +730,7 @@ def test_the_archetype_guard_is_read_from_the_file(tmp_path: Path) -> None:
     first, second = load_overrides(write(tmp_path, text))
     assert first.archetype_id == BLOOD_PRESSURE
     assert second.archetype_id is None
+
+
+def test_a_uuid_object_is_accepted_as_it_is() -> None:
+    assert override(versioned_object_id=UUID(VOID)).versioned_object_id == UUID(VOID)

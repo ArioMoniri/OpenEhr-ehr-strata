@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ehr_strata.tiers._yaml import MAX_EXPANDED_VALUES, expanded_size, structure_problem
 
 from ehr_strata.contracts import RuleDocumentError
 from ehr_strata.tiers import load_overrides, load_rules
+from ehr_strata.tiers._yaml import MAX_EXPANDED_VALUES, expanded_size, structure_problem
 from ehr_strata.tiers.overrides import OverrideDocumentError
 
 

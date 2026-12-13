@@ -546,6 +546,8 @@ def assign(
         ValueError: if ``as_of`` has no UTC offset.
         OverrideConflictError: if the rules put the record in Tier 2 and its
             override would take it out (a ``ValueError``).
+        OverrideMismatchError: if the override records an archetype ID and
+            the entry at its path has another one (a ``ValueError``).
     """
     ensure_aware(as_of)
     fired = [rule for rule in rules.rules if _holds(rule.when, record, rules, as_of)]
@@ -559,4 +561,4 @@ def assign(
         override=None,
     )
     override = overrides.get(record)
-    return result if override is None else apply_override(result, override)
+    return result if override is None else apply_override(record, result, override)
