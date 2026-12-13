@@ -266,6 +266,16 @@ Keep a Changelog; the project has not made a release yet.
   `ehr_strata.links`; conventions in an amendment to ADR-0020. An
   integration test pins that EHRbase 2.40.0 refuses unencoded entry paths in
   absolute LINK targets with 400 and stores encoded ones verbatim (#28).
+- Time weighting of retrieval scores in `ehr_strata.retrieval.scoring`:
+  recency as exponential decay from `as_of`, primacy as exponential decay
+  from the earliest entry of an explicitly passed candidate set, a neutral
+  weight of one half for undated entries, entries after `as_of` clamped to
+  it, and a multiplicative time factor in `(0, 1]` that is exactly 1 with
+  both weights zero. Instants are compared and subtracted as instants, so
+  offsets and daylight saving folds of one zone weigh correctly. One
+  candidate set per searched tier, within the scope and before the
+  `k_per_tier` cut-off. Pure functions with unit and property tests.
+  Decisions are in ADR-0022, section "Time weighting" (#34).
 - Structured filters for retrieval in `ehr_strata.retrieval.filters`:
   `filtered_query` builds the `TierQuery` that carries a request's filters,
   `check_filters` refuses a filter that compares a string containing NUL
