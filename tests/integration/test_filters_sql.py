@@ -64,6 +64,12 @@ T0 = datetime(2026, 11, 1, tzinfo=UTC)
 T1 = datetime(2026, 12, 1, tzinfo=UTC)
 MICRO = timedelta(microseconds=1)
 PLUS_TWO = timezone(timedelta(hours=2))
+# The sessions of the test logins run in a zone with summer time, so that an
+# instant compared through its text form (whose offset changes at the switch)
+# would be compared wrongly. Summer time in Berlin ends on 2026-10-25 at 01:00
+# UTC: 00:30 UTC is "02:30:00+02", 01:15 UTC is "02:15:00+01".
+SESSION_TIME_ZONE = "Europe/Berlin"
+DST_END = datetime(2026, 10, 25, 1, 0, tzinfo=UTC)
 K = 1000
 
 X1, X2 = coded("x1"), coded("x2")
@@ -120,10 +126,23 @@ async def index(index_dsn: str) -> AsyncIterator[Index]:
             )
             await admin.execute(statement)
             logins[group] = login
+            statement = await admin.fetchval(
+                "SELECT format('ALTER ROLE %I SET TimeZone = %L', $1::text, $2::text)",
+                login,
+                SESSION_TIME_ZONE,
+            )
+            await admin.execute(statement)
         for group in (migrations.ROLE_WRITER, migrations.ROLE_READER):
             dsn = _dsn(index_dsn, name, user=logins[group], password=password)
             stores.append(await PostgresIndexStore.connect(dsn, min_size=1, max_size=2))
         writer, reader = stores
+        probe = await asyncpg.connect(
+            _dsn(index_dsn, name, user=logins[migrations.ROLE_READER], password=password)
+        )
+        try:
+            assert await probe.fetchval("SHOW TimeZone") == SESSION_TIME_ZONE
+        finally:
+            await probe.close()
         assert writer.tier2_scope and not reader.tier2_scope
         yield Index(admin=admin, writer=writer, reader=reader)
     finally:
@@ -204,6 +223,14 @@ def corpus() -> list[Stored]:
         Stored(
             _record(17, [_q(7.0), _q(9.0, code=HBA1C)], codes=[X1], ehr_id=EHR_B), both, "current"
         ),
+        # One predicate holds for one quantity: the code of one row and the
+        # magnitude of another, or the name of one and the units and
+        # magnitude of another, do not make a match together.
+        Stored(_record(18, [_q(5.0, code=HBA1C), _q(9.0)]), one),
+        Stored(_record(19, [_q(3.0, name="A"), _q(200.0, "mg/dL", name="B")]), one),
+        # Just before the end of summer time, after DST_END in local text.
+        Stored(_record(20, [_q(1.0)], entry_time=DST_END - timedelta(minutes=30)), one),
+        Stored(_record(21, [_q(1.0)], entry_time=DST_END + timedelta(minutes=15)), one),
     ]
 
 
@@ -317,6 +344,8 @@ PREDICATES: tuple[QuantityPredicate | None, ...] = (
     _p(">", 8.5, name=None, code=HBA1C),
     _p(">", 8.5, code=HBA1C),
     _p(">", 8.5, code=X1),
+    _p(">", 100.0, units="mg/dL", name="A"),
+    _p(">", 100.0, units="mg/dL", name="B"),
 )
 TIMES: tuple[tuple[datetime | None, datetime | None], ...] = (
     (None, None),
@@ -325,6 +354,8 @@ TIMES: tuple[tuple[datetime | None, datetime | None], ...] = (
     (T0, T1),
     (T0.astimezone(PLUS_TWO), (T1 - MICRO).astimezone(PLUS_TWO)),
     (ENTRY_TIME, ENTRY_TIME + MICRO),
+    (DST_END, None),
+    (None, DST_END),
 )
 
 
@@ -406,6 +437,11 @@ async def test_magnitudes_compare_as_numbers_in_one_unit_on_the_server(index: In
     assert await numbers(_p("=", 0.1 + 0.2)) == {11}
     assert await numbers(_p("=", 5e-324)) == {12}
     assert await numbers(_p(">", 1e307)) == {12}
+    # Name or code, units and magnitude hold for one and the same quantity.
+    assert await numbers(_p(">", 8.5, code=HBA1C)) == {4}
+    assert await numbers(_p(">", 8.5, name=None, code=HBA1C)) == {4}
+    assert await numbers(_p(">", 100.0, units="mg/dL", name="A")) == set()
+    assert await numbers(_p(">", 100.0, units="mg/dL", name="B")) == {19}
 
 
 async def test_time_ranges_on_the_server(index: Index) -> None:
@@ -417,14 +453,19 @@ async def test_time_ranges_on_the_server(index: Index) -> None:
         f = StructuredFilter(time_from=t_from, time_to=t_to)
         return {ids[h] for h in await selected(index.writer, 1, [f], include_past=False)}
 
-    dated = {n for n in range(1, 17) if n not in (5, 16)}
+    dated = {n for n, s in enumerate(records, start=1) if s.record.entry_time is not None}
     tier1 = {n for n, s in enumerate(records, start=1) if 1 in s.tiers} - {17}
+    autumn = {20, 21}  # before T0
     # time_from is inclusive (2 and 15 are at T0, 15 written in +02:00),
     # time_to exclusive (3 is at T1, 6 one microsecond before it).
-    assert await window(T0, T1) == (dated & tier1) - {3, 4}
-    assert await window(T0, None) == (dated & tier1) - {4}
+    assert await window(T0, T1) == (dated & tier1) - {3, 4} - autumn
+    assert await window(T0, None) == (dated & tier1) - {4} - autumn
     assert await window(None, T1) == (dated & tier1) - {3}
-    assert await window(T0 + MICRO, T1 - MICRO) == (dated & tier1) - {2, 3, 4, 6, 15}
+    assert await window(T0 + MICRO, T1 - MICRO) == (dated & tier1) - {2, 3, 4, 6, 15} - autumn
+    # Instants, not their text in the session's zone: 00:30 UTC is before
+    # 01:00 UTC although "02:30:00+02" sorts after "02:00:00+01".
+    assert await window(DST_END, None) == (dated & tier1) - {20}
+    assert await window(None, DST_END) == {20}
     # Undated records (5, 16) match no time filter, and no filter at all
     # restricts nothing.
     everything = await selected(index.writer, 1, [], include_past=False)

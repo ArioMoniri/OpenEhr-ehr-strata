@@ -36,6 +36,7 @@ from ehr_strata.retrieval import filters as module
 from ehr_strata.retrieval.filters import (
     FilterValueError,
     check_filters,
+    compared_fields,
     compared_strings,
     filtered_query,
     matches_all,
@@ -460,6 +461,121 @@ def test_a_value_the_index_cannot_hold_is_refused(field: str) -> None:
     assert issubclass(FilterValueError, ValueError)
 
 
+def _unvalidated_filter_with(field: str, value: str) -> StructuredFilter:
+    """Like ``_filter_with``, but built without validation, so any string gets in."""
+
+    def code(terminology: str, value_: str) -> Coded:
+        return Coded.model_construct(terminology=terminology, code=value_, display=None, path="/p")
+
+    def predicate_(**fields: object) -> QuantityPredicate:
+        base: dict[str, object] = {
+            "name": "n",
+            "code": None,
+            "operator": ">",
+            "magnitude": 1.0,
+            "magnitude_to": None,
+            "units": "u",
+        }
+        return QuantityPredicate.model_construct(**{**base, **fields})
+
+    def filter_(**fields: object) -> StructuredFilter:
+        base: dict[str, object] = {
+            "code": None,
+            "archetype_node_id": None,
+            "quantity": None,
+            "time_from": None,
+            "time_to": None,
+        }
+        return StructuredFilter.model_construct(**{**base, **fields})
+
+    match field:
+        case "code.terminology":
+            return filter_(code=code(value, "c"))
+        case "code.code":
+            return filter_(code=code("t", value))
+        case "archetype_node_id":
+            return filter_(archetype_node_id=value)
+        case "quantity.name":
+            return filter_(quantity=predicate_(name=value))
+        case "quantity.code":
+            return filter_(quantity=predicate_(code=code("t", value)))
+        case "quantity.units":
+            return filter_(quantity=predicate_(units=value))
+    raise AssertionError(field)
+
+
+@pytest.mark.parametrize("field", FIELDS)
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b", "\udfff", "\ud83d"])
+def test_a_compared_string_the_index_cannot_hold_is_refused_in_every_field(
+    field: str, bad: str
+) -> None:
+    # NUL cannot be stored in PostgreSQL text, and a lone surrogate cannot be
+    # encoded as UTF-8 at all; the database answers either with an error, not
+    # an empty result. Pydantic refuses lone surrogates in some fields but
+    # not in all (``units`` takes them), so the check covers every field,
+    # however the filter was built.
+    f = _unvalidated_filter_with(field, bad)
+    assert bad in compared_strings(f)
+    with pytest.raises(FilterValueError, match=re.escape(field.split(".")[0])):
+        check_filters([StructuredFilter(), f])
+
+
+def test_units_with_a_lone_surrogate_pass_validation_and_are_refused_here() -> None:
+    surrogate = StructuredFilter(quantity=predicate(">", 1.0, units="mmol\ud800"))
+    with pytest.raises(FilterValueError, match=r"quantity\.units.*UTF-8"):
+        filtered_query(EHR_A, [surrogate], k=5)
+
+
+def _replaced(f: StructuredFilter, old: str, new: str) -> StructuredFilter:
+    """``f`` with every compared string equal to ``old`` replaced, built without validation."""
+    data = f.model_dump()
+
+    def swap(node: object) -> object:
+        if isinstance(node, dict):
+            return {k: swap(v) for k, v in node.items()}
+        return new if node == old else node
+
+    swapped = swap(data)
+    assert isinstance(swapped, dict)
+    code = swapped["code"] and Coded.model_construct(**swapped["code"])
+    q = swapped["quantity"]
+    if q is not None:
+        q = QuantityPredicate.model_construct(
+            **{**q, "code": q["code"] and Coded.model_construct(**q["code"])}
+        )
+    return StructuredFilter.model_construct(**{**swapped, "code": code, "quantity": q})
+
+
+def test_the_check_and_compared_strings_read_one_field_list() -> None:
+    every = StructuredFilter(
+        code=Coded(terminology="T-1", code="C-1", display=None, path="/p"),
+        archetype_node_id="A-1",
+        quantity=QuantityPredicate(
+            name="N-1",
+            code=Coded(terminology="T-2", code="C-2", display=None, path="/p"),
+            operator=">",
+            magnitude=1.0,
+            units="U-1",
+        ),
+    )
+    fields = compared_fields(every)
+    assert [name for name, _ in fields] == [
+        "code.terminology",
+        "code.code",
+        "archetype_node_id",
+        "quantity.name",
+        "quantity.code.terminology",
+        "quantity.code.code",
+        "quantity.units",
+    ]
+    assert compared_strings(every) == tuple(value for _, value in fields)
+    # The check reports a bad value under the name this list gives it.
+    for name, value in fields:
+        with pytest.raises(FilterValueError, match=re.escape(f": {name} ")):
+            check_filters([_replaced(every, value, value + "\x00")])
+    assert compared_fields(StructuredFilter()) == ()
+
+
 def test_nul_in_a_value_that_is_not_compared_does_not_matter() -> None:
     ignored = StructuredFilter(code=Coded(terminology="t", code="c", display="\x00", path="/\x00"))
     assert check_filters([ignored]) == (ignored,)
@@ -518,6 +634,7 @@ def test_the_module_exports_what_it_documents() -> None:
     assert set(module.__all__) == {
         "FilterValueError",
         "check_filters",
+        "compared_fields",
         "compared_strings",
         "filtered_query",
         "matches_all",
