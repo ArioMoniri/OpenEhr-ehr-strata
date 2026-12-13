@@ -567,8 +567,10 @@ any other. What it settled:
   Tier 2 scope, for Tiers 0 and 1 and for look-ups, and an optional
   `tier2_reader` with the scope, used for nothing but searching Tier 2 for a
   caller whose scope has it. Each must have the scope its role says, or the
-  constructor raises `ValueError`. A caller with the Tier 2 scope and no
-  `tier2_reader` gets `TierAccessError`, never a result without Tier 2. So a
+  constructor raises `ValueError`. A request that searches Tier 2 (the
+  scope has it, `max_tier` is 2 and there is no `no_tier2`) on a retriever
+  without a `tier2_reader` raises `TierAccessError`, never a result without
+  Tier 2; a request that leaves Tier 2 out needs no `tier2_reader`. So a
   caller without the scope causes no Tier 2 read at all, and the database
   would refuse one (ADR-0017). Tier 2 is searched in its own tables and
   never copied anywhere; `index.merge_tier2` is not implemented (it would
@@ -589,18 +591,35 @@ any other. What it settled:
   distance with ties broken by record ID, as the store breaks them; a
   similarity such as `1 - distance` rounds and could reorder near ties. The
   score is negative or zero; it is a ranking signal only.
-- **The past band is never an entry point.** Tier 0's vector search does not
-  see it (`TierQuery` refuses `include_past` with a vector), and a Tier 1
-  record that is `past` in Tier 0 is left out of Tier 1 too whenever Tier 0
-  is in the scope, filters or primacy notwithstanding: the contract allows a
-  past entry with a filter or primacy, it does not require one, and the
-  index cannot give a semantic search over the past band. With Tier 0
-  outside the scope such a record is a Tier 1 record like any other, as the
-  scope shows it.
+- **The past band enters only with a filter or primacy.** The condition is
+  that of the contract's reference fake (`FakeTieredRetriever.past_allowed`,
+  read by `is_entry_candidate`): the request has a filter, or a primacy
+  weight above zero without `no_time`. Tier 0's own vector search never
+  sees the past band (`TierQuery` refuses `include_past` with a vector), so
+  a record that is only in Tier 0's past band is never returned by this
+  mode, even where the fake would return it. A Tier 1 record that is `past`
+  in Tier 0 is found by Tier 1's search; with a filter or primacy it is
+  kept, listed under Tier 1 with `tiers` {0, 1} and band `past`; without
+  either it is left out whenever Tier 0 is in the scope, as the contract
+  requires. The consequence: a chronic Tier 1 record that is `past` in
+  Tier 0 cannot be returned by `flat_vector` under a scope with Tier 0 and
+  no filter or primacy. With Tier 0 outside the scope such a record is a
+  Tier 1 record like any other, as the scope shows it.
 - **Tiers of an item.** Tier 2 records are in Tier 2 only (ADR-0016). A
   record found in Tier 0 or 1 is looked up in the other of the two
   (`get_record` on `reader`) only when both are in the scope, so no tier
-  outside the scope is read; once per record and retrieval.
+  outside the scope is read; once per record and retrieval. The look-ups of
+  one page of hits run concurrently (`asyncio.gather`), each on a
+  connection of its own from the store's pool (asyncpg's pool is safe for
+  concurrent acquires and queues beyond its size); the results are kept by
+  record ID, so the order they arrive in changes nothing. **The cost:** one
+  `get_record` round trip per hit of Tiers 0 and 1 not yet listed, when both
+  are in the scope; for the standard request (k 10, all tiers) 8 look-ups.
+  Measured on the local stack, 200 retrievals each, pool of 4: 12.3 to
+  17.7 ms per retrieval sequentially, 9.5 to 12.1 ms concurrently; the same
+  request under a scope of Tiers 0 and 2 (no look-ups) takes 3 to 4 ms. The
+  flat vector mode's latency in the evaluation therefore includes these
+  look-ups; a batched look-up in the store would remove most of the cost.
 - **No time weighting.** The order is the distance and nothing else; the
   request's `time` is not read. `no_time` and `no_links` cannot reach the
   mode (`RetrievalRequest` refuses them for a flat request), `no_tier2`

@@ -29,11 +29,13 @@ What it does, for a request ``req`` and a scope ``scope``:
 4. A tier's list holds its ``k_per_tier`` nearest records, after leaving
    out the records already listed under a lower tier (an item appears once
    in a result, and a record of Tiers 0 and 1 found in Tier 0 does not take
-   the budget of Tier 1) and the records of the ``past`` band of Tier 0
-   (ADR-0013: never a semantic entry point; Tier 0's own search does not
-   see them, and a record of Tier 1 that is ``past`` in Tier 0 is left out
-   of Tier 1 too whenever Tier 0 is in the scope). The store is asked for
-   more until the list is full or the tier has no more.
+   the budget of Tier 1) and, unless the request has a filter or a primacy
+   weight above zero, the records of the ``past`` band of Tier 0 (ADR-0013;
+   the condition is that of the contract's reference fake). Tier 0's own
+   search never sees the past band (``TierQuery`` refuses ``include_past``
+   with a vector); a record of Tier 1 that is ``past`` in Tier 0 is left
+   out of Tier 1 under that condition whenever Tier 0 is in the scope. The
+   store is asked for more until the list is full or the tier has no more.
 5. Each item is the stored record as the store returns it, with
    provenance, text, codes, quantities (structured, project rule 5), entry
    time and rule trace; its ``tiers`` are its tiers within the scope. A
@@ -52,6 +54,7 @@ request's. The score is a ranking signal and nothing else (project rule 4).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
@@ -232,6 +235,17 @@ def _index_version(meta: IndexMeta) -> IndexVersion:
     )
 
 
+def past_allowed(req: RetrievalRequest) -> bool:
+    """Whether a record of the ``past`` band of Tier 0 may be an entry item of ``req``.
+
+    ADR-0013 and ADR-0022: only with a filter, or with a primacy weight above
+    zero (and without the ``no_time`` ablation, which a flat request cannot
+    carry). The same condition as the contract's reference fake.
+    """
+    primacy = req.time.primacy > 0 and "no_time" not in req.ablations
+    return bool(req.filters) or primacy
+
+
 class _Search:
     """The searches of one retrieval: one tier at a time, with the lookups they need."""
 
@@ -242,6 +256,7 @@ class _Search:
         self._req = req
         self._scope = scope
         self._vector = tuple(vector)
+        self._past_allowed = past_allowed(req)
         self._looked_up: dict[str, StoredRecord | None] = {}
 
     async def tier(self, tier: Tier, store: IndexReader, listed: set[str]) -> list[ContextItem]:
@@ -257,6 +272,7 @@ class _Search:
         while True:
             q = filtered_query(self._req.ehr_id, self._req.filters, k=fetch, vector=self._vector)
             hits = await store.search(tier, q)
+            await self._look_up_page(tier, [h.record_id for h in hits if h.record_id not in listed])
             items: list[ContextItem] = []
             for hit in hits:
                 if hit.record_id in listed:
@@ -271,19 +287,19 @@ class _Search:
             fetch *= 2
 
     async def _item(self, tier: Tier, hit: Hit) -> ContextItem | None:
-        """Return ``hit`` as an item, or ``None`` if it is of the past band of Tier 0."""
+        """Return ``hit`` as an item, or ``None`` if it is past in Tier 0 and may not enter."""
         if hit.distance is None:  # pragma: no cover - a vector query always has one
             raise RuntimeError("the store returned a vector hit without a distance")
         tiers: set[Tier] = {tier}
         band = hit.band
         other: Tier | None = 1 if tier == 0 else 0 if tier == 1 else None
         if other is not None and other in self._scope.tiers:
-            stored = await self._lookup(hit.record_id)
+            stored = self._lookup(hit.record_id)
             if stored is not None and other in stored.hits:
                 tiers.add(other)
                 if other == 0:
                     band = stored.hits[0].band
-        if 0 in tiers and band == "past":
+        if 0 in tiers and band == "past" and not self._past_allowed:
             return None
         return ContextItem(
             record_id=hit.record_id,
@@ -299,8 +315,21 @@ class _Search:
             provenance=hit.provenance,
         )
 
-    async def _lookup(self, record_id: str) -> StoredRecord | None:
-        """Look ``record_id`` up in Tiers 0 and 1, once per retrieval."""
-        if record_id not in self._looked_up:
-            self._looked_up[record_id] = await self._reader.get_record(record_id)
+    async def _look_up_page(self, tier: Tier, record_ids: Sequence[str]) -> None:
+        """Look up, concurrently, the records of one page that :meth:`_item` will need.
+
+        Only when the other of Tiers 0 and 1 is in the scope, as in
+        :meth:`_item`, and only records not looked up yet. Each look-up takes
+        a connection of its own from the store's pool; the results go into
+        the cache by record ID, so their order of arrival changes nothing.
+        """
+        other: Tier | None = 1 if tier == 0 else 0 if tier == 1 else None
+        if other is None or other not in self._scope.tiers:
+            return
+        missing = [key for key in dict.fromkeys(record_ids) if key not in self._looked_up]
+        found = await asyncio.gather(*(self._reader.get_record(key) for key in missing))
+        self._looked_up.update(zip(missing, found, strict=True))
+
+    def _lookup(self, record_id: str) -> StoredRecord | None:
+        """Return ``record_id`` as looked up in Tiers 0 and 1 by :meth:`_look_up_page`."""
         return self._looked_up[record_id]
