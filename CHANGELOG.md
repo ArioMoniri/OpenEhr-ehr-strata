@@ -159,6 +159,22 @@ Keep a Changelog; the project has not made a release yet.
   not depend on Tier 2 records unless an end is in Tier 2. The conformance
   suite `tests/support/link_source_suite.py` checks this for issues 28 to 30.
   Decisions are in ADR-0020; SPEC section 7 updated (#27).
+- `strata` command line with `strata templates upload` (standard-library
+  `argparse`, no new dependency): uploads every OPT in
+  `third_party/ckm/templates/` to EHRbase, idempotently; a template already
+  there is compared after XML canonicalisation and reported as already present,
+  a different template under the same ID is a conflict (exit status 1, nothing
+  overwritten). `ehr_strata.data.templates` reads OPT 1.4 files (#5).
+- `third_party/ckm/` with the CC BY-SA 4.0 licence, `ATTRIBUTION.md`, the two
+  CKM IPS section templates (Problem List 1013.26.1363, Allergies and
+  Intolerances 1013.26.1365) and `mirror_manifest.json`, an offline extract of
+  the CKM mirror at `1801d13` written by `scripts/build_ckm_manifest.py`;
+  tests check every archetype, revision and at-code of each OPT against it.
+  The CKM IPS composition template is left out pending the owner's decision
+  (ADR-0005 amendment) (#5).
+- `docs/templates/TEMPLATE_SPEC.md`: the composition templates still to be
+  built in Archetype Designer, with every archetype and path checked against
+  the manifest (#5).
 - CI hardening: the rules for every workflow refuse a `${{ }}` expression in
   a `run:` line unless it reads only `matrix`, `runner`, `strategy` or a
   fixed set of `github` values (`run_id`, `run_number`, `run_attempt`,
