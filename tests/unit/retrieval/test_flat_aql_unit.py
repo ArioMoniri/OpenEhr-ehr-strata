@@ -25,6 +25,10 @@ from __future__ import annotations
 
 import ast
 import itertools
+import json
+import logging
+import subprocess
+import sys
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta, timezone
@@ -46,12 +50,16 @@ from ehr_strata.contracts import (
     Tier,
     TierAssignment,
 )
+from ehr_strata.embed.serialise import serialise
 from ehr_strata.openehr import AqlColumn, AqlResult
 from ehr_strata.retrieval import flat_aql
 from ehr_strata.retrieval.aql_library import (
+    COLUMNS,
     COMPOSITIONS_OF_EHR,
     COMPOSITIONS_WITH_ENTRY,
     LIBRARY,
+    RM_TYPES,
+    accepts_archetype_id,
     select_query,
 )
 from ehr_strata.retrieval.filters import FilterValueError
@@ -63,6 +71,7 @@ from ehr_strata.retrieval.flat_aql import (
     time_score,
 )
 from ehr_strata.tiers import OverrideSet, load_rules
+from support.aql_compositions import COLUMNS as CDR_COLUMNS
 from support.aql_compositions import (
     ELEMENT_NAME,
     OBSERVATION,
@@ -73,6 +82,7 @@ from support.aql_compositions import (
     quantity_value,
     text_value,
 )
+from support.archetype_values import ACCEPTED, REJECTED, UNKNOWN_RM_TYPES
 from support.fake_retriever import (
     EHR_A,
     EHR_B,
@@ -237,6 +247,8 @@ SINGLE = f"/content[{OBSERVATION}]"
 
 def test_the_library_is_two_documented_queries_over_rm_paths_only() -> None:
     assert LIBRARY == (COMPOSITIONS_OF_EHR, COMPOSITIONS_WITH_ENTRY)
+    assert COLUMNS == ("ehr_id", "uid", "committed", "composition")
+    assert tuple(c.name for c in CDR_COLUMNS) == COLUMNS
     for query in LIBRARY:
         assert query.name and query.description
         assert query.reads, f"{query.name} documents no path it reads"
@@ -307,6 +319,35 @@ async def test_contradictory_archetype_filters_query_nothing() -> None:
     assert ctx.ranked() == ()
     assert ctx.searched_tiers == (0, 1, 2)
     assert cdr.queries == []
+
+
+def test_the_archetype_values_ehrbase_accepts_are_the_ones_queried() -> None:
+    # Measured on EHRbase 2.40.0 and checked against it again by the
+    # integration tests (support.archetype_values, docs/openehr-client.md).
+    assert [v for v in ACCEPTED if not accepts_archetype_id(v)] == []
+    assert [v for v in REJECTED if accepts_archetype_id(v)] == []
+    assert all(accepts_archetype_id(f"openEHR-EHR-{t}.x.v1") for t in RM_TYPES)
+    assert not any(accepts_archetype_id(f"openEHR-EHR-{t}.x.v1") for t in UNKNOWN_RM_TYPES)
+    assert not RM_TYPES & set(UNKNOWN_RM_TYPES)
+    for value in REJECTED:
+        assert select_query(EHR_A, (StructuredFilter(archetype_node_id=value),)) is None
+    for value in ACCEPTED:
+        assert select_query(EHR_A, (StructuredFilter(archetype_node_id=value),)) == (
+            COMPOSITIONS_WITH_ENTRY,
+            {"ehr_id": str(EHR_A), "archetype_id": value},
+        )
+
+
+async def test_an_archetype_value_ehrbase_rejects_gives_nothing_and_queries_nothing() -> None:
+    retriever, cdr = real(stored(1, [entry("SYNTHETIC alpha", "2026-11-28T10:00:00Z")]))
+    for value in REJECTED:
+        ctx = await retriever.retrieve(ask(filters=[{"archetype_node_id": value}]), scope())
+        assert ctx.ranked() == ()
+        assert ctx.searched_tiers == (0, 1, 2)
+    assert cdr.queries == []
+    for value in ACCEPTED:
+        await retriever.retrieve(ask(filters=[{"archetype_node_id": value}]), scope())
+    assert [p["archetype_id"] for _, p in cdr.queries] == list(ACCEPTED)
 
 
 # --- criterion 2: order, UID and path --------------------------------------------
@@ -399,29 +440,58 @@ class _RowsCdr:
     async def query_all(
         self, q: str, parameters: Mapping[str, Any] | None = None, *, page_size: int = 1000
     ) -> AqlResult:
-        columns = (
-            AqlColumn(name="uid", path="c/uid/value"),
-            AqlColumn(name="committed", path="v/commit_audit/time_committed"),
-            AqlColumn(name="composition", path="c"),
-        )
-        return AqlResult(columns=columns, rows=self.rows)
+        return AqlResult(columns=CDR_COLUMNS, rows=self.rows)
 
 
 async def test_rows_that_cannot_be_read_give_no_item_and_no_error() -> None:
     good = stored(1, [entry("SYNTHETIC alpha good", "2026-11-28T10:00:00Z")])
     other = stored(2, [entry("SYNTHETIC alpha other", "2026-11-28T10:00:00Z")])
-    uid, committed, body = good.row()
+    ehr, uid, committed, body = good.row()
     rows = [
-        (uid, committed, body),
-        (other.uid, {"_type": "DV_DATE_TIME", "value": "not a time"}, other.body),
-        (other.uid, None, other.body),
-        (other.uid, committed, "not a composition"),
-        (None, committed, other.body),
-        (uid, committed, body),  # a row repeated by paging is read once
+        (ehr, uid, committed, body),
+        (ehr, other.uid, {"_type": "DV_DATE_TIME", "value": "not a time"}, other.body),
+        (ehr, other.uid, None, other.body),
+        (ehr, other.uid, committed, "not a composition"),
+        (ehr, None, committed, other.body),
+        (None, other.uid, committed, other.body),
+        ("not an EHR id", other.uid, committed, other.body),
+        (ehr, uid, committed, body),  # a row repeated by paging is read once
     ]
     retriever = FlatAqlRetriever(_RowsCdr(rows), RuleTiering(RULES), as_of=AS_OF)
     ctx = await retriever.retrieve(ask(), scope())
     assert [i.provenance.composition_uid for i in ctx.ranked()] == [good.uid]
+
+
+async def test_a_row_of_another_ehr_gives_no_item() -> None:
+    # The EHR is checked per row, on the row's own e/ehr_id/value, against
+    # the requested one; the flattener is given the requested EHR, so a
+    # check on the records' provenance could not tell.
+    mine = stored(1, [entry("SYNTHETIC alpha mine", "2026-11-28T10:00:00Z")])
+    theirs = stored(2, [entry("SYNTHETIC alpha theirs", "2026-11-28T10:00:00Z")], ehr_id=EHR_B)
+    rows = [mine.row(), theirs.row(), (str(EHR_A).upper(), *mine.row()[1:])]
+    retriever = FlatAqlRetriever(_RowsCdr(rows[:2]), RuleTiering(RULES), as_of=AS_OF)
+    ctx = await retriever.retrieve(ask(), scope())
+    assert [i.provenance.composition_uid for i in ctx.ranked()] == [mine.uid]
+    # The same EHR written in capitals is the same EHR.
+    retriever = FlatAqlRetriever(_RowsCdr(rows[2:]), RuleTiering(RULES), as_of=AS_OF)
+    ctx = await retriever.retrieve(ask(), scope())
+    assert [i.provenance.composition_uid for i in ctx.ranked()] == [mine.uid]
+
+
+async def test_the_rows_are_read_page_by_page() -> None:
+    compositions = [
+        stored(n, [entry(f"SYNTHETIC alpha {n}", "2026-11-28T10:00:00Z")]) for n in range(5)
+    ]
+    cdr = FakeCdr(compositions)
+    retriever = FlatAqlRetriever(cdr, RuleTiering(RULES), as_of=AS_OF, page_size=2)
+    ctx = await retriever.retrieve(ask(), scope())
+    assert cdr.pages == [(0, 2), (2, 2), (4, 2)]
+    assert sorted(i.provenance.composition_uid for i in ctx.ranked()) == sorted(
+        c.uid for c in compositions
+    )
+    default, cdr = real(*compositions)
+    await default.retrieve(ask(), scope())
+    assert cdr.pages == [(0, flat_aql.DEFAULT_PAGE_SIZE)]
 
 
 # --- the question, the filters and the tiers -------------------------------------
@@ -589,7 +659,9 @@ async def test_a_tier2_entry_never_leaks_into_an_item_of_another_tier() -> None:
     assert own == full.tier0[0]
 
 
-async def test_an_override_that_cannot_be_applied_gives_no_item_and_no_error() -> None:
+async def test_an_override_that_cannot_be_applied_gives_no_item_and_no_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     relative_path = f"/content[{OBSERVATION},'SYNTHETIC alpha relative']"
     self_path = f"/content[{OBSERVATION},'SYNTHETIC alpha self']"
     # Out of Tier 2 (OverrideConflictError) and for another archetype (OverrideMismatchError).
@@ -598,13 +670,79 @@ async def test_an_override_that_cannot_be_applied_gives_no_item_and_no_error() -
     plain, _ = real(shared())
     broken, _ = real(shared(), overrides=overrides(conflict, mismatch))
     for tiers in (ALL, frozenset({0, 1}), frozenset({0})):
-        ctx = await broken.retrieve(ask(), scope(tiers))
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="ehr_strata.retrieval"):
+            ctx = await broken.retrieve(ask(), scope(tiers))
         assert ctx.ranked() == ()
+        assert len(_warnings(caplog)) == 1
         if 2 not in tiers:
             # A caller without Tier 2 sees the same as with an override on its own entry only.
             only_self, _ = real(shared(), overrides=overrides(mismatch))
             assert ctx == await only_self.retrieve(ask(), scope(tiers))
     assert (await plain.retrieve(ask(), scope())).tier2
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "ehr_strata.retrieval"]
+
+
+async def test_a_composition_with_an_override_that_cannot_be_applied_gives_no_item_at_all(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # ADR-0019: an override is neither applied nor dropped silently. As the
+    # ingestion worker does, the whole composition is withheld: its sibling
+    # records too, for every caller, and one warning names the version and
+    # the class of the error only.
+    relative_path = f"/content[{OBSERVATION},'SYNTHETIC alpha relative']"
+    conflict = override(5, relative_path, [0], "current")  # out of Tier 2
+    other = stored(6, [entry("SYNTHETIC alpha other", "2026-11-27T10:00:00Z")])
+    broken, _ = real(shared(), other, overrides=overrides(conflict))
+    without, _ = real(other)
+    plain, _ = real(shared(), other)
+    for tiers in (ALL, frozenset({0, 1}), frozenset({0}), frozenset({2})):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="ehr_strata.retrieval"):
+            ctx = await broken.retrieve(ask(), scope(tiers))
+        uids = {i.provenance.composition_uid for i in ctx.ranked()}
+        assert uid_of(5) not in uids
+        assert ctx == await without.retrieve(ask(), scope(tiers))
+        (warning,) = _warnings(caplog)
+        assert warning.levelno == logging.WARNING
+        message = warning.getMessage()
+        assert uid_of(5) in message
+        assert "OverrideConflictError" in message
+        for content in ("SYNTHETIC", SECRET, "alpha", "relative", OBSERVATION, "clinician"):
+            assert content not in message
+        assert all(content not in caplog.text for content in ("SYNTHETIC", SECRET))
+    # Without the override, the same composition gives both its items.
+    assert {i.provenance.composition_uid for i in (await plain.retrieve(ask(), scope())).tier2} == {
+        uid_of(5)
+    }
+
+
+async def test_text_is_never_built_for_a_record_outside_the_searched_tiers() -> None:
+    built: list[str] = []
+
+    def spy(record: CanonicalRecord) -> str:
+        built.append(record.name)
+        return serialise(record)
+
+    compositions = [
+        shared(),
+        stored(6, [entry("SYNTHETIC alpha unassigned", "2018-01-01T10:00:00Z")]),
+    ]
+    retriever = FlatAqlRetriever(FakeCdr(compositions), RuleTiering(RULES), as_of=AS_OF, text=spy)
+    for tiers in (frozenset({0, 1}), frozenset({0}), frozenset({1})):
+        built.clear()
+        await retriever.retrieve(ask(), scope(tiers))
+        assert "SYNTHETIC alpha relative" not in built
+        assert "SYNTHETIC alpha unassigned" not in built
+    built.clear()
+    await retriever.retrieve(ask(max_tier=1), scope())
+    assert "SYNTHETIC alpha relative" not in built
+    built.clear()
+    await retriever.retrieve(ask(), scope())
+    assert sorted(built) == ["SYNTHETIC alpha relative", "SYNTHETIC alpha self"]
 
 
 async def test_nothing_is_queried_when_no_tier_is_searched() -> None:
@@ -696,3 +834,18 @@ def test_the_module_reads_no_index_and_no_clock() -> None:
         if isinstance(node, ast.Attribute) and node.attr in {"now", "utcnow", "today", "time"}
     }
     assert not called, f"the module reads the clock: {sorted(called)}"
+
+
+def test_importing_the_mode_loads_no_index_and_no_database_driver() -> None:
+    # Importing the serialiser loads the ehr_strata.embed package, whose
+    # __init__ imports the embedder backends (no model library); nothing of
+    # the index and no database driver is loaded.
+    code = "import sys, json, ehr_strata.retrieval.flat_aql; print(json.dumps(sorted(sys.modules)))"
+    run = subprocess.run(
+        [sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=120
+    )
+    loaded = json.loads(run.stdout)
+    forbidden = ("ehr_strata.index", "asyncpg", "psycopg", "psycopg2", "model2vec")
+    found = [m for m in loaded if any(m == f or m.startswith(f + ".") for f in forbidden)]
+    assert found == []
+    assert "ehr_strata.retrieval.flat_aql" in loaded

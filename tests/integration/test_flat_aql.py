@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import subprocess
 import time
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -62,8 +63,13 @@ from ehr_strata.contracts import (
     TierAssignment,
 )
 from ehr_strata.embed.serialise import serialise
-from ehr_strata.openehr import AqlResult, ConflictError, OpenEhrClient
-from ehr_strata.retrieval.aql_library import COMPOSITIONS_OF_EHR, COMPOSITIONS_WITH_ENTRY
+from ehr_strata.openehr import AqlResult, ConflictError, OpenEhrClient, OpenEhrError
+from ehr_strata.retrieval.aql_library import (
+    COLUMNS,
+    COMPOSITIONS_OF_EHR,
+    COMPOSITIONS_WITH_ENTRY,
+    RM_TYPES,
+)
 from ehr_strata.retrieval.flat_aql import FlatAqlRetriever, RuleTiering
 from ehr_strata.tiers import OverrideSet, load_rules
 from support.aql_compositions import (
@@ -74,6 +80,7 @@ from support.aql_compositions import (
     quantity_value,
     text_value,
 )
+from support.archetype_values import ACCEPTED, REJECTED, UNKNOWN_RM_TYPES
 from support.retriever_suite import RetrievalCorpus, RetrieverCase, RetrieverSuite
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
@@ -144,11 +151,13 @@ class Loaded:
     records_by_uid: Mapping[str, tuple[str, ...]]
 
 
-def _override(n: int, uid: str, tiers: list[int], band: str | None) -> dict[str, Any]:
+def _override(
+    n: int, uid: str, tiers: list[int], band: str | None, path: str = SINGLE
+) -> dict[str, Any]:
     document: dict[str, Any] = {
         "override_id": f"OV-SYNTHETIC-{n}",
         "versioned_object_id": uid.split("::")[0],
-        "entry_path": SINGLE,
+        "entry_path": path,
         "tiers": tiers,
         "author": "clinician-0001",
         "time": "2026-11-30T14:00:00Z",
@@ -308,21 +317,24 @@ async def test_each_query_of_the_library_runs_on_ehrbase(
     ehr = str(loaded.ehrs["A"])
     in_a = {loaded.uids[p.label] for p in LAYOUT if p.ehr == "A"}
     every = await client.query_all(COMPOSITIONS_OF_EHR.text, {"ehr_id": ehr}, page_size=2)
-    assert every.column_names == ("uid", "committed", "composition")
-    uids = [row[0] for row in every.rows]
+    assert every.column_names == COLUMNS == ("ehr_id", "uid", "committed", "composition")
+    uids = [row[1] for row in every.rows]
     assert sorted(uids) == sorted(in_a), "each composition of the EHR, each exactly once"
-    for uid, committed, composition in every.rows:
+    for row_ehr, uid, committed, composition in every.rows:
+        assert row_ehr == ehr
         assert committed["_type"] == "DV_DATE_TIME"
         # SELECT c is the canonical JSON the REST API returns, in document order.
         assert composition == (await client.get_composition(loaded.ehrs["A"], uid)).body
     params = {"ehr_id": ehr, "archetype_id": OBSERVATION}
     with_entry = await client.query_all(COMPOSITIONS_WITH_ENTRY.text, params, page_size=2)
-    assert with_entry.column_names == ("uid", "committed", "composition")
-    assert sorted(row[0] for row in with_entry.rows) == sorted(in_a)
+    assert with_entry.column_names == COLUMNS
+    assert {row[0] for row in with_entry.rows} == {ehr}
+    assert sorted(row[1] for row in with_entry.rows) == sorted(in_a)
     absent = params | {"archetype_id": "openEHR-EHR-OBSERVATION.absent_synthetic.v1"}
     assert (await client.query_all(COMPOSITIONS_WITH_ENTRY.text, absent)).rows == ()
     other = await client.query_all(COMPOSITIONS_OF_EHR.text, {"ehr_id": str(loaded.ehrs["B"])})
-    assert not in_a & {row[0] for row in other.rows}
+    assert not in_a & {row[1] for row in other.rows}
+    assert {row[0] for row in other.rows} == {str(loaded.ehrs["B"])}
 
 
 # --- criterion 2 -------------------------------------------------------------------
@@ -334,7 +346,7 @@ async def test_results_come_newest_first_with_the_rows_uid_and_a_path_that_resol
     retriever = await builder(loaded, client)(loaded.corpus)
     ctx = await retriever.retrieve(request(loaded), full(loaded))
     rows = await client.query_all(COMPOSITIONS_OF_EHR.text, {"ehr_id": str(loaded.ehrs["A"])})
-    from_query = {row[0] for row in rows.rows}
+    from_query = {row[1] for row in rows.rows}
     assert ctx.ranked()
     for tier in (0, 1, 2):
         times = [i.entry_time for i in ctx.in_tier(tier)]
@@ -372,8 +384,8 @@ async def test_the_mode_answers_with_the_index_database_stopped(
     retriever = await builder(loaded, client)(loaded.corpus)
     req = request(loaded)
     before = await retriever.retrieve(req, full(loaded))
-    _compose(repo_root, "stop", "index-db")
     try:
+        _compose(repo_root, "stop", "index-db")
         assert not await _index_answers(index_dsn), "the index database still answers"
         during = await retriever.retrieve(req, full(loaded))
         filtered = await retriever.retrieve(request(loaded, filters=[ABOVE_40]), full(loaded))
@@ -406,18 +418,28 @@ async def test_a_tier2_entry_in_a_shared_composition_leaks_nothing(
     # DISTINCT, which the library's query has, one for the composition.
     params = {"ehr_id": str(ehr), "archetype_id": OBSERVATION}
     with_entry = await client.query_all(COMPOSITIONS_WITH_ENTRY.text, params, page_size=1)
-    assert [row[0] for row in with_entry.rows] == [uid]
+    assert [row[1] for row in with_entry.rows] == [uid]
     per_entry = COMPOSITIONS_WITH_ENTRY.text.replace("SELECT DISTINCT", "SELECT", 1)
-    assert [row[0] for row in (await client.query_all(per_entry, params)).rows] == [uid, uid]
-    retriever = FlatAqlRetriever(client, RuleTiering(RULES), as_of=AS_OF)
+    assert [row[1] for row in (await client.query_all(per_entry, params)).rows] == [uid, uid]
+    built: list[str] = []
+
+    def spy(record: CanonicalRecord) -> str:
+        built.append(record.name)
+        return serialise(record)
+
+    retriever = FlatAqlRetriever(client, RuleTiering(RULES), as_of=AS_OF, text=spy)
     req = RetrievalRequest(ehr_id=ehr, question="alpha", mode="flat_aql")
     whole = await retriever.retrieve(
         req, Scope(tiers=frozenset({0, 1, 2}), ehr_ids=frozenset({ehr}))
     )
     (relative,) = whole.tier2
     assert SECRET in relative.text and relative.provenance.composition_uid == uid
+    assert sorted(built) == ["SYNTHETIC alpha relative", "SYNTHETIC alpha self"]
     for tiers in (frozenset({0, 1}), frozenset({0}), frozenset({1})):
+        built.clear()
         ctx = await retriever.retrieve(req, Scope(tiers=tiers, ehr_ids=frozenset({ehr})))
+        # The relative's entry is dropped before its text is built.
+        assert "SYNTHETIC alpha relative" not in built
         assert 2 in ctx.withheld_tiers
         assert SECRET not in ctx.model_dump_json()
         assert ctx.tier0 == (whole.tier0 if 0 in tiers else ())
@@ -452,3 +474,152 @@ async def test_numbers_are_compared_as_numbers_on_real_compositions(
     assert sorted(i.provenance.composition_uid for i in ctx.ranked()) == sorted(
         [uids[10.0], uids[100.0]]
     )
+
+
+# --- the review of the first version (PR 104) ------------------------------------
+
+
+class Recording:
+    """EHRbase, with every query the retriever sends and the rows EHRbase gave for it."""
+
+    def __init__(self, client: OpenEhrClient) -> None:
+        self._client = client
+        self.queries: list[tuple[str, dict[str, Any], int]] = []
+
+    async def query_all(
+        self, q: str, parameters: Mapping[str, Any] | None = None, *, page_size: int = 1000
+    ) -> AqlResult:
+        result = await self._client.query_all(q, parameters, page_size=page_size)
+        self.queries.append((q, dict(parameters or {}), len(result.rows)))
+        return result
+
+
+class Tampered:
+    """EHRbase, with one column of every row replaced by ``change``."""
+
+    def __init__(self, client: OpenEhrClient, column: str, change: Any) -> None:
+        self._client = client
+        self._column = column
+        self._change = change
+
+    async def query_all(
+        self, q: str, parameters: Mapping[str, Any] | None = None, *, page_size: int = 1000
+    ) -> AqlResult:
+        result = await self._client.query_all(q, parameters, page_size=page_size)
+        at = result.column_names.index(self._column)
+        rows = tuple(
+            (*row[:at], self._change(n, row[at], result.rows), *row[at + 1 :])
+            for n, row in enumerate(result.rows)
+        )
+        return AqlResult(columns=result.columns, rows=rows)
+
+
+def _by_archetype(loaded: Loaded, archetype: str) -> RetrievalRequest:
+    return request(loaded, filters=[{"archetype_node_id": archetype}])
+
+
+async def test_archetype_values_ehrbase_rejects_are_never_sent_and_accepted_ones_are(
+    loaded: Loaded, client: OpenEhrClient
+) -> None:
+    ehr = str(loaded.ehrs["A"])
+    accepted = [*ACCEPTED, *(f"openEHR-EHR-{t}.x.v1" for t in sorted(RM_TYPES))]
+    rejected = [*REJECTED, *(f"openEHR-EHR-{t}.x.v1" for t in UNKNOWN_RM_TYPES)]
+    # What EHRbase itself answers, sent directly.
+    for value in accepted:
+        params = {"ehr_id": ehr, "archetype_id": value}
+        await client.query_all(COMPOSITIONS_WITH_ENTRY.text, params)
+    refused = []
+    for value in rejected:
+        with pytest.raises(OpenEhrError) as raised:
+            await client.query_all(
+                COMPOSITIONS_WITH_ENTRY.text, {"ehr_id": ehr, "archetype_id": value}
+            )
+        refused.append(raised.value.status)
+    assert set(refused) == {400}
+    # The retriever: a rejected value gives an empty result, no error and no query.
+    cdr = Recording(client)
+    retriever = FlatAqlRetriever(cdr, loaded.tiering, as_of=AS_OF)
+    for value in rejected:
+        ctx = await retriever.retrieve(_by_archetype(loaded, value), full(loaded))
+        assert ctx.ranked() == () and ctx.searched_tiers == (0, 1, 2)
+    assert cdr.queries == []
+    for value in accepted:
+        await retriever.retrieve(_by_archetype(loaded, value), full(loaded))
+    assert [p["archetype_id"] for _, p, _ in cdr.queries] == accepted
+
+
+async def test_an_archetype_filter_narrows_the_compositions_ehrbase_returns(
+    loaded: Loaded, client: OpenEhrClient
+) -> None:
+    cdr = Recording(client)
+    retriever = FlatAqlRetriever(cdr, loaded.tiering, as_of=AS_OF)
+    found = await retriever.retrieve(_by_archetype(loaded, OBSERVATION), full(loaded))
+    assert found.ranked()
+    absent = "openEHR-EHR-OBSERVATION.absent_synthetic.v1"
+    assert (await retriever.retrieve(_by_archetype(loaded, absent), full(loaded))).ranked() == ()
+    in_a = sum(p.ehr == "A" for p in LAYOUT)
+    ehr = str(loaded.ehrs["A"])
+    assert cdr.queries == [
+        (COMPOSITIONS_WITH_ENTRY.text, {"ehr_id": ehr, "archetype_id": OBSERVATION}, in_a),
+        (COMPOSITIONS_WITH_ENTRY.text, {"ehr_id": ehr, "archetype_id": absent}, 0),
+    ]
+
+
+async def test_the_question_selects_the_entries_on_ehrbase(
+    loaded: Loaded, client: OpenEhrClient
+) -> None:
+    retriever = FlatAqlRetriever(client, loaded.tiering, as_of=AS_OF)
+    beta = loaded.uids["beta unrelated"]
+    alpha = await retriever.retrieve(request(loaded), full(loaded))
+    assert alpha.ranked() and beta not in {i.provenance.composition_uid for i in alpha.ranked()}
+    only = await retriever.retrieve(request(loaded, question="beta"), full(loaded))
+    assert [i.provenance.composition_uid for i in only.ranked()] == [beta]
+    none = await retriever.retrieve(request(loaded, question="gamma"), full(loaded))
+    assert none.ranked() == ()
+
+
+async def test_a_row_whose_uid_or_ehr_is_not_the_compositions_gives_no_item(
+    loaded: Loaded, client: OpenEhrClient
+) -> None:
+    req = request(loaded)
+    plain = await FlatAqlRetriever(client, loaded.tiering, as_of=AS_OF).retrieve(req, full(loaded))
+    assert plain.ranked()
+
+    def next_uid(n: int, value: Any, rows: Sequence[Any]) -> Any:
+        return rows[(n + 1) % len(rows)][1]
+
+    def other_ehr(n: int, value: Any, rows: Sequence[Any]) -> Any:
+        return str(loaded.ehrs["B"])
+
+    for tampered in (Tampered(client, "uid", next_uid), Tampered(client, "ehr_id", other_ehr)):
+        retriever = FlatAqlRetriever(tampered, loaded.tiering, as_of=AS_OF)
+        assert (await retriever.retrieve(req, full(loaded))).ranked() == ()
+
+
+async def test_an_override_that_cannot_be_applied_withholds_its_composition_on_ehrbase(
+    client: OpenEhrClient, repo_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _upload_template(client, repo_root)
+    ehr = (await client.create_ehr()).ehr_id
+    entries = [
+        MinimalEntry("SYNTHETIC alpha self", _text("self"), "2026-11-28T10:00:00Z"),
+        MinimalEntry("SYNTHETIC alpha relative", text_value(SECRET), "2026-11-28T10:00:00Z", True),
+    ]
+    uid = await _commit(client, ehr, entries)
+    other = await _commit(
+        client, ehr, [MinimalEntry("SYNTHETIC alpha other", _text("other"), "2026-11-27T10:00:00Z")]
+    )
+    relative = f"/content[{OBSERVATION},'SYNTHETIC alpha relative']"
+    conflict = _override(1, uid, [0], "current", relative)  # out of Tier 2: OverrideConflictError
+    tiering = RuleTiering(RULES, OverrideSet.from_document({"format": 1, "overrides": [conflict]}))
+    retriever = FlatAqlRetriever(client, tiering, as_of=AS_OF)
+    req = RetrievalRequest(ehr_id=ehr, question="alpha", mode="flat_aql")
+    for tiers in (frozenset({0, 1, 2}), frozenset({0, 1}), frozenset({0})):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="ehr_strata.retrieval"):
+            ctx = await retriever.retrieve(req, Scope(tiers=tiers, ehr_ids=frozenset({ehr})))
+        assert [i.provenance.composition_uid for i in ctx.ranked()] == [other]
+        (warning,) = [r for r in caplog.records if r.name == "ehr_strata.retrieval"]
+        assert uid in warning.getMessage()
+        assert "OverrideConflictError" in warning.getMessage()
+        assert "SYNTHETIC" not in caplog.text and SECRET not in caplog.text

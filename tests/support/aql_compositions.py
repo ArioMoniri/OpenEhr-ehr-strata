@@ -189,16 +189,23 @@ class StoredComposition:
         return {str(node.get("archetype_node_id")) for _, node in nodes}
 
     def row(self) -> tuple[Any, ...]:
-        """The row the library's queries give for it: UID, commit time, composition."""
+        """The row the library's queries give for it: EHR, UID, commit time, composition."""
         committed = self.time_committed.isoformat().replace("+00:00", "Z")
-        return (self.uid, {"_type": "DV_DATE_TIME", "value": committed}, copy.deepcopy(self.body))
+        return (
+            str(self.ehr_id),
+            self.uid,
+            {"_type": "DV_DATE_TIME", "value": committed},
+            copy.deepcopy(self.body),
+        )
 
 
-_COLUMNS = (
+COLUMNS = (
+    AqlColumn(name="ehr_id", path="e/ehr_id/value"),
     AqlColumn(name="uid", path="c/uid/value"),
     AqlColumn(name="committed", path="v/commit_audit/time_committed"),
     AqlColumn(name="composition", path="c"),
 )
+"""The columns of the library's queries, as EHRbase names them."""
 
 
 @dataclass
@@ -206,11 +213,15 @@ class FakeCdr:
     """Answers the flat AQL library's queries over ``compositions``; records each query.
 
     Rows come in the order of the queries' ``ORDER BY``: commit time, then
-    UID. Any other query fails the test.
+    UID. They are served page by page as ``OpenEhrClient.query_all`` reads
+    them (``offset`` and ``fetch``, until a page is short), and every page
+    is recorded in ``pages`` as ``(offset, fetch)``. Any other query fails
+    the test.
     """
 
     compositions: Sequence[StoredComposition]
     queries: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    pages: list[tuple[int, int]] = field(default_factory=list)
 
     async def query_all(
         self,
@@ -220,6 +231,8 @@ class FakeCdr:
         page_size: int = 1000,
     ) -> AqlResult:
         """Run one of the library's queries; see ``OpenEhrClient.query_all``."""
+        if page_size < 1:
+            raise ValueError("page_size must be at least 1")
         params = dict(parameters or {})
         self.queries.append((q, params))
         stored = sorted(self.compositions, key=lambda s: (s.time_committed, s.uid))
@@ -228,10 +241,20 @@ class FakeCdr:
             chosen = [s for s in chosen if params["archetype_id"] in s.archetypes()]
         elif q != COMPOSITIONS_OF_EHR.text:
             raise AssertionError(f"not a query of the library: {q!r}")
-        return AqlResult(columns=_COLUMNS, rows=tuple(s.row() for s in chosen))
+        rows: list[tuple[Any, ...]] = []
+        offset = 0
+        while True:
+            self.pages.append((offset, page_size))
+            page = [s.row() for s in chosen[offset : offset + page_size]]
+            rows.extend(page)
+            if len(page) < page_size:
+                break
+            offset += page_size
+        return AqlResult(columns=COLUMNS, rows=tuple(rows))
 
 
 __all__ = [
+    "COLUMNS",
     "ELEMENT_NAME",
     "ELEMENT_PATH",
     "OBSERVATION",
