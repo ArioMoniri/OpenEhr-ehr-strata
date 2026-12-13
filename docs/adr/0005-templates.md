@@ -6,7 +6,9 @@ Use international CKM archetypes pinned to CKM-mirror commit `1801d13`
 where they fit. For what they do not cover (event encounter, persistent
 problem list, medication list, family history, genomic result), the fellow
 exports OPT 1.4 from Archetype Designer from a written template specification.
-All CKM-derived files live in `third_party/ckm/` under CC BY-SA 4.0.
+The export is first attempted by browser automation (Playwright) against the
+hosted Archetype Designer, as the fellow asked on 2026-12-13; this needs an
+account for the tool. All CKM-derived files live in `third_party/ckm/` under CC BY-SA 4.0.
 
 ## Why a manual step
 EHRbase accepts only OPT 1.4. No open-source tool was found that generates

@@ -68,4 +68,6 @@ decide what is tested.
 
 ## Evaluation is not testing
 The evaluation questions are never used as tests or for tuning. Development
-uses a separate development set. See the evaluation protocol (issue E2).
+uses a separate development set. The evaluation set has about 100 generated
+questions, of which 30 go to the clinician raters (agreed 2026-12-13). See the
+evaluation protocol (issue E2).

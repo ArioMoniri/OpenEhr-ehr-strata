@@ -29,5 +29,5 @@ consequences follow that the first draft of the rules did not address:
   be unreachable.
 
 ## Status
-Needs clinical review: whether "past episodic" is a band of Tier 0 or a
+Accepted by the fellow on 2026-12-13. Still to be shown to the supervisor: whether "past episodic" is a band of Tier 0 or a
 fourth tier is a modelling question for the supervisor.

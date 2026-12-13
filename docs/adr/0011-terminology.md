@@ -9,7 +9,7 @@ found (unverified: snomed.org was unreachable; it appears in the 2025
 joining-fee schedule, which suggests it is not a member). This repository is
 public.
 
-## Proposed decision (needs the fellow's and supervisor's confirmation)
+## Decision (accepted by the fellow, 2026-12-13)
 1. Bulk generated cohorts are never committed. Only seeds and recipes are;
    anyone regenerating data does so under their own terminology licence.
 2. Committed fixtures and documentation use SNOMED CT codes only from the free
