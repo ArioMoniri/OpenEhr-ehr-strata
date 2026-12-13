@@ -258,6 +258,14 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target, absolute
+  or relative and with its path percent-decoded once, resolves to a given
+  entry of the same EHR) and `SharedCodeSource` (`shared_code`
+  edges between entries of one EHR in different tiers that carry the same
+  terminology and code, with a configurable common-code stop list) in
+  `ehr_strata.links`; conventions in an amendment to ADR-0020. An
+  integration test pins that EHRbase 2.40.0 refuses unencoded entry paths in
+  absolute LINK targets with 400 and stores encoded ones verbatim (#28).
 - Time weighting of retrieval scores in `ehr_strata.retrieval.scoring`:
   recency as exponential decay from `as_of`, primacy as exponential decay
   from the earliest entry of an explicitly passed candidate set, a neutral
