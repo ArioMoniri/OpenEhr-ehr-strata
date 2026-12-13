@@ -66,8 +66,8 @@ line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
 # ruff also formats Python code blocks in Markdown. The blocks in docs/ are
-# contract excerpts that change only with an ADR, so Markdown is left alone.
-extend-exclude = ["*.md"]
+# contract excerpts that change only with an ADR, so those files are left alone.
+extend-exclude = ["docs/**/*.md", "CLAUDE.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "D"]

@@ -6,7 +6,8 @@ in the reason. This script reads Python files with ``ast`` and reports every
 ``pytest.mark.skip``, ``pytest.mark.skipif`` and ``pytest.mark.xfail`` (as a
 decorator, in ``pytestmark`` or in ``pytest.param(marks=...)``) and every
 ``pytest.skip(...)`` and ``pytest.xfail(...)`` call whose reason is not a string
-literal containing ``#<digits>``.
+literal containing ``#<digits>``. In an f-string only the literal parts count,
+so the issue number has to be written out. ``#0`` is not an issue number.
 
 Usage: ``python scripts/check_skips.py [PATH ...]`` (default: ``tests``).
 Exit status is 0 when clean and 1 otherwise. Standard library only.
@@ -21,7 +22,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-ISSUE_REFERENCE = re.compile(r"#\d+")
+ISSUE_REFERENCE = re.compile(r"#[1-9]\d*")
 MARKS = frozenset({"skip", "skipif", "xfail"})
 IMPERATIVE = frozenset({"skip", "xfail"})
 # Names whose first positional argument is the reason. For ``skipif`` and
@@ -58,10 +59,20 @@ def _kind(node: ast.expr) -> str | None:
     return None
 
 
-def _literal_text(node: ast.expr) -> str | None:
-    """Return the text of a string literal, or ``None`` for anything else."""
+def _literal_parts(node: ast.expr) -> list[str] | None:
+    """Return the literal text of a string or f-string, or ``None`` otherwise.
+
+    The parts of an f-string are kept separate so that an issue reference
+    cannot be assembled across a placeholder.
+    """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
+        return [node.value]
+    if isinstance(node, ast.JoinedStr):
+        return [
+            part.value
+            for part in node.values
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        ]
     return None
 
 
@@ -80,10 +91,10 @@ def _problem(call: ast.Call, kind: str) -> str | None:
     reason = _reason(call, kind)
     if reason is None:
         return "has no reason"
-    text = _literal_text(reason)
-    if text is None:
+    parts = _literal_parts(reason)
+    if parts is None:
         return "has a reason that is not a string literal"
-    if not ISSUE_REFERENCE.search(text):
+    if not any(ISSUE_REFERENCE.search(part) for part in parts):
         return "has a reason without an issue number"
     return None
 
@@ -124,12 +135,19 @@ def find_violations(source: str, path: str) -> list[Violation]:
 
 
 def _python_files(paths: Sequence[str]) -> Iterator[Path]:
-    """Yield the Python files named by ``paths``, walking directories."""
+    """Yield the Python files named by ``paths``, walking directories.
+
+    Hidden directories inside a given directory are not walked. The parents of
+    the given directory are not considered, so a checkout below a dot-directory
+    is still checked.
+    """
     for raw in paths:
         path = Path(raw)
         if path.is_dir():
             yield from sorted(
-                p for p in path.rglob("*.py") if not any(part.startswith(".") for part in p.parts)
+                p
+                for p in path.rglob("*.py")
+                if not any(part.startswith(".") for part in p.relative_to(path).parts)
             )
         else:
             yield path
