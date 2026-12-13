@@ -950,9 +950,10 @@ async def test_a_crash_after_a_deletion_that_brings_a_group_under_the_bound_is_r
     rules: RuleSet, embedder: HashingEmbedder
 ) -> None:
     # A deletion can give edges: the group shrinks under the bound. A deleted
-    # composition is in no later change window, so the worker removes it only
-    # after the edges are written; a crash in between leaves it in the index,
-    # and the next cycle removes it again and writes the edges (EdgeHook).
+    # composition is in no later change window. The worker removes it after
+    # the hook even when the hook raises (a deletion never waits for the
+    # edges), and the builder recomputes the EHRs of its failed update in the
+    # next one, so the edges are repaired (EdgeHook, LinkBuilder.update).
     fam = family()
     uids, placed = grow_c(fam, 4)
     file_c(fam, uids)
@@ -966,7 +967,7 @@ async def test_a_crash_after_a_deletion_that_brings_a_group_under_the_bound_is_r
     store.fail_edges_after = 1
     with pytest.raises(RuntimeError, match="simulated crash"):
         await cycle(fam, store, builder, rules, embedder, overrides)
-    assert "C-0" in {s.record.name for s in store.records_of(EHR_C).values()}
+    assert "C-0" not in {s.record.name for s in store.records_of(EHR_C).values()}
 
     report = await cycle(fam, store, builder, rules, embedder, overrides)
     assert EHR_C in report.links.replaced
@@ -1022,6 +1023,39 @@ async def test_a_deletion_alone_hands_its_ehr_to_the_builder(
     assert report.cycle.window_start > later(23)
     assert EHR_C in report.links.replaced
     assert c_sources(store) == Counter({"same_folder": 6, "shared_code": 4})
+
+
+async def test_a_failed_edge_write_after_a_deletion_alone_is_repaired_by_the_next_cycle(
+    rules: RuleSet, embedder: HashingEmbedder
+) -> None:
+    # As above, but the edge write fails. The worker still removes the
+    # deleted composition, so no later window hands EHR C over; the builder
+    # keeps the EHRs of its failed update and recomputes them next time.
+    fam = family()
+    uids, placed = grow_c(fam, 4)
+    file_c(fam, uids)
+    overrides = OverrideSet((*fam.overrides.overrides, *placed))
+    builder = bounded(fam, 3)
+    store = new_store(embedder)
+    await cycle(fam, store, builder, rules, embedder, overrides)
+    fam.cdr.commit(EHR_A, build(unit_base(), [Spec("A-later", code=OTHER_CODE)]), later(120))
+    await cycle(fam, store, builder, rules, embedder, overrides)
+    watermark = (await store.meta()).ingestion_watermark
+
+    fam.cdr.delete(uids[0], later(240))
+    store.fail_edges_after = 1
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(fam, store, builder, rules, embedder, overrides)
+    assert "C-0" not in {s.record.name for s in store.records_of(EHR_C).values()}
+    assert (await store.meta()).ingestion_watermark == watermark
+    assert c_sources(store) == Counter()
+
+    report = await cycle(fam, store, builder, rules, embedder, overrides)
+    assert EHR_C in report.links.replaced
+    assert c_sources(store) == Counter({"same_folder": 6, "shared_code": 4})
+    fresh = new_store(embedder)
+    await cycle(fam, fresh, builder_for(fam, config=builder.config), rules, embedder, overrides)
+    assert await store.fingerprint() == await fresh.fingerprint()
 
 
 def test_the_bound_is_configured_as_a_positive_int_and_defaults_to_64() -> None:
