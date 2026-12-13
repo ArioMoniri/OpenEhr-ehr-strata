@@ -291,6 +291,13 @@ Keep a Changelog; the project has not made a release yet.
   byte-identical and change nothing, and that a filtered search below Tier
   2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
   (#33).
+- The index store, and the in-memory reference, refuse a tier that is not one
+  of the ints 0, 1 and 2 with `ValueError` before anything is read (`-1` no
+  longer reaches Tier 2 by negative indexing), raise `TierAccessError` for
+  Tier 2 without the scope on every route, and refuse NUL and lone surrogates
+  in compared strings, record IDs and edge types with `ValueError`; the
+  conformance suite checks both stores. Recorded in an amendment to ADR-0017
+  (#94).
 - `resolve_entry`, `fetch_entry`, `parse_entry_path` and `entry_nodes` in
   `ehr_strata.canonical`: the one supported way to read an entry back by its
   entry path, with `#<n>` counted in canonical JSON document order and named
