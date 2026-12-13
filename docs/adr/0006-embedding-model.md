@@ -4,12 +4,34 @@
 An `Embedder` interface with three backends:
 
 1. `hashing`: deterministic, no model, no network. Used by unit tests.
-2. `model2vec` with `minishlab/potion-base-8M` (MIT): CPU-only, no torch.
-   Default for `docker compose up` on a laptop and for CI smoke runs.
+2. `model2vec` with `minishlab/potion-base-8M` (MIT): CPU-only, no torch,
+   256 dimensions. Default for `docker compose up` on a laptop and for CI
+   smoke runs. An optional extra (`ehr-strata[model2vec]`), loaded by
+   repository id and commit; see Pins.
 3. `sentence-transformers`: any Hugging Face model, used on the GPU.
 
 The evaluation model is **not chosen yet**. It is chosen by a bake-off on our
 own development questions, because the published evidence does not transfer.
+
+## Pins
+Checked on 2026-12-13 (issue #21).
+
+- **Model:** `minishlab/potion-base-8M` at commit
+  `bf8b056651a2c21b8d2565580b8569da283cab23` (last modified 2026-03-27), read
+  from `https://huggingface.co/api/models/minishlab/potion-base-8M`. The model
+  card at that commit states `license: mit`; `config.json` gives
+  `hidden_dim: 256` and `normalize: true`. It is a distillation of
+  `BAAI/bge-base-en-v1.5`, English only. Only `config.json`,
+  `model.safetensors` and `tokenizer.json` are downloaded. The backend
+  refuses a branch or tag name as revision.
+- **Normalisation:** every backend returns vectors of length one, so cosine
+  similarity and inner product agree. A text without tokens becomes the first
+  basis vector, never a zero vector, for which cosine distance is undefined.
+  The shared contract suite (`tests/contract/test_embedder_contract.py`)
+  holds every backend to this.
+- **Hashing embedder:** `hashing-v1-256`, 256 dimensions. The algorithm is in
+  `ehr_strata.embed.hashing`; any change to it needs a new version in the
+  model id.
 
 ## Bake-off shortlist
 | Model | Licence | Size | Dim | Why |

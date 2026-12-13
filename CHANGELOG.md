@@ -25,3 +25,9 @@ Keep a Changelog; the project has not made a release yet.
   and `TierAssignment`, plus the JSON Schema of the tier rule file
   (`rules/tier_model.schema.json`), `validate_rule_document` and
   `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
+- `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
+  `HashingEmbedder` (`hashing-v1-256`), the `Model2VecEmbedder` for
+  `minishlab/potion-base-8M` at a pinned commit, and `get_embedder`; the
+  `Embedder` Protocol in `ehr_strata.contracts` with one contract suite for
+  every backend. New `model` test marker and `make test-model`; `make setup`
+  installs every extra. The model pin is in ADR-0006 (#21).
