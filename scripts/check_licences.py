@@ -7,9 +7,9 @@ Usage::
 
 Every installed distribution is put in one of two groups:
 
-* **runtime**: the transitive closure of ``project.dependencies`` in
-  ``pyproject.toml``. These must carry a licence from the permissive
-  allow-list.
+* **runtime**: the transitive closure of ``project.dependencies`` and of
+  every extra in ``project.optional-dependencies`` in ``pyproject.toml``.
+  These must carry a licence from the permissive allow-list.
 * **development**: everything else that is installed (test tools, linters and
   what they pull in). These must carry a permissive licence too, unless the
   distribution is named as a development-only exception in the allow-list
@@ -18,7 +18,9 @@ Every installed distribution is put in one of two groups:
 The licence is read from the installed metadata: ``License-Expression``
 (PEP 639) when present, otherwise the legacy ``License`` field and the
 ``License ::`` trove classifiers. A distribution whose licence cannot be
-determined is an offender, as is a direct dependency that is not installed.
+determined is an offender. So are a legacy ``License`` value that is neither a
+known name nor an expression, a runtime requirement without an environment
+marker that is not installed, and a distribution without a name.
 
 The exit status is 0 when every distribution passes, 1 when there is at least
 one offender (listed on standard error) and 2 for a usage or policy-file error.
@@ -65,6 +67,19 @@ _UNSPECIFIC_CLASSIFIERS = {"license :: osi approved", "license :: dfsg approved"
 # A legacy `License` field longer than this holds prose or the licence text.
 _LEGACY_FIELD_LIMIT = 100
 _PLACEHOLDERS = {"", "unknown", "none"}
+# Legacy `License` values that point at the licence file instead of naming a
+# licence. They claim nothing, so they cannot contradict a classifier. The
+# list is deliberately exact: any other text that is not a known name is
+# treated as a licence claim that could not be read, and refused.
+_POINTERS = {
+    "license",
+    "license.txt",
+    "license.md",
+    "see license",
+    "see license file",
+    "see license.txt",
+    "see the license file",
+}
 
 
 class PolicyError(ValueError):
@@ -287,8 +302,15 @@ def declared_licence(
     ``License-Expression`` supersedes everything else (PEP 639). Without it,
     every usable legacy source is combined with ``AND``, so that a
     distribution whose classifiers and ``License`` field disagree is judged by
-    the stricter of the two. A ``License`` field that holds prose or the
-    licence text is ignored when a classifier names the licence.
+    the stricter of the two.
+
+    The legacy ``License`` field is free text. A value of several lines or of
+    more than 100 characters is the licence text or prose, and a value in
+    ``_POINTERS`` only refers to the licence file; both are ignored and the
+    classifiers decide. Any other value is a licence claim: it must be a name
+    from ``legacy_names`` or an SPDX expression. If it is neither, the licence
+    is undetermined whatever the classifiers say, because a name this script
+    cannot read (``GNU General Public License v3``) may contradict them.
 
     Returns:
         ``(expression, source)``; ``expression`` is ``None`` when nothing in
@@ -320,14 +342,22 @@ def declared_licence(
             sources.append("classifier")
 
     field = (meta.get("License") or "").strip()
-    if field.casefold() not in _PLACEHOLDERS and "\n" not in field:
-        resolved = legacy_names.get(" ".join(field.split()).casefold())
-        if resolved is None and len(field) <= _LEGACY_FIELD_LIMIT and _is_expression(field):
+    key = " ".join(field.split()).casefold()
+    is_claim = (
+        key not in _PLACEHOLDERS
+        and key not in _POINTERS
+        and "\n" not in field
+        and len(field) <= _LEGACY_FIELD_LIMIT
+    )
+    if is_claim:
+        resolved = legacy_names.get(key)
+        if resolved is None and _is_expression(field):
             resolved = field
-        if resolved is not None:
-            if resolved not in parts:
-                parts.append(resolved)
-            sources.append("License field")
+        if resolved is None:
+            return None, f"License field {field!r} is not a licence name the allow-list knows"
+        if resolved not in parts:
+            parts.append(resolved)
+        sources.append("License field")
 
     if not parts:
         return None, "no usable licence metadata"
@@ -362,15 +392,31 @@ def _applies(marker: str, extras: frozenset[str]) -> bool:
     return not gated or bool(gated & extras)
 
 
+def _has_environment_marker(marker: str) -> bool:
+    """Return whether ``marker`` constrains anything besides one extra."""
+    marker = marker.strip()
+    return bool(marker) and _EXTRA_MARKER.fullmatch(marker) is None
+
+
 def runtime_closure(
-    requirements: Iterable[str], installed: dict[str, metadata.Distribution]
+    requirements: Iterable[str],
+    installed: dict[str, metadata.Distribution],
+    skip: str | None = None,
 ) -> tuple[set[str], set[str]]:
-    """Return the runtime distributions and the direct ones that are missing.
+    """Return the runtime distributions and the required ones that are missing.
 
     The closure starts from ``requirements`` and follows ``Requires-Dist`` of
-    each installed distribution. A transitive requirement that is not
-    installed is skipped: its marker excluded it on this platform, and what
-    is not installed is not shipped.
+    each installed distribution. A requirement that applies and is not
+    installed is reported as missing, at any depth, unless it carries an
+    environment marker (Python version, platform): those cannot be evaluated
+    with the standard library, so such a requirement may be absent for a good
+    reason and is skipped.
+
+    Args:
+        requirements: the direct runtime requirements.
+        installed: the installed distributions by normalised name.
+        skip: a normalised name to leave out, namely the project itself when
+            one of its extras refers to another.
 
     Returns:
         ``(runtime, missing)`` as sets of normalised names.
@@ -382,12 +428,12 @@ def runtime_closure(
 
     for requirement in requirements:
         name, extras, marker = _parse_requirement(requirement)
-        if not _applies(marker, frozenset()):
+        if name == skip or not _applies(marker, frozenset()):
             continue
-        if name not in installed:
+        if name in installed:
+            queue.append((name, extras))
+        elif not _has_environment_marker(marker):
             missing.add(name)
-            continue
-        queue.append((name, extras))
 
     while queue:
         name, extras = queue.pop()
@@ -399,8 +445,12 @@ def runtime_closure(
         runtime.add(name)
         for requirement in installed[name].requires or []:
             child, child_extras, marker = _parse_requirement(requirement)
-            if child in installed and _applies(marker, extras):
+            if child == skip or not _applies(marker, extras):
+                continue
+            if child in installed:
                 queue.append((child, child_extras))
+            elif not _has_environment_marker(marker):
+                missing.add(child)
 
     return runtime, missing
 
@@ -426,29 +476,46 @@ def check(
 
     Args:
         distributions: the installed distributions to judge.
-        runtime_requirements: the project's direct runtime requirements, as
-            written in ``project.dependencies``.
+        runtime_requirements: the project's direct runtime requirements:
+            ``project.dependencies`` and every list in
+            ``project.optional-dependencies``.
         policy: the allow-list.
         project_name: the project's own distribution, which is not judged.
 
     Returns:
         One finding per distribution, sorted by name, plus one for each
-        direct runtime requirement that is not installed.
+        runtime requirement that is not installed and one for each
+        distribution that has no name.
     """
     own = normalise(project_name) if project_name else None
     installed: dict[str, metadata.Distribution] = {}
+    findings: list[Finding] = []
     for dist in distributions:
-        name = dist.metadata.get("Name")
+        name = (dist.metadata.get("Name") or "").strip()
+        if not name:
+            # Nothing ties this metadata to a requirement, so it can be put in
+            # neither group and its licence field proves nothing.
+            location = Path(str(getattr(dist, "_path", "unknown location"))).name
+            findings.append(
+                Finding(
+                    f"({location})",
+                    dist.metadata.get("Version") or "-",
+                    DEVELOPMENT,
+                    None,
+                    REFUSED,
+                    "the installed metadata has no Name, so it cannot be checked",
+                )
+            )
         # The first distribution found for a name is the one Python imports.
-        if name and normalise(name) not in installed:
+        elif normalise(name) not in installed:
             installed[normalise(name)] = dist
 
-    runtime, missing = runtime_closure(runtime_requirements, installed)
+    runtime, missing = runtime_closure(runtime_requirements, installed, skip=own)
 
-    findings = [
+    findings.extend(
         Finding(name, "-", RUNTIME, None, REFUSED, "is not installed, so it cannot be checked")
         for name in missing
-    ]
+    )
     for name, dist in installed.items():
         if name == own:
             continue
@@ -550,7 +617,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             project = tomllib.load(handle).get("project", {})
         findings = check(
             installed_distributions(arguments.path),
-            runtime_requirements=project.get("dependencies", []),
+            runtime_requirements=[
+                *project.get("dependencies", []),
+                *(
+                    requirement
+                    for group in project.get("optional-dependencies", {}).values()
+                    for requirement in group
+                ),
+            ],
             policy=policy,
             project_name=project.get("name"),
         )
