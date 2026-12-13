@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import traceback
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -24,11 +25,13 @@ from ehr_strata.openehr import (
     CompositionFormat,
     ItemTag,
     ItemTagsDisabledError,
+    NotFoundError,
     OpenEhrClient,
     ProtocolError,
     ServerError,
     TransportError,
     ValidationError,
+    VersionUid,
 )
 
 pytestmark = pytest.mark.anyio
@@ -354,6 +357,7 @@ async def test_an_unmapped_tag_path_means_the_server_has_tags_switched_off() -> 
         await client.get_composition_tags(EHR_ID, UID_1)
     assert raised.value.status == 404
     assert "ehrbase.rest.experimental.tags.enabled" in str(raised.value)
+    assert str(EHR_ID) not in _shown(raised.value)
 
 
 # --- authentication -----------------------------------------------------------
@@ -399,6 +403,10 @@ async def test_credentials_stay_out_of_errors_and_logs(caplog: pytest.LogCapture
 # --- retries ------------------------------------------------------------------
 
 
+def _shown(error: BaseException) -> str:
+    return "\n".join([str(error), repr(error), *traceback.format_exception(error)])
+
+
 def _unavailable(status: int = 503) -> httpx2.Response:
     return httpx2.Response(status, json={"error": "Unavailable", "message": "try later"})
 
@@ -441,8 +449,10 @@ async def test_retries_stop_at_the_limit_and_raise_the_last_error() -> None:
     assert failed.value.status is None
     assert failed.value.method == "GET"
     assert failed.value.url == f"{BASE}/rest/openehr/v1/ehr/{EHR_ID}"
-    assert "ReadTimeout" in str(failed.value)
-    assert isinstance(failed.value.__cause__, httpx2.ReadTimeout)
+    assert str(failed.value) == "GET /rest/openehr/v1/ehr/{ehr_id} failed: ReadTimeout"
+    # The HTTP library's exception can name the full URL: it is not chained.
+    assert failed.value.__cause__ is None
+    assert str(EHR_ID) not in _shown(failed.value)
     assert len(recorder.requests) == 2
 
 
@@ -503,6 +513,72 @@ def test_retry_settings_are_checked() -> None:
         OpenEhrClient(BASE, max_retries=-1)
     with pytest.raises(ValueError, match="base_url"):
         OpenEhrClient("ehrbase.test/ehrbase")
+    with pytest.raises(ValueError, match="base_url") as with_credentials:
+        OpenEhrClient("ftp://user:hunter2@ehrbase.test/ehrbase?token=abc")
+    assert "hunter2" not in str(with_credentials.value)
+    assert "abc" not in str(with_credentials.value)
+    with pytest.raises(ValueError, match="timeout"):
+        OpenEhrClient(BASE, timeout=0)
+
+
+def test_arguments_are_not_echoed_in_value_errors() -> None:
+    with pytest.raises(ValueError, match="version UID") as raised:
+        VersionUid.parse(f"{OBJECT_ID}::local.ehrbase.org")
+    assert str(OBJECT_ID) not in str(raised.value)
+
+
+# --- timeouts -----------------------------------------------------------------
+
+
+async def test_the_timeout_applies_to_every_request_of_an_injected_client() -> None:
+    recorder = Recorder(_stored(body={"_type": "COMPOSITION"}))
+    # An HTTP client that would wait forever by itself.
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(recorder), timeout=None)
+    client = OpenEhrClient(BASE, http=http, timeout=7.5)
+
+    await client.get_composition(EHR_ID, UID_1)
+    await client.create_composition(EHR_ID, {"_type": "COMPOSITION"})
+
+    for request in recorder.requests:
+        assert request.extensions["timeout"] == {
+            "connect": 7.5,
+            "read": 7.5,
+            "write": 7.5,
+            "pool": 7.5,
+        }
+
+
+async def test_the_default_timeout_is_thirty_seconds() -> None:
+    recorder = Recorder(_stored(body={"_type": "COMPOSITION"}))
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(recorder), timeout=None)
+    await OpenEhrClient(BASE, http=http).get_composition(EHR_ID, UID_1)
+    assert recorder.last.extensions["timeout"]["read"] == 30.0
+
+
+async def test_a_version_is_read_from_the_versioned_composition() -> None:
+    recorder = Recorder(httpx2.Response(404, json={"error": "Not Found", "message": "m"}))
+    client = _client(recorder)
+    with pytest.raises(NotFoundError):
+        await client.get_version(EHR_ID, UID_2)
+    assert (recorder.last.method, recorder.last.url.path) == (
+        "GET",
+        f"{API}/ehr/{EHR_ID}/versioned_composition/{OBJECT_ID}/version/{UID_2}",
+    )
+    with pytest.raises(ValueError, match="version UID"):
+        await client.get_version(EHR_ID, str(OBJECT_ID))
+
+
+async def test_a_contribution_is_a_write() -> None:
+    recorder = Recorder(_unavailable(503))
+    client = _client(recorder, max_retries=3)
+    with pytest.raises(ServerError):
+        await client.create_contribution(EHR_ID, {"_type": "CONTRIBUTION", "versions": []})
+    assert len(recorder.requests) == 1
+    assert (recorder.last.method, recorder.last.url.path) == (
+        "POST",
+        f"{API}/ehr/{EHR_ID}/contribution",
+    )
+    assert recorder.last.headers["Prefer"] == "return=representation"
 
 
 # --- answers the client cannot use --------------------------------------------
@@ -511,8 +587,17 @@ def test_retry_settings_are_checked() -> None:
 async def test_a_success_without_the_expected_parts_is_a_protocol_error() -> None:
     # No ETag on a stored composition.
     client = _client(Recorder(httpx2.Response(204)))
-    with pytest.raises(ProtocolError, match="ETag"):
+    with pytest.raises(ProtocolError, match="ETag") as no_etag:
         await client.create_composition(EHR_ID, {"_type": "COMPOSITION"})
+    assert str(no_etag.value).startswith("POST /rest/openehr/v1/ehr/{ehr_id}/composition -> 204")
+
+    # An ETag that is not a version UID: neither it nor the EHR ID is shown.
+    bad_etag = httpx2.Response(204, headers={"ETag": '"leaked-identifier-123"'})
+    client = _client(Recorder(bad_etag))
+    with pytest.raises(ProtocolError) as not_a_uid:
+        await client.create_composition(EHR_ID, {"_type": "COMPOSITION"})
+    assert "leaked-identifier-123" not in _shown(not_a_uid.value)
+    assert str(EHR_ID) not in _shown(not_a_uid.value)
 
     # A body that is not JSON where JSON was asked for.
     client = _client(Recorder(httpx2.Response(200, text="<html/>", headers={"ETag": f'"{UID_1}"'})))
@@ -523,8 +608,10 @@ async def test_a_success_without_the_expected_parts_is_a_protocol_error() -> Non
 
     # JSON of the wrong shape.
     client = _client(Recorder(httpx2.Response(200, json={"ehr_id": "not an object"})))
-    with pytest.raises(ProtocolError):
+    with pytest.raises(ProtocolError) as wrong_shape:
         await client.get_ehr(EHR_ID)
+    assert "not an object" not in _shown(wrong_shape.value)
+    assert str(EHR_ID) not in _shown(wrong_shape.value)
 
 
 # --- the HTTP client it runs on -----------------------------------------------

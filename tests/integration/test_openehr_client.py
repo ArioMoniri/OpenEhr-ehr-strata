@@ -26,6 +26,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+import traceback
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -46,6 +47,7 @@ from ehr_strata.openehr import (
     OpenEhrClient,
     OpenEhrError,
     PreconditionFailedError,
+    ServerError,
     UnsupportedError,
     ValidationError,
 )
@@ -54,7 +56,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 EHRBASE_VERSION = "2.40.0"
 TEMPLATE_ID = "minimal_observation.en.v1"
-TEMPLATE_FILE = Path("third_party/ckm/test-templates/minimal_observation.opt")
+TEMPLATE_FILE = Path("third_party/ehrbase/test-templates/minimal_observation.opt")
 # compose.yaml passes this to EHRbase as its system ID.
 SYSTEM_ID = os.environ.get("EHRBASE_NODENAME", "local.ehrbase.org")
 
@@ -166,6 +168,46 @@ async def _flat(client: OpenEhrClient, text: str) -> dict[str, Any]:
     return flat
 
 
+def _shown(error: BaseException) -> str:
+    """Everything a log or a console would show of an exception."""
+    return "\n".join([str(error), repr(error), *traceback.format_exception(error)])
+
+
+def _coded(value: str, code: str) -> dict[str, Any]:
+    return {
+        "_type": "DV_CODED_TEXT",
+        "value": value,
+        "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {"_type": "TERMINOLOGY_ID", "value": "openehr"},
+            "code_string": code,
+        },
+    }
+
+
+def _contribution(compositions: list[dict[str, Any]]) -> dict[str, Any]:
+    """A CONTRIBUTION that creates the given compositions in one commit."""
+    audit = {
+        "_type": "AUDIT_DETAILS",
+        "system_id": SYSTEM_ID,
+        "change_type": _coded("creation", CREATION),
+        "committer": {"_type": "PARTY_IDENTIFIED", "name": "Synthetic Test Committer"},
+    }
+    return {
+        "_type": "CONTRIBUTION",
+        "versions": [
+            {
+                "_type": "ORIGINAL_VERSION",
+                "commit_audit": audit,
+                "lifecycle_state": _coded("complete", "532"),
+                "data": composition,
+            }
+            for composition in compositions
+        ],
+        "audit": audit,
+    }
+
+
 def _now() -> datetime:
     return datetime.now(tz=UTC)
 
@@ -206,6 +248,7 @@ async def test_create_an_ehr_with_a_subject_and_find_it_by_subject(client: OpenE
     with pytest.raises(ConflictError) as duplicate:
         await client.create_ehr(subject_id=subject_id, subject_namespace=namespace)
     assert duplicate.value.status == 409
+    assert not isinstance(duplicate.value, PreconditionFailedError)
     assert "already used by a different EHR" in duplicate.value.server_message
 
     with pytest.raises(NotFoundError) as missing:
@@ -214,7 +257,8 @@ async def test_create_an_ehr_with_a_subject_and_find_it_by_subject(client: OpenE
     assert "No EHR with supplied subject parameters found" in missing.value.server_message
     # The subject ID travels in the query string and is kept out of the error.
     assert "?" not in missing.value.url
-    assert "nobody" not in str(missing.value)
+    assert subject_id not in _shown(duplicate.value)
+    assert "nobody" not in _shown(missing.value)
 
 
 async def test_create_an_ehr_with_a_given_id(client: OpenEhrClient) -> None:
@@ -225,7 +269,11 @@ async def test_create_an_ehr_with_a_given_id(client: OpenEhrClient) -> None:
     with pytest.raises(ConflictError) as duplicate:
         await client.create_ehr(ehr_id=ehr_id)
     assert duplicate.value.status == 409
+    assert not isinstance(duplicate.value, PreconditionFailedError)
     assert "already exists" in duplicate.value.server_message
+    # The message quotes the EHR ID; it is an attribute, not part of the text.
+    assert str(ehr_id) in duplicate.value.server_message
+    assert str(ehr_id) not in _shown(duplicate.value)
 
 
 async def test_an_unknown_ehr_is_a_typed_not_found(client: OpenEhrClient, ehrbase_url: str) -> None:
@@ -240,8 +288,11 @@ async def test_an_unknown_ehr_is_a_typed_not_found(client: OpenEhrClient, ehrbas
     assert error.server_error == "Not Found"
     assert error.method == "GET"
     assert error.url == f"{ehrbase_url}/rest/openehr/v1/ehr/{ehr_id}"
-    assert "404" in str(error)
-    assert error.server_message in str(error)
+    # The text names the path template, the status and the error class only:
+    # identifiers and the server's message stay in the attributes.
+    assert str(error) == "GET /rest/openehr/v1/ehr/{ehr_id} -> 404 Not Found"
+    assert error.path_template == "/rest/openehr/v1/ehr/{ehr_id}"
+    assert str(ehr_id) not in _shown(error)
 
 
 # --- criterion 1: templates ---------------------------------------------------
@@ -277,6 +328,7 @@ async def test_upload_a_template_and_fetch_it_as_opt_and_as_web_template(
     with pytest.raises(ConflictError) as again:
         await client.upload_template(variant)
     assert again.value.status == 409
+    assert not isinstance(again.value, PreconditionFailedError)
     assert again.value.server_message == (
         f"Operational template with this template ID already exists: {template_id}"
     )
@@ -450,6 +502,7 @@ async def test_a_delete_from_a_stale_version_is_a_typed_conflict(
     with pytest.raises(ConflictError) as raised:
         await client.delete_composition(ehr.ehr_id, first.uid)
     assert raised.value.status == 409
+    assert not isinstance(raised.value, PreconditionFailedError)
     assert raised.value.server_message == "If-Match version_uid does not match latest version"
     assert (await client.get_composition(ehr.ehr_id, first.versioned_object_id)).uid == second.uid
 
@@ -508,28 +561,89 @@ async def test_invalid_compositions_are_typed_validation_errors(
     assert stored.rows == ()
 
 
-async def test_a_wrong_data_value_type_is_not_rejected(
+async def test_what_ehrbase_validation_lets_through(
     client: OpenEhrClient, ehr: Ehr, template_id: str, opt_xml: str
 ) -> None:
-    """Pin a gap in EHRbase 2.40.0's validation that builders must not rely on.
+    """Characterisation of EHRbase 2.40.0 in its default configuration.
 
-    The template constrains the element's value to DV_TEXT, yet a DV_QUANTITY
-    there is stored. Validation by committing to EHRbase (ADR-0004) does not
-    catch this kind of mistake.
+    Not a contract of the client: this pins what the server does with content
+    that breaks the template, because validation by committing to EHRbase
+    (ADR-0004) depends on it. The template constrains the element's value to
+    DV_TEXT.
     """
     assert "<rm_type_name>DV_TEXT</rm_type_name>" in opt_xml
-    composition = await _canonical(client, _marker("typed"))
-    (text,) = _text_values(composition)
-    quantity = {"_type": "DV_QUANTITY", "magnitude": 1.0, "units": "mm"}
-    text.clear()
-    text.update(quantity)
 
-    stored = await client.create_composition(ehr.ehr_id, composition, return_body=True)
+    async def commit(value: dict[str, Any]) -> dict[str, Any]:
+        composition = await _canonical(client, _marker("typed"))
+        (text,) = _text_values(composition)
+        text.clear()
+        text.update(value)
+        stored = await client.create_composition(ehr.ehr_id, composition, return_body=True)
+        assert stored.body is not None
+        assert _text_values(stored.body) == []
+        element: dict[str, Any] = stored.body["content"][0]["data"]["events"][0]["data"]["items"][0]
+        return element
 
-    assert stored.body is not None
-    assert _text_values(stored.body) == []
-    element = stored.body["content"][0]["data"]["events"][0]["data"]["items"][0]
-    assert element["value"] == quantity
+    # Wrong data value types are stored, not rejected.
+    for wrong_type in (
+        {"_type": "DV_QUANTITY", "magnitude": 1.0, "units": "mm"},
+        {"_type": "DV_COUNT", "magnitude": 3},
+        {"_type": "DV_BOOLEAN", "value": True},
+        {"_type": "DV_DATE_TIME", "value": "2020-01-01T00:00:00Z"},
+    ):
+        assert (await commit(wrong_type))["value"] == wrong_type
+
+    # What is caught is a value that is invalid as an RM object in itself.
+    with pytest.raises(ValidationError) as no_units:
+        await commit({"_type": "DV_QUANTITY", "magnitude": 1.0})
+    assert no_units.value.status == 422
+    with pytest.raises(ValidationError) as no_such_type:
+        await commit({"_type": "DV_NO_SUCH_TYPE", "value": 1})
+    assert no_such_type.value.status == 400
+
+    # And one mistake is answered with 500 instead of a client error: a FLAT
+    # composition for a template the server does not have. (A FLAT write with
+    # no template ID at all is 500 too; the client refuses that before sending.)
+    with pytest.raises(ServerError) as unknown_flat_template:
+        await client.create_composition(
+            ehr.ehr_id,
+            await _flat(client, _marker("flat")),
+            format=CompositionFormat.FLAT,
+            template_id="strata_missing.v0",
+        )
+    assert unknown_flat_template.value.status == 500
+
+
+async def test_error_text_does_not_carry_identifiers_or_server_messages(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    created = await client.create_composition(ehr.ehr_id, await _canonical(client, _marker("x")))
+    wrong_category = await _canonical(client, _marker("y"))
+    wrong_category["category"]["defining_code"]["code_string"] = "431"
+
+    with pytest.raises(ValidationError) as rejected:
+        await client.update_composition(ehr.ehr_id, created.uid, wrong_category)
+    error = rejected.value
+    # EHRbase echoes the offending value in its message.
+    assert "found: 431" in error.server_message
+    assert str(error) == (
+        "PUT /rest/openehr/v1/ehr/{ehr_id}/composition/{uid} -> 422 Unprocessable Entity"
+    )
+    shown = _shown(error)
+    assert "431" not in shown
+    assert error.server_message not in shown
+    assert str(ehr.ehr_id) not in shown
+    assert str(created.versioned_object_id) not in shown
+    # Both stay available to the caller.
+    assert str(ehr.ehr_id) in (error.url or "")
+
+    await client.delete_composition(ehr.ehr_id, created.uid)
+    with pytest.raises(CompositionDeletedError) as deleted:
+        await client.get_composition(ehr.ehr_id, created.versioned_object_id)
+    assert str(deleted.value).startswith(
+        "GET /rest/openehr/v1/ehr/{ehr_id}/composition/{uid} -> 204"
+    )
+    assert str(created.versioned_object_id) not in _shown(deleted.value)
 
 
 async def test_a_client_supplied_uid_is_accepted_only_as_version_one(
@@ -846,6 +960,125 @@ async def test_aql_can_filter_on_commit_time_but_not_on_its_value_path(
     assert "LATEST_VERSION" in all_versions.value.server_message
 
 
+async def test_a_version_can_be_read_with_its_commit_audit(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    text = _marker("versioned")
+    created = await client.create_composition(ehr.ehr_id, await _canonical(client, text))
+    await client.delete_composition(ehr.ehr_id, created.uid)
+    history = await client.get_revision_history(ehr.ehr_id, created.versioned_object_id)
+
+    first = await client.get_version(ehr.ehr_id, created.uid)
+    assert first.uid == created.uid
+    assert first.preceding_version_uid is None
+    assert (first.change_type, first.change_type_code) == ("creation", CREATION)
+    assert first.time_committed == history[0].time_committed
+    assert first.system_id == SYSTEM_ID
+    assert isinstance(first.contribution_id, uuid.UUID)
+    assert first.lifecycle_state == "complete"
+    assert first.data is not None
+    assert _text_of(first.data) == text
+
+    # The deletion is a version too: it has an audit and a predecessor, and no data.
+    deletion_uid = f"{created.versioned_object_id}::{SYSTEM_ID}::2"
+    deletion = await client.get_version(ehr.ehr_id, deletion_uid)
+    assert deletion.uid == deletion_uid
+    assert deletion.preceding_version_uid == created.uid
+    assert (deletion.change_type, deletion.change_type_code) == ("deleted", DELETED)
+    assert deletion.time_committed == history[1].time_committed
+    assert deletion.contribution_id != first.contribution_id
+    assert deletion.data is None
+
+    with pytest.raises(NotFoundError) as missing:
+        await client.get_version(ehr.ehr_id, f"{created.versioned_object_id}::{SYSTEM_ID}::9")
+    assert missing.value.status == 404
+
+
+async def test_change_detection_facts(client: OpenEhrClient, ehr: Ehr, template_id: str) -> None:
+    """What the change detector (ADR-0008) relies on, on EHRbase 2.40.0.
+
+    (i) commit time can be filtered and ordered on, as ``time_committed``, not
+    as ``time_committed/value`` (also in
+    test_aql_can_filter_on_commit_time_but_not_on_its_value_path);
+    (ii) the versions of one contribution share one commit time;
+    (iii) keyset paging on (commit time, version UID) returns every row once,
+    ties included.
+    """
+    single = await client.create_composition(ehr.ehr_id, await _canonical(client, _marker("s")))
+    contribution = await client.create_contribution(
+        ehr.ehr_id, _contribution([await _canonical(client, _marker("c")) for _ in range(5)])
+    )
+    later = await client.create_composition(ehr.ehr_id, await _canonical(client, _marker("l")))
+    assert len(contribution.version_uids) == 5
+    expected = {single.uid, later.uid, *contribution.version_uids}
+    assert len(expected) == 7
+
+    select = (
+        "SELECT v/uid/value AS uid, v/commit_audit/time_committed AS committed, "
+        "v/contribution/id/value AS contribution "
+        "FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id "
+    )
+    order = "ORDER BY v/commit_audit/time_committed ASC, v/uid/value ASC"
+
+    # (ii) one contribution, one commit time, to the microsecond.
+    everything = (await client.query(select + order, {"ehr_id": str(ehr.ehr_id)})).records()
+    in_contribution = [
+        record for record in everything if record["contribution"] == str(contribution.uid)
+    ]
+    assert {record["uid"] for record in in_contribution} == set(contribution.version_uids)
+    assert len({record["committed"]["value"] for record in in_contribution}) == 1
+
+    # The order is (commit time, version UID), compared as instants, not as text.
+    keys = [(datetime.fromisoformat(r["committed"]["value"]), r["uid"]) for r in everything]
+    assert keys == sorted(keys)
+    ordered = [uid for _, uid in keys]
+    assert (ordered[0], ordered[-1]) == (single.uid, later.uid)
+
+    # (iii) keyset paging with a page size that cuts through the tie.
+    keyset = (
+        select + "AND (v/commit_audit/time_committed > $after_time "
+        "OR (v/commit_audit/time_committed = $after_time AND v/uid/value > $after_uid)) " + order
+    )
+    after_time = datetime(2000, 1, 1, tzinfo=UTC)
+    after_uid = f"00000000-0000-0000-0000-000000000000::{SYSTEM_ID}::1"
+    seen: list[str] = []
+    for _ in range(10):
+        page = await client.query(
+            keyset,
+            {
+                "ehr_id": str(ehr.ehr_id),
+                "after_time": after_time.isoformat(timespec="microseconds"),
+                "after_uid": after_uid,
+            },
+            fetch=2,
+        )
+        if not page.rows:
+            break
+        seen.extend(record["uid"] for record in page.records())
+        last = page.records()[-1]
+        after_time = datetime.fromisoformat(last["committed"]["value"])
+        after_uid = last["uid"]
+    assert seen == ordered
+    assert len(seen) == len(set(seen)) == 7
+
+
+async def test_a_contribution_is_refused_as_a_whole(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    valid = await _canonical(client, _marker("ok"))
+    invalid = copy.deepcopy(valid)
+    invalid["category"]["defining_code"]["code_string"] = "431"
+
+    with pytest.raises(ValidationError):
+        await client.create_contribution(ehr.ehr_id, _contribution([valid, invalid]))
+
+    stored = await client.query(
+        "SELECT c/uid/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id",
+        {"ehr_id": str(ehr.ehr_id)},
+    )
+    assert stored.rows == ()
+
+
 # --- criterion 1: RM links (findings the flattener and link builder depend on)
 
 
@@ -890,6 +1123,35 @@ async def test_rm_links_on_an_entry_survive_a_canonical_round_trip(
     by_uid = {row[0]: row[1:] for row in selected.rows}
     assert by_uid[updated.uid] == (without_type, entry_link["target"]["value"])
     assert by_uid[target.uid] == (None, None)
+
+
+async def test_aql_returns_one_row_for_each_link_of_an_entry(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    """Finding (iv): selecting ``links`` multiplies rows; nothing is built on it."""
+    target = await client.create_composition(ehr.ehr_id, await _canonical(client, _marker("t")))
+
+    def link(meaning: str) -> dict[str, Any]:
+        return {
+            "_type": "LINK",
+            "meaning": {"_type": "DV_TEXT", "value": meaning},
+            "type": {"_type": "DV_TEXT", "value": "issue"},
+            "target": {"_type": "DV_EHR_URI", "value": f"ehr://{ehr.ehr_id}/{target.uid}"},
+        }
+
+    composition = await _canonical(client, _marker("two-links"))
+    composition["content"][0]["links"] = [link("synthetic first"), link("synthetic second")]
+    created = await client.create_composition(ehr.ehr_id, composition, return_body=True)
+    assert created.body is not None
+    assert len(created.body["content"][0]["links"]) == 2
+
+    selected = await client.query(
+        "SELECT o/links/meaning/value FROM EHR e CONTAINS COMPOSITION c "
+        "CONTAINS OBSERVATION o WHERE e/ehr_id/value = $ehr_id AND c/uid/value = $uid",
+        {"ehr_id": str(ehr.ehr_id), "uid": created.uid},
+    )
+    # One entry, two links: two rows, one link each.
+    assert sorted(row[0] for row in selected.rows) == ["synthetic first", "synthetic second"]
 
 
 # --- criterion 1: directory ---------------------------------------------------
@@ -964,6 +1226,7 @@ async def test_create_read_and_update_the_directory(
     with pytest.raises(ConflictError) as second_directory:
         await client.create_directory(ehr.ehr_id, root)
     assert second_directory.value.status == 409
+    assert not isinstance(second_directory.value, PreconditionFailedError)
     assert "already contains a directory" in second_directory.value.server_message
 
     with pytest.raises(NotFoundError):
@@ -1008,6 +1271,9 @@ async def test_write_read_and_delete_composition_tags(
         ehr.ehr_id, composition.uid, keys=["strata-test-tier"]
     )
     assert by_key == (written[0],)
+    assert written[1].id is not None
+    by_id = await client.get_composition_tags(ehr.ehr_id, composition.uid, ids=[written[1].id])
+    assert by_id == (written[1],)
 
     # Sending a tag back with its ID changes it in place.
     (changed,) = await client.put_composition_tags(

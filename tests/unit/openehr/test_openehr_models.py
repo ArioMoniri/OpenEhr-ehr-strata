@@ -92,6 +92,20 @@ def test_composition_version_exposes_the_parts_of_its_uid() -> None:
         CompositionVersion(ehr_id=EHR_ID, uid=str(OBJECT_ID), format=CompositionFormat.FLAT)
 
 
+def test_frozen_is_shallow_and_results_with_a_body_are_not_hashable() -> None:
+    version = CompositionVersion(
+        ehr_id=EHR_ID,
+        uid=f"{OBJECT_ID}::local.ehrbase.org::1",
+        format=CompositionFormat.CANONICAL,
+        body={"_type": "COMPOSITION"},
+    )
+    # The body is the server's JSON as a plain dict: the caller may change it.
+    assert version.body is not None
+    version.body["name"] = {"value": "changed"}
+    with pytest.raises(TypeError, match="unhashable"):
+        hash(version)
+
+
 def test_results_are_frozen() -> None:
     ehr = Ehr(
         ehr_id=EHR_ID,
