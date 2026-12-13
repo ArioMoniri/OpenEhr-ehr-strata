@@ -100,24 +100,38 @@ async def _select(client: OpenEhrClient, uid: str, path: str) -> list[Any]:
 async def test_every_entry_path_resolves_by_aql_to_the_same_entry(
     client: OpenEhrClient, ehr: Ehr, template_id: str
 ) -> None:
-    # Two observations share node id and name; one has a name with a quote and
-    # a backslash; one holds a DV_QUANTITY where the template wants DV_TEXT.
+    # Five observations share node id and name and are interleaved with two
+    # that share another name; one has a name with a quote and a backslash;
+    # one holds a DV_QUANTITY where the template wants DV_TEXT.
     entries = [
-        ("Minimal", _text(_marker("first"))),
-        ("Minimal", _text(_marker("second"))),
-        ("SYNTHETIC it's a\\b", _text(_marker("third"))),
+        ("Minimal", _text(_marker("m1"))),
+        ("SYNTHETIC other", _text(_marker("o1"))),
+        ("Minimal", _text(_marker("m2"))),
+        ("Minimal", _text(_marker("m3"))),
+        ("SYNTHETIC it's a\\b", _text(_marker("quote"))),
+        ("Minimal", _text(_marker("m4"))),
+        ("SYNTHETIC other", _text(_marker("o2"))),
+        ("Minimal", _text(_marker("m5"))),
         ("SYNTHETIC quantity", {"_type": "DV_QUANTITY", "magnitude": 1.5, "units": "mm"}),
     ]
     created = await client.create_composition(ehr.ehr_id, await _composition(client, entries))
     stored, result = await _flatten_version(client, ehr, created.uid)
 
-    assert len(result.records) == len(stored["content"]) == 4
+    minimal = f"/content[{OBSERVATION},'Minimal']"
+    other = f"/content[{OBSERVATION},'SYNTHETIC other']"
+    assert len(result.records) == len(stored["content"]) == 9
     assert [r.provenance.entry_path for r in result.records] == [
-        f"/content[{OBSERVATION},'Minimal']#1",
-        f"/content[{OBSERVATION},'Minimal']#2",
+        f"{minimal}#1",
+        f"{other}#1",
+        f"{minimal}#2",
+        f"{minimal}#3",
         f"/content[{OBSERVATION},'SYNTHETIC it\\'s a\\\\b']",
+        f"{minimal}#4",
+        f"{other}#2",
+        f"{minimal}#5",
         f"/content[{OBSERVATION},'SYNTHETIC quantity']",
     ]
+    sharing = {minimal: 5, other: 2}
     for record, entry in zip(result.records, stored["content"], strict=True):
         assert record.provenance.composition_uid == created.uid
         assert record.provenance.template_id == TEMPLATE_ID
@@ -125,9 +139,11 @@ async def test_every_entry_path_resolves_by_aql_to_the_same_entry(
         aql_path, ordinal = split_entry_path(record.provenance.entry_path)
         rows = await _select(client, created.uid, aql_path)
         assert None not in rows
-        # EHRbase 2.40.0 returns the matches of one path in document order.
+        # EHRbase 2.40.0 returns the matches of one path in document order
+        # without ORDER BY: an observed property, to re-check on upgrade
+        # (ADR-0021).
+        assert len(rows) == sharing.get(aql_path, 1)
         assert rows[(ordinal or 1) - 1] == entry
-        assert len(rows) == (2 if ordinal else 1)
         # And a value inside the entry, by the entry path and the value path.
         values = await _select(client, created.uid, aql_path + TEXT_PATH)
         assert values[(ordinal or 1) - 1] == entry["data"]["events"][0]["data"]["items"][0][
@@ -135,7 +151,7 @@ async def test_every_entry_path_resolves_by_aql_to_the_same_entry(
         ].get("value")
 
     # The flattener trusted _type: the wrong-type element is a Quantity.
-    (quantity,) = result.records[3].quantities
+    (quantity,) = result.records[8].quantities
     assert (quantity.magnitude, quantity.units) == (1.5, "mm")
     assert quantity.path == "/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value"
 

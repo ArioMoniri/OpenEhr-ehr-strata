@@ -276,17 +276,16 @@ def test_an_archetype_root_is_found_by_its_node_id_or_its_details() -> None:
     )
 
 
-def test_a_missing_subject_is_reported() -> None:
+def test_a_missing_subject_is_reported_and_the_entry_skipped() -> None:
     composition = load("encounter.json")
+    entry_path = check(copy.deepcopy(composition)).records[3].provenance.entry_path
     del composition["content"][1]["subject"]
     result = check(composition)
-    assert result.records[3].subject_is_relative is False
-    assert (
-        Diagnostic(
-            path=result.records[3].provenance.entry_path + "/subject", problem="unknown_subject"
-        )
-        in result.diagnostics
-    )
+    assert len(result.records) == 8
+    assert entry_path not in {r.provenance.entry_path for r in result.records}
+    subject = Diagnostic(path=entry_path + "/subject", problem="unknown_subject")
+    skipped = Diagnostic(path=entry_path, problem="entry_skipped")
+    assert result.diagnostics.index(subject) < result.diagnostics.index(skipped)
 
 
 def test_a_link_without_target_is_reported_and_skipped() -> None:
