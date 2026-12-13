@@ -95,6 +95,8 @@ def test_a_path_is_parsed_into_steps_and_an_ordinal() -> None:
         "/content[X]#01",
         "/content[X]#",
         "/content[X]#2#3",
+        "/content[X]#" + "1" * 19,  # beyond the 18 digits an ordinal may have
+        "/content[X]#" + "1" * 5000,  # beyond Python's int-string limit as well
         "/content[X]/",
         "/content[X] ",
         " /content[X]",
@@ -240,6 +242,34 @@ def test_entry_nodes_lists_every_resolvable_entry_in_document_order() -> None:
 def test_entry_nodes_refuses_what_is_not_a_composition() -> None:
     with pytest.raises(NotACompositionError):
         entry_nodes({"_type": "SECTION", "items": []})
+
+
+def test_an_ordinal_of_eighteen_digits_parses() -> None:
+    assert parse_entry_path("/content[X]#" + "9" * 18).ordinal == 10**18 - 1
+
+
+def test_an_entry_without_a_record_is_listed_and_resolved_without_tier_filtering() -> None:
+    """A documented decision (ADR-0021 amendment of issue 95): the resolver reads CDR content.
+
+    An entry the flattener refuses to make a record of, here a family history
+    whose subject is not one of the three it reads (the Tier 2 fail-closed
+    case), is still listed by ``entry_nodes`` and returned by
+    ``resolve_entry``. Callers check the record's tier and the caller's scope
+    before reading an entry back.
+    """
+    composition = load("encounter.json")
+    family = next(
+        node
+        for node in composition["content"]
+        if node["archetype_node_id"] == "openEHR-EHR-EVALUATION.family_history.v2"
+    )
+    family["subject"] = {"_type": "PARTY_OTHER_UNKNOWN"}
+    result = flatten(composition, ehr_id=EHR_ID, time_committed=COMMITTED)
+    path = "/content[openEHR-EHR-EVALUATION.family_history.v2]"
+    assert path not in {r.provenance.entry_path for r in result.records}
+    assert any(d.path == path and d.problem == "entry_skipped" for d in result.diagnostics)
+    assert path in {p for p, _ in entry_nodes(composition)}
+    assert resolve_entry(composition, path) is family
 
 
 # --- reading through the client -------------------------------------------------
