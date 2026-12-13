@@ -389,13 +389,16 @@ in document order.
    composition in canonical JSON, or `fetch_entry(client, provenance)`, which
    fetches the version `composition_uid` names through the REST API and
    resolves in it. The resolver enumerates entries with the flattener's own
-   functions (`_find_entries`, `_final_paths`), so a path it accepts is one
-   the flattener writes and the two cannot drift. It fails closed, with
-   named errors (`EntryPathError` and its subclasses, all `ValueError`):
+   enumeration (`_enumerate` in `flatten.py`, which `flatten` uses too), so
+   a path it accepts is one the flattener assigns, to a record or to an
+   entry it reports as `entry_skipped`, and the two cannot drift. It fails
+   closed, with named errors (`EntryPathError` and its subclasses, all
+   `ValueError`):
    - `MalformedEntryPathError`: not in the form the flattener writes
      (`/content[...]` then `/items[...]` steps, safe node ids, names in single
      quotes with `\\` and `\'` as the only escapes, `#` and a positive integer
-     without leading zeros; nothing trimmed);
+     of at most 18 digits without leading zeros, so that it fits in 64 bits
+     and never meets Python's limit on integer strings; nothing trimmed);
    - `AmbiguousEntryPathError`: a path without `#<n>` that several entries
      share;
    - `EntryNotFoundError`: no entry has the path, the ordinal is beyond the
@@ -406,6 +409,16 @@ in document order.
 
    It never returns "the nearest" entry. Error texts are fixed phrases; the
    path is an attribute.
+
+   **No tier filtering.** The resolver returns the raw entry from the CDR.
+   It does not look at tiers and also returns entries the flattener made no
+   record of, including those refused so that Tier 2 fails closed (a subject
+   or an entry archetype that cannot be read). This is a decision, pinned by
+   a unit test: the resolver reads CDR content, and the tier decision belongs
+   to the record. Only components allowed to read that EHR's CDR content may
+   call it; a retrieval surface must check the record's tier and the caller's
+   scope before reading an entry back. A mode that returns only entries with
+   a record is not part of this amendment.
 3. **What AQL is held to.** The claim that a record's path "reads back
    through AQL" is narrowed:
    - a path **without `#<n>`** selects exactly one row, the entry;

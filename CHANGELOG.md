@@ -305,4 +305,6 @@ Keep a Changelog; the project has not made a release yet.
   AQL rows of repeated siblings in heap order, so the round-trip test no
   longer picks the n-th AQL row; it checks the row set and resolves the
   entry, and pins that `ORDER BY` on an entry path is not document order.
+  The resolver does no tier filtering and also returns entries without a
+  record; callers check tier and scope first. Ordinals have at most 18 digits.
   Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).

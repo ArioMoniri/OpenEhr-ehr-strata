@@ -13,11 +13,19 @@ the n-th row of an AQL query by the path can be another entry.
 uses the flattener's own enumeration of entries and their paths, so the two
 cannot drift apart, and it fails closed: a path that is malformed, selects
 nothing or selects more than one entry raises an :class:`EntryPathError`,
-never "the nearest" entry. It accepts exactly the paths the flattener writes
-for the composition; an AQL path in another form that AQL would also match
-(a name predicate where none is needed, say) selects nothing here.
-:func:`fetch_entry` fetches the composition version a record's provenance
-names and resolves the path in it.
+never "the nearest" entry. It accepts exactly the paths the flattener
+assigns in the composition: those of its records and those of the entries it
+reports in diagnostics (``entry_skipped``) without a record. An AQL path in
+another form that AQL would also match (a name predicate where none is
+needed, say) selects nothing here. :func:`fetch_entry` fetches the
+composition version a record's provenance names and resolves the path in it.
+
+**No tier filtering.** These functions return the raw ENTRY node from the
+CDR. They do not look at tiers, and they also return entries the flattener
+made no record of, including those it refused so that Tier 2 fails closed
+(an unreadable subject or entry archetype). Only components allowed to read
+that EHR's CDR content may call them; a retrieval surface must check the
+record's tier and the caller's scope before it reads an entry back.
 
 Error texts are fixed phrases. The path, which can hold node names from the
 CDR, is kept in the ``entry_path`` attribute only, for the caller to act on.
@@ -31,7 +39,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import UUID
 
-from ehr_strata.canonical.flatten import _final_paths, _find_entries
+from ehr_strata.canonical.flatten import _enumerate
 from ehr_strata.canonical.paths import is_safe_node_id, step
 
 if TYPE_CHECKING:
@@ -57,7 +65,10 @@ __all__ = [
 _STEP: Final = re.compile(
     r"/(?P<attribute>[a-z_]+)\[(?P<node_id>[^,\]\[]+)(?:,'(?P<name>(?:[^'\\]|\\\\|\\')*)')?\]"
 )
-_ORDINAL: Final = re.compile(r"#([1-9][0-9]*)")
+# At most 18 digits, so every ordinal fits in 64 bits and int() never meets
+# Python's limit on the length of integer strings.
+MAX_ORDINAL_DIGITS: Final = 18
+_ORDINAL: Final = re.compile(rf"#([1-9][0-9]{{0,{MAX_ORDINAL_DIGITS - 1}}})")
 _UNESCAPE: Final = re.compile(r"\\(.)")
 
 
@@ -145,7 +156,8 @@ def parse_entry_path(entry_path: str) -> EntryPath:
     The first step's attribute is ``content``, every later one ``items``;
     node ids match the flattener's safe node id pattern; a name is quoted in
     single quotes with ``\\`` and ``\'`` as its only escapes; an ordinal is
-    ``#`` and a positive integer without leading zeros. Nothing is trimmed.
+    ``#`` and a positive integer of at most 18 digits without leading zeros.
+    Nothing is trimmed.
     ``str()`` of the result is ``entry_path`` again.
 
     Raises:
@@ -171,10 +183,10 @@ def parse_entry_path(entry_path: str) -> EntryPath:
         if match is None:
             raise MalformedEntryPathError(entry_path)
         ordinal = int(match.group(1))
-    if not steps:
-        raise MalformedEntryPathError(entry_path)
     parsed = EntryPath(steps=tuple(steps), ordinal=ordinal)
-    if str(parsed) != entry_path:  # pragma: no cover - the grammar above is exact
+    # The path must be written back exactly as given: the grammar above is
+    # meant to be exact, and this check keeps it so if it ever is not.
+    if not steps or str(parsed) != entry_path:
         raise MalformedEntryPathError(entry_path)
     return parsed
 
@@ -182,9 +194,10 @@ def parse_entry_path(entry_path: str) -> EntryPath:
 def entry_nodes(composition: object) -> list[tuple[str, Mapping[str, Any]]]:
     """Return every ENTRY the flattener finds, with its entry path, in document order.
 
-    This is the flattener's own enumeration (the same functions build the
+    This is the flattener's own enumeration (the same function builds the
     paths of its records), so it holds a path for every record ``flatten``
-    emits and for entries it found but could not make a record of. Entries it
+    emits and for entries it found but could not make a record of, with no
+    tier filtering (see the module docstring). Entries it
     does not reach (an unnamed repeated sibling, a malformed part of the
     content) are not listed.
 
@@ -193,8 +206,7 @@ def entry_nodes(composition: object) -> list[tuple[str, Mapping[str, Any]]]:
     """
     if not isinstance(composition, Mapping) or composition.get("_type") != "COMPOSITION":
         raise NotACompositionError(None)
-    found = _find_entries(composition.get("content"), "content", "", 0, [])
-    return [(path, entry.node) for entry, path in zip(found, _final_paths(found), strict=True)]
+    return [(path, entry.node) for entry, path in _enumerate(composition, [])]
 
 
 def resolve_entry(composition: object, entry_path: str) -> Mapping[str, Any]:
@@ -202,7 +214,13 @@ def resolve_entry(composition: object, entry_path: str) -> Mapping[str, Any]:
 
     ``#<n>`` is read as the n-th entry, in canonical JSON document order,
     among those that share the rest of the path, never as an AQL row. The
-    path must be one the flattener writes for this composition.
+    path must be one the flattener assigns in this composition, to a record
+    or to an entry it reports as ``entry_skipped``.
+
+    The raw entry is returned with no tier filtering, also for an entry that
+    has no record (such as a Tier 2 fail-closed one). Only components allowed
+    to read this EHR's CDR content may call it; a retrieval surface checks
+    the record's tier and the caller's scope first.
 
     Raises:
         MalformedEntryPathError: if the path is not in the flattener's form.
@@ -216,8 +234,9 @@ def resolve_entry(composition: object, entry_path: str) -> Mapping[str, Any]:
     parsed = parse_entry_path(entry_path)
     if not isinstance(composition, Mapping) or composition.get("_type") != "COMPOSITION":
         raise NotACompositionError(entry_path)
-    found = _find_entries(composition.get("content"), "content", "", 0, [])
-    candidates = [entry.node for entry in found if entry.aql_path == parsed.aql_path]
+    candidates = [
+        entry.node for entry, _ in _enumerate(composition, []) if entry.aql_path == parsed.aql_path
+    ]
     if parsed.ordinal is None:
         if len(candidates) > 1:
             raise AmbiguousEntryPathError(entry_path)
@@ -248,6 +267,11 @@ async def fetch_entry(client: CompositionReader, provenance: Provenance) -> Mapp
     The composition is read by its version UID (``composition_uid``) through
     the REST API, in canonical JSON, and the entry path is resolved in it by
     :func:`resolve_entry`.
+
+    The raw entry is returned with no tier filtering, also for an entry that
+    has no record (such as a Tier 2 fail-closed one). Only components allowed
+    to read this EHR's CDR content may call it; a retrieval surface must check
+    the record's tier and the caller's scope before reading an entry back.
 
     Raises:
         EntryPathError: as :func:`resolve_entry`; ``NotACompositionError`` if

@@ -2,9 +2,11 @@
 
 ``flatten`` turns one composition in canonical JSON into one
 ``CanonicalRecord`` per ENTRY, with the diagnostics of what it could not read.
-It is pure; fetching compositions is the caller's job. ``resolve_entry`` reads
-an entry back by its entry path, in canonical JSON document order, and
-``fetch_entry`` does so for a record's provenance through the client. See
+``flatten`` and ``resolve_entry`` are pure; fetching the composition for them
+is the caller's job. ``resolve_entry`` reads an entry back by its entry path,
+in canonical JSON document order. ``fetch_entry`` is the one function here
+that does I/O: it fetches the composition a record's provenance names through
+the client and resolves the path in it. Neither filters by tier. See
 ``docs/flattener.md`` and ADR-0021.
 """
 

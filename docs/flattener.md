@@ -15,8 +15,13 @@ for record in result.records:
     entry = resolve_entry(version.data, record.provenance.entry_path)  # this entry
 for diagnostic in result.diagnostics:
     log.warning("flattener: %s", diagnostic.problem)   # never log the composition
+```
 
-entry = await fetch_entry(client, record.provenance)  # later, from the provenance alone
+Later, from a stored record's provenance alone (after checking the record's
+tier against the caller's scope, see below):
+
+```python
+entry = await fetch_entry(client, stored_record.provenance)
 ```
 
 ## What a record holds
@@ -60,13 +65,15 @@ or a node id that differs from `archetype_details`), gives no record.
 ## Reading an entry back
 
 `resolve_entry(composition, entry_path)` returns the ENTRY node at a path the
-flattener wrote, in the composition's canonical JSON (as `GET` or
-`SELECT c` returns it). It lists entries with the flattener's own functions,
-so it accepts exactly the paths the flattener writes for that composition,
-and it fails closed: `MalformedEntryPathError` for a path in another form,
+flattener assigned, in the composition's canonical JSON (as `GET` or
+`SELECT c` returns it). It lists entries with the flattener's own
+enumeration, so it accepts exactly the paths the flattener assigns in that
+composition: those of its records and those of entries it reports as
+`entry_skipped` in diagnostics. It fails closed: `MalformedEntryPathError` for a path in another form,
 `AmbiguousEntryPathError` for a shared path without its `#<n>`,
 `EntryNotFoundError` for a path that selects nothing (an ordinal beyond the
-entries that share the path, or one where only one entry has it), and
+entries that share the path, or one where only one entry has it; an ordinal
+has at most 18 digits, a longer one is malformed), and
 `NotACompositionError`. All are `EntryPathError`, a `ValueError`, with a fixed
 text; the path is in the error's `entry_path` attribute. `parse_entry_path`
 splits a path into its steps and ordinal; `entry_nodes` lists every entry the
@@ -74,6 +81,14 @@ flattener finds with its path. `fetch_entry(client, provenance)` reads the
 composition version that `provenance.composition_uid` names through the REST
 API and resolves the path in it. An ordinal is a position: in a later version
 that reorders entries it names whatever entry stands there now.
+
+**No tier filtering.** `resolve_entry`, `fetch_entry` and `entry_nodes`
+return the raw entry from the CDR. They do not look at tiers, and they also
+return entries the flattener made no record of, including those it refused
+so that Tier 2 fails closed (a subject or entry archetype it cannot read).
+Only components allowed to read that EHR's CDR content may call them; a
+retrieval surface must check the record's tier and the caller's scope before
+it reads an entry back.
 
 ## Diagnostics
 
