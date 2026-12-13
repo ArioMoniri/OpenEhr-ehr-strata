@@ -41,6 +41,10 @@ Keep a Changelog; the project has not made a release yet.
   CLINVAR=<file> GENCC=<file>` checks the committed files against the
   downloaded sources (new pytest marker `source_data`, excluded from
   `make test`) (#11).
+- Licence decisions recorded: pathspec approved as a development-only
+  MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
+  notice, and NCBI's general data-usage policy verified; the ClinVar-specific
+  page could not be read (ADR-0012) (#67).
 - Rules engine in `ehr_strata.tiers`: `load_rules` reads a YAML rule file into
   an immutable `RuleSet`, and `assign` maps a record, a rule set and `as_of`
   to a `TierAssignment` without reading a clock. `rules/tier_model.yaml`
