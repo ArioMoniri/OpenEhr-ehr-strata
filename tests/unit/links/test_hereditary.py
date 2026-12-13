@@ -35,7 +35,9 @@ from ehr_strata.contracts import (
     CanonicalRecord,
     Coded,
     Edge,
+    EntryRef,
     LinkSource,
+    RelativeLink,
     Tier,
 )
 from ehr_strata.data.variants import Variant, VariantCondition, load_catalogue, load_conditions
@@ -43,10 +45,15 @@ from ehr_strata.links import hereditary
 from ehr_strata.links.hereditary import (
     ConditionVariantLinkSource,
     FamilyHistoryLinkSource,
-    RelativeLink,
     RelativeLinkSource,
 )
-from support.index_examples import EHR_A, EHR_B, make_assignment, make_record
+from support.index_examples import (
+    EHR_A,
+    EHR_B,
+    make_assignment,
+    make_record,
+    versioned_object_id,
+)
 from support.link_source_suite import LinkExample, LinkSourceSuite
 
 EHR_C = UUID("33333333-3333-4333-8333-333333333333")
@@ -66,6 +73,7 @@ RELATIONSHIP_PATH = "/subject/relationship"
 
 MOTHER = ("local", "SYNTHETIC-RELATIONSHIP-1")
 FATHER = ("local", "SYNTHETIC-RELATIONSHIP-2")
+SIBLING = ("local", "SYNTHETIC-RELATIONSHIP-3")
 
 
 # --- catalogue values (read, never written by hand) -----------------------------
@@ -119,8 +127,11 @@ def record(
     relationship: tuple[str, str] | None = None,
     contained: Sequence[str] = (),
     rm_type: str = "EVALUATION",
+    version: int = 1,
 ) -> CanonicalRecord:
-    base = make_record(n, ehr_id=ehr_id, archetype=archetype, entry_path=f"/content[{archetype}]")
+    base = make_record(
+        n, ehr_id=ehr_id, archetype=archetype, entry_path=f"/content[{archetype}]", version=version
+    )
     data: dict[str, Any] = base.model_dump()
     data.update(
         codes=[c.model_dump() for c in codes],
@@ -149,7 +160,12 @@ def family_history(
     )
 
 
-def variant_result(n: int, *variants: Variant, ehr_id: UUID = EHR_A) -> CanonicalRecord:
+def variant_result(
+    n: int,
+    *variants: Variant,
+    ehr_id: UUID = EHR_A,
+    relationship: tuple[str, str] | None = None,
+) -> CanonicalRecord:
     return record(
         n,
         archetype=LAB_RESULT,
@@ -157,6 +173,7 @@ def variant_result(n: int, *variants: Variant, ehr_id: UUID = EHR_A) -> Canonica
         codes=[hgvs(v) for v in variants],
         contained=VARIANT_CLUSTERS,
         rm_type="OBSERVATION",
+        relationship=relationship,
     )
 
 
@@ -179,11 +196,17 @@ def condition_source(**kwargs: Any) -> ConditionVariantLinkSource:
     return ConditionVariantLinkSource(catalogue=CATALOGUE, conditions=CONDITIONS, **kwargs)
 
 
+def ref(n: int, archetype: str = FAMILY_HISTORY) -> dict[str, str]:
+    """The (versioned object ID, entry path) of the entry ``record(n, archetype=...)``."""
+    return {"versioned_object_id": versioned_object_id(n), "entry_path": f"/content[{archetype}]"}
+
+
 def link_entry(**overrides: object) -> dict[str, object]:
     entry: dict[str, object] = {
         "link_id": "synthetic-link-1",
         "proband_ehr_id": str(EHR_A),
         "relative_ehr_id": str(EHR_B),
+        "proband_entries": [ref(1)],
         "relationship_terminology": MOTHER[0],
         "relationship_code": MOTHER[1],
         "disclosure_allowed": True,
@@ -213,6 +236,10 @@ def variant_example() -> LinkExample:
         (problem(2, mondo(BRCA2_ONLY_CONDITION)), {0, 1}),
         (variant_result(3, BRCA1), {2}),
         (variant_result(4, BRCA2), {2}),
+        # Decoys: a variant result outside Tier 2 (the tier engine never does
+        # this) and one about a relative; neither is ever a destination.
+        (variant_result(5, BRCA1), {1}),
+        (variant_result(6, BRCA1, relationship=MOTHER), {2}),
     )
 
 
@@ -223,6 +250,8 @@ def relative_example() -> LinkExample:
         (variant_result(3, BRCA1, ehr_id=EHR_B), {2}),
         (problem(4, mondo(BRCA1_CONDITION), ehr_id=EHR_B), {1}),
         (variant_result(5, BRCA2, ehr_id=EHR_C), {2}),
+        # The relative's own family history, about a third person: never reached.
+        (family_history(6, ehr_id=EHR_B, relationship=FATHER), {2}),
     )
 
 
@@ -232,6 +261,7 @@ def relative_links() -> list[object]:
         link_entry(
             link_id="synthetic-link-2",
             relative_ehr_id=str(EHR_C),
+            proband_entries=[ref(2)],
             relationship_code=FATHER[1],
         ),
     ]
@@ -421,6 +451,45 @@ def test_a_mondo_code_without_its_prefix_matches_the_same_condition() -> None:
     assert {e.evidence["condition"] for e in edges} == {BRCA1_CONDITION}
 
 
+@pytest.mark.parametrize("terminology", ["local", "OMIM", "SNOMED-CT", "mondo"])
+@pytest.mark.parametrize("form", ["curie", "local-part"])
+def test_a_mondo_identifier_under_another_terminology_gives_no_edge(
+    terminology: str, form: str
+) -> None:
+    value = BRCA1_CONDITION if form == "curie" else BRCA1_CONDITION.removeprefix("MONDO:")
+    p = problem(1, code(terminology, value))
+    v = variant_result(2, BRCA1)
+    assert run(condition_source(), example((p, {1}), (v, {2}))) == []
+
+
+def test_a_variant_result_about_a_relative_is_not_linked() -> None:
+    # The edge is about the patient's own variant result; an entry in the
+    # patient's EHR whose subject is a relative is not one.
+    p = problem(1, mondo(BRCA1_CONDITION))
+    v = variant_result(2, BRCA1, relationship=MOTHER)
+    assert run(condition_source(), example((p, {1}), (v, {2}))) == []
+
+
+def test_conditions_are_matched_per_variant_not_per_gene() -> None:
+    # Another BRCA1 variant may list a condition this one does not; the
+    # condition rows of this variant decide.
+    own = {c.disease_curie for c in _conditions_of(BRCA1)}
+    other = next(
+        (
+            c
+            for v in CATALOGUE
+            if v.hgnc_id == BRCA1.hgnc_id and v != BRCA1
+            for c in _conditions_of(v)
+            if c.disease_curie not in own
+        ),
+        None,
+    )
+    assert other is not None, "the catalogue has no such condition; pick another gene"
+    p = problem(1, mondo(other.disease_curie))
+    v = variant_result(2, BRCA1)
+    assert run(condition_source(), example((p, {1}), (v, {2}))) == []
+
+
 def test_a_condition_of_another_gene_gives_no_edge() -> None:
     p = problem(1, mondo(BRCA2_ONLY_CONDITION))
     v = variant_result(2, BRCA1)
@@ -543,7 +612,7 @@ def test_the_committed_catalogue_loads_through_the_factory() -> None:
 
 def test_a_disclosed_relative_link_yields_an_edge_to_the_relatives_tier2_records() -> None:
     ex = relative_example()
-    fh_mother, fh_father, mother_variant, _mother_problem, father_variant = ex.records
+    fh_mother, fh_father, mother_variant, _mother_problem, father_variant, _own = ex.records
     edges = run(RelativeLinkSource(relative_links()), ex)
     assert pairs_of(edges) == {
         (fh_mother.record_id, mother_variant.record_id, "patient_to_relative"),
@@ -579,6 +648,19 @@ def test_a_relative_link_that_does_not_allow_disclosure_yields_nothing() -> None
         pytest.param(link_entry(link_id=" "), id="blank-id"),
         pytest.param(link_entry(relationship_code=""), id="blank-relationship"),
         pytest.param(link_entry(extra="x"), id="unknown-field"),
+        pytest.param(link_entry(proband_entries=[]), id="no-entries"),
+        pytest.param(
+            {k: v for k, v in link_entry().items() if k != "proband_entries"}, id="entries-missing"
+        ),
+        pytest.param(
+            link_entry(proband_entries=[{**ref(1), "entry_path": " "}]), id="blank-entry-path"
+        ),
+        pytest.param(
+            link_entry(proband_entries=[{**ref(1), "versioned_object_id": "x"}]), id="bad-object-id"
+        ),
+        pytest.param(
+            link_entry(proband_entries=[{**ref(1), "extra": "x"}]), id="unknown-entry-field"
+        ),
         pytest.param("disclosure_allowed=True", id="not-a-mapping"),
         pytest.param(None, id="none"),
     ],
@@ -601,14 +683,128 @@ def test_a_relative_link_model_is_accepted_as_well_as_a_mapping() -> None:
     )
 
 
-def test_the_relationship_must_match_the_family_history_entry() -> None:
+def test_the_relationship_code_is_a_guard_on_the_named_entry() -> None:
+    # The link names the mother entry but says father: the two disagree, so
+    # no edge, and the father entry, which the link does not name, gets none.
     source = RelativeLinkSource([link_entry(relationship_code=FATHER[1])])
-    ex = relative_example()
-    edges = run(source, ex)
-    # Link 1 now says father; the father entry links to EHR B's Tier 2 record.
-    assert pairs_of(edges) == {
-        (ex.records[1].record_id, ex.records[2].record_id, "patient_to_relative")
+    assert run(source, relative_example()) == []
+
+
+def test_only_the_entries_the_link_names_are_source_ends() -> None:
+    # Two entries about two siblings, with the same relationship code. Only
+    # the link to B is disclosed; the entry about C reaches nothing in B.
+    fh_b = family_history(1, ehr_id=EHR_A, relationship=SIBLING)
+    fh_c = family_history(2, ehr_id=EHR_A, relationship=SIBLING)
+    b_variant = variant_result(3, BRCA1, ehr_id=EHR_B)
+    c_variant = variant_result(4, BRCA2, ehr_id=EHR_C)
+    ex = example((fh_b, {2}), (fh_c, {2}), (b_variant, {2}), (c_variant, {2}))
+    to_b = link_entry(relationship_code=SIBLING[1], proband_entries=[ref(1)])
+    to_c = link_entry(
+        link_id="synthetic-link-c",
+        relative_ehr_id=str(EHR_C),
+        relationship_code=SIBLING[1],
+        proband_entries=[ref(2)],
+    )
+    for links in ([to_b], [to_b, {**to_c, "disclosure_allowed": False}]):
+        assert pairs_of(run(RelativeLinkSource(links), ex)) == {
+            (fh_b.record_id, b_variant.record_id, "patient_to_relative")
+        }
+    assert pairs_of(run(RelativeLinkSource([to_b, to_c]), ex)) == {
+        (fh_b.record_id, b_variant.record_id, "patient_to_relative"),
+        (fh_c.record_id, c_variant.record_id, "patient_to_relative"),
     }
+
+
+def test_an_entry_the_link_names_but_that_is_not_given_gives_nothing() -> None:
+    source = RelativeLinkSource([link_entry(proband_entries=[ref(99)])])
+    assert run(source, relative_example()) == []
+
+
+def test_a_link_may_name_several_entries() -> None:
+    fh1 = family_history(1, ehr_id=EHR_A, relationship=MOTHER)
+    fh2 = family_history(2, ehr_id=EHR_A, relationship=MOTHER)
+    target = variant_result(3, BRCA1, ehr_id=EHR_B)
+    ex = example((fh1, {2}), (fh2, {2}), (target, {2}))
+    source = RelativeLinkSource([link_entry(proband_entries=[ref(1), ref(2)])])
+    assert pairs_of(run(source, ex)) == {
+        (fh1.record_id, target.record_id, "patient_to_relative"),
+        (fh2.record_id, target.record_id, "patient_to_relative"),
+    }
+
+
+def test_the_entry_reference_holds_for_every_version_of_the_composition() -> None:
+    fh = record(1, archetype=FAMILY_HISTORY, relationship=MOTHER, version=3)
+    target = variant_result(3, BRCA1, ehr_id=EHR_B)
+    edges = run(RelativeLinkSource([link_entry()]), example((fh, {2}), (target, {2})))
+    assert pairs_of(edges) == {(fh.record_id, target.record_id, "patient_to_relative")}
+    assert EntryRef.of_record(fh) == EntryRef.model_validate(ref(1))
+
+
+@pytest.mark.parametrize(
+    ("named", "tiers"),
+    [
+        pytest.param(family_history(1, ehr_id=EHR_C, relationship=MOTHER), {2}, id="other-ehr"),
+        pytest.param(family_history(1, ehr_id=EHR_A, relationship=MOTHER), {1}, id="not-tier2"),
+        pytest.param(record(1, archetype=FAMILY_HISTORY), {2}, id="not-about-a-relative"),
+    ],
+)
+def test_a_named_entry_must_be_the_probands_tier2_entry_about_a_relative(
+    named: CanonicalRecord, tiers: set[Tier]
+) -> None:
+    target = variant_result(3, BRCA1, ehr_id=EHR_B)
+    edges = run(RelativeLinkSource([link_entry()]), example((named, tiers), (target, {2})))
+    assert edges == []
+
+
+def test_the_relatives_own_entries_about_other_people_are_never_reached() -> None:
+    fh = family_history(1, ehr_id=EHR_A, relationship=MOTHER)
+    own_history = family_history(2, ehr_id=EHR_B, relationship=FATHER)
+    about_relative = variant_result(3, BRCA1, ehr_id=EHR_B, relationship=SIBLING)
+    own_variant = variant_result(4, BRCA1, ehr_id=EHR_B)
+    ex = example((fh, {2}), (own_history, {2}), (about_relative, {2}), (own_variant, {2}))
+    assert pairs_of(run(RelativeLinkSource([link_entry()]), ex)) == {
+        (fh.record_id, own_variant.record_id, "patient_to_relative")
+    }
+
+
+def test_a_second_link_for_the_same_pair_that_withholds_disclosure_closes_the_pair() -> None:
+    revoked = link_entry(link_id="synthetic-link-revoked", disclosure_allowed=False)
+    malformed = link_entry(link_id="synthetic-link-broken", disclosure_allowed=None)
+    for withheld in (revoked, malformed):
+        for links in ([link_entry(), withheld], [withheld, link_entry()]):
+            assert run(RelativeLinkSource(links), relative_example()) == []
+    # The other pair is not affected.
+    ex = relative_example()
+    edges = run(RelativeLinkSource([*relative_links(), revoked]), ex)
+    assert pairs_of(edges) == {
+        (ex.records[1].record_id, ex.records[4].record_id, "patient_to_relative")
+    }
+
+
+@pytest.mark.parametrize("flag", [None, "false", 0, "no"])
+@pytest.mark.parametrize("malformed_first", [False, True], ids=["ok-first", "malformed-first"])
+def test_a_malformed_entry_with_the_same_link_id_closes_the_link(
+    flag: object, malformed_first: bool
+) -> None:
+    links = [link_entry(), link_entry(disclosure_allowed=flag)]
+    if malformed_first:
+        links.reverse()
+    assert run(RelativeLinkSource(links), relative_example()) == []
+
+
+def test_a_constructed_link_is_validated_again() -> None:
+    self_link = RelativeLink.model_construct(
+        **{**RelativeLink.model_validate(link_entry()).__dict__, "relative_ehr_id": EHR_A}
+    )
+    truthy = RelativeLink.model_construct(
+        **{**RelativeLink.model_validate(link_entry()).__dict__, "disclosure_allowed": 1}
+    )
+    fh = family_history(1, ehr_id=EHR_A, relationship=MOTHER)
+    own = variant_result(2, BRCA1, ehr_id=EHR_A)
+    ex = example((fh, {2}), (own, {2}))
+    for link in (self_link, truthy):
+        assert run(RelativeLinkSource([link]), ex) == []
+        assert run(RelativeLinkSource([link]), relative_example()) == []
 
 
 def test_the_relatives_records_outside_tier2_are_not_reached() -> None:
@@ -631,7 +827,8 @@ FORBIDDEN = re.compile(
     r"caus|risk|explain|predispos|susceptib|pathogen|penetran|likely|responsib|"
     r"due[ _]to|because|increas|raise|driver|etiolog|aetiolog|attribut|"
     r"benign|deleterious|damag|affect|carrier|diagnos(?!is\b)|probab|odds|"
-    r"hazard|relative[ _]?risk|lead[s]?[ _]to|result[s]?[ _]in|trigger",
+    r"hazard|relative[ _]?risk|lead[s]?[ _]to|result[s]?[ _]in|trigger|"
+    r"contribut|confer|underl|implicat|predict",
     re.IGNORECASE,
 )
 """Words that would state or imply a cause, a risk or an interpretation."""
@@ -710,6 +907,11 @@ def test_the_vocabulary_scan_catches_causal_words() -> None:
         "susceptibility",
         "due to",
         "Likely pathogenic",
+        "contributes",
+        "confers",
+        "underlying",
+        "implicated",
+        "predicts",
     ):
         assert FORBIDDEN.search(text), text
     for text in (
