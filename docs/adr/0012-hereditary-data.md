@@ -18,15 +18,23 @@
 
 ## Candidates for the catalogue
 - **ClinVar `variant_summary` plus GenCC** (chosen). NCBI places no
-  restriction on use (wording unverified, host unreachable); GenCC is CC0.
+  restrictions on the use or distribution of the data, asks for
+  acknowledgment, and notes that submitters may hold rights (wording quoted in
+  `data/SOURCES.md`, read 2026-12-13); GenCC is CC0.
 - **Hand-written variants.** Rejected: invites invented HGVS strings.
 - **Sequenced individuals' genomes** (for example 1000 Genomes). Forbidden by
   the project rules.
 
 ## Evidence
 - ClinVar documentation and AWS Open Data registry entry, read through search
-  on 2026-12-13. The column list of `variant_summary` could not be verified
-  and is read from the file header at download time.
+  on 2026-12-13. The NCBI policy wording and the column list of
+  `variant_summary` were verified from the downloaded file and policy page in
+  issue #11 (`data/SOURCES.md`).
+- OMIM: ClinVar's phenotype fields contain OMIM identifiers and OMIM-style
+  titles. Decision of the fellow, 2026-12-13: the catalogue keeps ClinVar's
+  fields verbatim with an OMIM notice in `NOTICE` and `data/SOURCES.md`; the
+  generator takes condition identifiers and names from the MONDO and GenCC
+  per-condition table, so no OMIM-derived text reaches synthetic records.
 - GenCC terms (CC0 1.0).
 
 ## Ethics note
