@@ -15,8 +15,10 @@ Subclass :class:`RetrieverSuite` in a test module and provide one fixture,
 
 ``build`` makes a retriever whose data is exactly the corpus it is given.
 The suite calls it with the corpus, with the corpus without Tier 2, with
-only the requested EHR, and, for the modes that read the index, with
-``index_version=None``, which stands for an index that was never ingested.
+the records of some of its EHRs only, and, for the modes that read the
+index, with ``index_version=None``, which stands for an index that was never
+ingested. The corpus must hold at least three EHRs, so that a scope of
+several EHRs still leaves one out.
 A retriever over the index gets its data by upserting the corpus into a
 store; ``flat_aql`` loads equivalent compositions into EHRbase, is
 configured with the corpus's ``index_version.as_of`` as its assignment
@@ -73,6 +75,7 @@ SCOPES_WITHOUT_TIER2: tuple[frozenset[Tier], ...] = (
     frozenset({0, 1}),
 )
 K_VALUES = (1, 2, 10)
+REFERENCE_INSTANT = datetime.fromisoformat("2026-11-15T12:00:00+00:00")
 
 
 @dataclass(frozen=True)
@@ -239,14 +242,24 @@ def with_changes(req: RetrievalRequest, **changes: Any) -> RetrievalRequest:
     return RetrievalRequest.model_validate(req.model_dump() | changes)
 
 
-def request_variants(case: RetrieverCase) -> Iterator[RetrievalRequest]:
-    """Both example requests, with primacy, and in the tiered mode under each tiered ablation."""
-    for base in (case.request, case.filtered):
-        yield base
-        yield with_changes(base, time={"recency": 1.0, "primacy": 1.0, "half_life_days": 30.0})
+def request_variants(case: RetrieverCase) -> Iterator[tuple[str, RetrievalRequest]]:
+    """Both example requests, each as it is and with one field of the request changed.
+
+    The changes: primacy, a reference instant, another half-life, no
+    recency and, in the tiered mode, each tiered ablation. Each comes with
+    a label for the messages.
+    """
+    for name, base in (("request", case.request), ("filtered", case.filtered)):
+        time = base.time.model_dump()
+        yield name, base
+        yield f"{name} +primacy", with_changes(base, time=time | {"primacy": 1.0})
+        yield f"{name} +as_of", with_changes(base, as_of=REFERENCE_INSTANT)
+        yield f"{name} +half-life", with_changes(base, time=time | {"half_life_days": 7.0})
+        yield f"{name} +recency 0", with_changes(base, time=time | {"recency": 0.0})
         if case.mode == "tiered":
             for ablation in ("no_links", "no_time"):
-                yield with_changes(base, ablations=base.ablations | {ablation})
+                changed = with_changes(base, ablations=base.ablations | {ablation})
+                yield f"{name} +{ablation}", changed
 
 
 # --- the checks ----------------------------------------------------------------
@@ -275,7 +288,7 @@ async def check_result_answers_the_request(case: RetrieverCase) -> None:
     model cannot check against the request's EHR.
     """
     retriever = await case.build(case.corpus)
-    instant = datetime.fromisoformat("2026-11-15T12:00:00+00:00")
+    instant = REFERENCE_INSTANT
     ablations = {"no_tier2"} | ({"no_links"} if case.mode == "tiered" else set())
     requests = [
         case.request,
@@ -412,25 +425,35 @@ def _without_version(ctx: LayeredContext) -> dict[str, Any]:
 async def check_withheld_tier2_reveals_nothing(case: RetrieverCase) -> None:
     """Without the Tier 2 scope the result is the same as if Tier 2 were empty.
 
-    Every scope without Tier 2, every ``max_tier``, with and without
-    ``no_tier2``, three values of ``k_per_tier``, both requests, a primacy
-    variant and, in the tiered mode, ``no_links`` and ``no_time``. So no
-    item, count, score, order, budget or edge depends on Tier 2 (project
-    rule 6, invariant I4), ``index_version`` aside. Tier 2 is named as
-    withheld, never as not requested or searched.
+    Every scope without Tier 2, with every EHR or the requested one alone,
+    every ``max_tier``, with and without ``no_tier2``, three values of
+    ``k_per_tier``, and every variant of both requests. So no item, count,
+    score, order, budget or edge depends on Tier 2 (project rule 6,
+    invariant I4), ``index_version`` aside. Tier 2 is named as withheld,
+    never as not requested or searched. With the requested EHR alone, the
+    comparison is with the data of that EHR without Tier 2, so that it
+    covers both rules at once.
     """
     retriever = await case.build(case.corpus)
-    blind = await case.build(case.corpus.without_tier2())
     full = await answer(retriever, case.request, full_scope(case))
     assert full.tier2, "the example gives no Tier 2 item; this check would prove nothing"
-    ehrs = case.corpus.ehr_ids()
-    for tiers, base in itertools.product(SCOPES_WITHOUT_TIER2, list(request_variants(case))):
+    alone = frozenset({case.request.ehr_id})
+    ehr_scopes = [
+        ("all", case.corpus.ehr_ids(), await case.build(case.corpus.without_tier2())),
+        ("requested only", alone, await case.build(case.corpus.without_tier2().only_ehrs(alone))),
+    ]
+    variants = list(request_variants(case))
+    grid = itertools.product(ehr_scopes, SCOPES_WITHOUT_TIER2, variants)
+    for (ehr_label, ehrs, blind), tiers, (label, base) in grid:
         scope = Scope(tiers=tiers, ehr_ids=ehrs)
         for max_tier, no_tier2, k in itertools.product((0, 1, 2), (False, True), K_VALUES):
             ablations = base.ablations | ({"no_tier2"} if no_tier2 else set())
             req = with_changes(base, max_tier=max_tier, ablations=ablations, k_per_tier=k)
             ctx = await answer(retriever, req, scope)
-            where = f"scope {sorted(tiers)}, max_tier {max_tier}, {sorted(ablations)}, k {k}"
+            where = (
+                f"{label}, EHRs {ehr_label}, scope {sorted(tiers)}, max_tier {max_tier}, "
+                f"{sorted(ablations)}, k {k}"
+            )
             assert 2 in ctx.withheld_tiers, f"{where}: withheld_tiers is {ctx.withheld_tiers}"
             # The model already refuses both of these; kept as a guard of the check itself.
             for item in ctx.ranked():
@@ -438,30 +461,42 @@ async def check_withheld_tier2_reveals_nothing(case: RetrieverCase) -> None:
                 for edge in item.reached_by:
                     assert edge.edge_type not in HEREDITARY_EDGE_TYPES, f"{where}: {edge}"
             empty = await answer(blind, req, scope)
+            also = " or another EHR's" if ehrs == alone else ""
             assert _without_version(ctx) == _without_version(empty), (
-                f"{where}: the result without the Tier 2 scope depends on Tier 2 data"
+                f"{where}: the result without the Tier 2 scope depends on Tier 2 data{also}"
             )
 
 
 async def check_other_ehrs_reveal_nothing(case: RetrieverCase) -> None:
-    """With the requested EHR alone in scope, the result is as if no other EHR existed.
+    """The result is as if the EHRs outside the scope did not exist.
 
-    No edge is followed through, and nothing depends on, a record of an EHR
-    outside the scope (ADR-0022), ``index_version`` aside.
+    For every scope that holds the requested EHR and leaves another out,
+    of one EHR or several, with and without Tier 2, three values of
+    ``k_per_tier`` and every variant of both requests: no edge is followed
+    through, and nothing depends on, a record of an EHR outside the scope
+    (ADR-0022), ``index_version`` aside.
     """
     retriever = await case.build(case.corpus)
-    alone = frozenset({case.request.ehr_id})
-    assert case.corpus.ehr_ids() - alone, "the corpus has one EHR; this check would prove nothing"
-    blind = await case.build(case.corpus.only_ehrs(alone))
-    for tiers in (ALL_TIERS, frozenset({0, 1})):
-        for base in request_variants(case):
-            for k in K_VALUES:
+    every = case.corpus.ehr_ids()
+    others = sorted(every - {case.request.ehr_id})
+    assert others, "the corpus has one EHR; this check would prove nothing"
+    assert len(others) > 1, "the corpus has two EHRs; a scope of several is never tried"
+    variants = list(request_variants(case))
+    for size in range(len(others)):
+        for chosen in itertools.combinations(others, size):
+            ehrs = frozenset({case.request.ehr_id, *chosen})
+            blind = await case.build(case.corpus.only_ehrs(ehrs))
+            where_ehrs = f"EHRs {len(ehrs)} of {len(every)}"
+            for tiers, (label, base), k in itertools.product(
+                (ALL_TIERS, frozenset({0, 1})), variants, K_VALUES
+            ):
                 req = with_changes(base, k_per_tier=k)
-                scope = Scope(tiers=tiers, ehr_ids=alone)
+                scope = Scope(tiers=tiers, ehr_ids=ehrs)
                 ctx = await answer(retriever, req, scope)
                 empty = await answer(blind, req, scope)
                 assert _without_version(ctx) == _without_version(empty), (
-                    f"scope {sorted(tiers)}, k {k}: the result depends on another EHR's data"
+                    f"{label}, {where_ehrs}, scope {sorted(tiers)}, k {k}: "
+                    "the result depends on another EHR's data"
                 )
 
 
@@ -490,13 +525,15 @@ async def check_other_modes_are_refused(case: RetrieverCase) -> None:
 async def check_unready_index_is_refused(case: RetrieverCase) -> None:
     """Over an index that was never ingested, a mode that reads it raises ``IndexNotReadyError``.
 
-    ``flat_aql`` reads no index and is exempt.
+    Under every scope of :func:`varied_scopes`. ``flat_aql`` reads no index
+    and is exempt.
     """
     if case.mode == "flat_aql":
         return
     retriever = await case.build(case.corpus.never_ingested())
-    with pytest.raises(IndexNotReadyError):
-        await retriever.retrieve(case.request, full_scope(case))
+    for scope in varied_scopes(case):
+        with pytest.raises(IndexNotReadyError):
+            await retriever.retrieve(case.request, scope)
 
 
 # --- the suite -----------------------------------------------------------------

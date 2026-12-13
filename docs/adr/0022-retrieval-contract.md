@@ -49,8 +49,10 @@ another EHR (a relative, ADR-0012), but only to one in `scope.ehr_ids`;
 entry items always belong to the requested EHR. An edge whose other end is
 in an EHR outside the scope is never followed and never shown: the result
 over all the data must equal the result over the data of the scope's EHRs
-alone, which the suite checks, so no score, order or count may depend on
-another EHR either.
+alone, so no score, order or count may depend on another EHR either. The
+suite checks this for every scope that holds the requested EHR and leaves
+at least one EHR out, of one EHR or of several; its corpus has three EHRs
+for that.
 
 ### Three tier statuses, decided by one function
 Every tier is named in exactly one of `searched_tiers`, `withheld_tiers` and
@@ -82,10 +84,12 @@ would leak), nor may the budget of `k_per_tier` for Tiers 0 and 1 be spent
 on Tier 2 records. The model cannot see the data, so the conformance suite
 checks this by comparing a retriever's result with that of the same
 retriever over the data without Tier 2, for every scope without Tier 2,
-every `max_tier`, with and without `no_tier2`, several `k_per_tier`, a
-primacy variant, and `no_links` and `no_time` for the tiered mode; its
-corpus holds a Tier 1 record reachable only through a Tier 2 record, which
-must not appear. `index_version` is excepted from the comparison: it is
+with every EHR and with the requested EHR alone (then over that EHR's data
+without Tier 2), every `max_tier`, with and without `no_tier2`, several
+`k_per_tier`, and both requests as they are and with primacy, a reference
+instant, another half-life, no recency and, for the tiered mode, `no_links`
+or `no_time`; its corpus holds a Tier 1 record reachable only through a
+Tier 2 record, which must not appear. `index_version` is excepted from the comparison: it is
 global metadata of the index (the rule file, the model, the watermark), the
 same for every caller, and says nothing about one patient's Tier 2.
 
@@ -253,11 +257,14 @@ positive. Instants must carry a UTC offset.
 
 ### The conformance suite
 `tests/support/retriever_suite.py` holds `RetrieverSuite`, subclassed with
-one fixture, `case`: a `RetrieverCase` with the retriever, the same
-retriever over the data without Tier 2, the `RetrievalCorpus` its data holds
-(records, assignments, texts, edges, index version) and two requests. The
-standard corpus and the two fakes are in `tests/support/fake_retriever.py`.
-One `check_*` coroutine per obligation:
+one fixture, `case`: a `RetrieverCase` with `build`, a coroutine that makes
+the retriever under test over a given `RetrievalCorpus` (records,
+assignments, texts, edges, index version), the corpus, and two requests.
+The suite builds the retriever over the corpus and over parts of it: without
+Tier 2, with some EHRs only, and as an index never ingested. The standard
+corpus, of fifteen records in three EHRs, and the three fakes (tiered, flat
+vector, flat AQL) are in `tests/support/fake_retriever.py`. One `check_*`
+coroutine per obligation:
 
 - the members and the mode;
 - the example is not vacuous (items in every tier under the full scope);
@@ -273,10 +280,12 @@ One `check_*` coroutine per obligation:
 - determinism over repeated calls;
 - the result without the Tier 2 scope equals the result over the data
   without Tier 2, over the grid above, `index_version` aside;
-- the result equals the result over the data of the requested EHR alone,
-  when the scope holds that EHR only;
+- the result equals the result over the data of the scope's EHRs alone,
+  for every scope that holds the requested EHR and leaves another out, with
+  and without Tier 2, every `k_per_tier` and every request variant;
 - `EhrAccessError` for an EHR outside the scope, `ValueError` for another
-  mode, `IndexNotReadyError` over an index never ingested.
+  mode, `IndexNotReadyError` over an index never ingested, under several
+  scopes.
 
 Every result is validated again before any check reads it.
 
@@ -286,8 +295,11 @@ it, each pinned to the reason it fails: from an item without provenance
 in a result without the scope, a withheld tier reported as not requested,
 random tie-breaking, scores that count Tier 2 records or other EHRs, Tier 2
 records that take the budget of Tier 1, leaks only under a Tier 0 scope, a
-low `max_tier`, `no_links` or primacy, and changed text, codes, quantities,
-times, rules, bands and echoes. A test requires a broken retriever for every
+low `max_tier`, `no_links`, primacy, a reference instant, another
+half-life, no recency or a scope of the requested EHR alone, edges followed
+into an EHR outside a scope of several, an unready index refused under one
+scope only, and changed text, codes, quantities, times, rules, bands and
+echoes. A test requires a broken retriever for every
 check.
 
 What the suite cannot check, and the mode issues test themselves:

@@ -171,8 +171,10 @@ Keep a Changelog; the project has not made a release yet.
   conformance suite `tests/support/retriever_suite.py`, run against a
   tiered, a flat vector and a flat AQL fake, checks every retriever of
   issues 35 to 37: among others that a result without the Tier 2 scope, or
-  limited to one EHR, does not depend on the data it may not see, over every
-  scope, `max_tier`, `k_per_tier` and ablation.
+  without some EHRs, does not depend on the data it may not see, over every
+  such scope (the requested EHR alone included), `max_tier`, `k_per_tier`,
+  ablation and change of the time weighting or reference instant, on a
+  corpus of three EHRs.
   Decisions are in ADR-0022; SPEC section 7 updated (#32).
 - Link sources for composition context, FOLDER and ITEM_TAG in
   `ehr_strata.links`: `SameCompositionSource` links entries of one
