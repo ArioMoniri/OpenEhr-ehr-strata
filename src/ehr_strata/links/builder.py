@@ -88,7 +88,9 @@ function of the EHR's records and the configuration only, so incremental
 cycles and a rebuild agree; it never lets a Tier 2 record add or remove an
 edge with no end in Tier 2 (project rule 6). The groups held back are
 counted per source in :attr:`LinkReport.limited` and logged at WARNING with
-counts only.
+counts only. These counts, like ``rows`` and ``largest``, depend on Tier 2
+records and are for operators holding the Tier 2 scope, as the worker does;
+they must not be shown to a caller without it.
 
 Cost per cycle: one read of every Tier 2 record of the index and of every
 stored ``patient_to_relative`` row, whatever changed (global); then, per EHR
@@ -111,8 +113,12 @@ or edges a group under the bound again has not been given yet), never
 wider: and since the watermark is written after the edges, the next cycle
 reads the same window, hands over the same EHRs and writes their edges. A
 composition that is no longer live is not in any later window, so the
-worker removes it after the edges: a crash before that leaves it in the
-index, where the next cycle finds it again.
+worker removes it after the hook, whether the hook returned or raised: a
+process killed before that leaves it in the index, where the next cycle
+finds it again. If the update raised, the composition is gone and no window
+hands its EHR over, so the builder keeps the EHRs of the failed update and
+recomputes them in its next one; until then (or, after a restart, until a
+rebuild or the EHR's next change) its edges can be missing, never wider.
 
 Checks
 ------

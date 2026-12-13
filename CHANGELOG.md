@@ -336,8 +336,11 @@ Keep a Changelog; the project has not made a release yet.
   skipped in linear work, counted, and logged at WARNING with counts only. An
   edge that breaks the source contract raises `LinkSourceError` and fails the
   cycle with the watermark held; blank evidence, and a hereditary edge whose
-  Tier 2 end is also in another tier, are refused and counted. With an edge hook the worker removes
-  deleted compositions after the edges. The asyncpg store gains `iter_edges`,
+  Tier 2 end is also in another tier, are refused and counted. With an edge
+  hook the worker removes deleted compositions after the edges, also when
+  the hook raises; the builder recomputes the EHRs of a failed update in its
+  next one. The link report's counts depend on Tier 2 and are for the Tier 2
+  scope only. The asyncpg store gains `iter_edges`,
   with its arguments checked before the pool (scope first); golden edge tests
   on synthetic patients, and an integration test pinning that EHRbase 2.40.0
   refuses `CONTAINS FOLDER`. Recorded in amendments to ADR-0008, ADR-0017

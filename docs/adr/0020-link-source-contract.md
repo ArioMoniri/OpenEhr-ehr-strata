@@ -378,12 +378,13 @@ withdrawn relative link reaches the index in the next cycle.
 **Deletions come after the edges.** Removing a record can now create edges:
 a group that falls back within the bound (below) gives its edges again. So
 when the worker has an edge hook it removes compositions that are no longer
-live only after the hook has run, and hands their object IDs to the builder,
-which leaves their records out. A cycle that stops in between keeps them in
-the index; since a deleted composition is in no later change window, this is
-the only way the next cycle still hands over its EHR. (Found by the
-property test: with deletions first, a crash between them and the edge write
-left the regained edges missing for good.)
+live after the hook has run, and hands their object IDs to the builder,
+which leaves their records out. The removal runs whether the hook returned
+or raised (ADR-0008 amendment for #31): a deletion never waits for the
+edges. Since a deleted composition is in no later change window, the builder
+keeps the EHRs of an update that raised and recomputes them in its next
+update. (Found by the property test: with deletions first, a crash between
+them and the edge write left the regained edges missing for good.)
 
 **The bound on group size.** `same_composition`, `same_folder`,
 `shared_code` and `item_tag` link every pair of a group (same composition,
@@ -408,6 +409,15 @@ are counted per source (`LinkReport.limited`) and logged at WARNING with
 counts only, never an ID, a code or a folder name. The sources take the
 bound as a keyword argument and report it through a `limited()` method; the
 `LinkSource` protocol is unchanged.
+
+**Counts are for the Tier 2 scope.** `LinkReport.limited`, `rows`,
+`largest`, `edges_by_source` and `refused`, and the counts in the builder's
+WARNING lines (groups held back, rows over `edge_warning`, refused edges),
+are computed over every record, Tier 2 included: a Tier 2 record changes
+whether a group is held back and how many rows an EHR has. They therefore
+disclose something about Tier 2 and are for operators holding the Tier 2
+scope. The worker runs with it (a `strata_writer` login); these figures and
+its logs must not be shown to a caller without that scope.
 
 **Cost.** Per cycle, whatever changed: one read of every Tier 2 record of
 the whole index and of every stored `patient_to_relative` row. This is

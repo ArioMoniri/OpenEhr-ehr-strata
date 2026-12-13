@@ -307,15 +307,35 @@ link builder (ADR-0020 amendment for #31). Settled here:
   version also handed over every EHR the cycle read; every composition read
   is in the window or was read for a version other than the stored one, which
   is then written or withdrawn, so that set added nothing and was dropped.)
-- **Deletions after the edges.** With a hook, compositions that are no
-  longer live are removed from the index after the hook has run, not before;
-  the hook leaves their records out. Removing a record can create edges (a
-  group back within the link builder's bound, ADR-0020 amendment for #31),
-  and a deleted composition is in no later change window: removed first, a
-  crash before the edge write would leave its EHR's regained edges missing
-  for good. Removed last, a crash leaves the composition in the index, and
-  the next cycle finds it, hands its EHR over and removes it. Without a hook
-  the order is unchanged.
+- **Deletions after the edges, whatever the hook does.** With a hook,
+  compositions that are no longer live are removed from the index after the
+  hook has run, in a `finally`: whether the hook returned or raised. The hook
+  leaves their records out. After the hook, because removing a record can
+  create edges (a group back within the link builder's bound, ADR-0020
+  amendment for #31) and a deleted composition is in no later change window,
+  so the hook must see its EHR before it goes. Whatever the hook does,
+  because a deletion narrows the index and must not wait for the edges: a
+  hook that keeps failing (a source bug, an ITEM_TAG read that fails, Tier 2
+  refused) would otherwise keep a deleted record searchable indefinitely
+  while new records are still written. What each failure leaves:
+  - *The hook raises.* The removals are made, the hook's error is raised
+    (if a removal fails as well, the removal's error is raised with the
+    hook's as its context; neither is dropped), and the watermark is not
+    written. The deleted EHR's edges are at worst missing (the edges a group
+    regains), never wider, until the EHR is handed over again or rebuilt.
+    The link builder keeps the EHRs of an update that raised and recomputes
+    them in its next update, so in a running worker the next cycle repairs
+    them; after a restart, a rebuild or the EHR's next change does.
+  - *The process is killed between the hook and the removals.* The
+    composition is still in the index, with the edges of the hook's
+    run, if it completed, or the earlier ones. The next cycle finds it as
+    indexed but not live, hands its EHR over and removes it.
+
+  Without a hook the order is unchanged. Tested in
+  `tests/unit/ingest/test_worker.py` (a hook raising on every cycle; a
+  removal failing after the hook) and `tests/unit/links/test_builder.py` (a
+  deletion alone hands its EHR over; a failed edge write after it is
+  repaired by the next cycle).
 - **The guarantee across a crash (rule 1 and rule 6).** An edge row of
   tiers (a, b) exists only while its source record is stored in tier a and
   its destination in tier b: the store's trigger removes the rows of a record
