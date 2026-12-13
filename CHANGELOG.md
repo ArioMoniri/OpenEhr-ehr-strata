@@ -16,6 +16,10 @@ Keep a Changelog; the project has not made a release yet.
   a README (#1).
 - `scripts/check_skips.py`, run by `make lint`: fails on a `skip`, `skipif` or
   `xfail` whose reason does not name an issue (#1).
+- GitHub Actions workflow running lint, type check, unit tests on Python 3.12
+  to 3.14 and the licence check on every pull request and push to `main`;
+  `scripts/check_licences.py` and `config/licence_allowlist.toml` behind
+  `make licences`, enforcing ADR-0010 on the installed dependencies (#2).
 - Contracts of SPEC section 7 for records and tiers in `ehr_strata.contracts`:
   `Provenance`, `Coded`, `Quantity`, `RmLink`, `CanonicalRecord`, `OverrideRef`
   and `TierAssignment`, plus the JSON Schema of the tier rule file

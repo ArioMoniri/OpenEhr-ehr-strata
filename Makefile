@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test format
+.PHONY: help setup lint typecheck test licences format
 
 # Tests that need the running compose stack are excluded from `make test`.
 UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
@@ -20,6 +20,9 @@ typecheck: ## Type-check the package in strict mode
 
 test: ## Run unit, contract and property tests (no services)
 	uv run --frozen pytest -m "$(UNIT_MARKERS)" --cov --cov-report=term-missing
+
+licences: ## Check dependency licences against ADR-0010
+	uv run --frozen python scripts/check_licences.py
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .
