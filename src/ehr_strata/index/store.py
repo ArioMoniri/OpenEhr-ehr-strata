@@ -35,6 +35,18 @@ SQL text is fixed. The only things ever placed into it are the names of the
 three tier schemas, the pgvector type recorded in ``meta`` (``vector`` or
 ``halfvec``) and fragments chosen from constants; every value is a bound
 parameter. A vector is passed in pgvector's text form and cast on the server.
+
+Input is checked before any SQL is built or any connection is used (issue
+94, ADR-0017). A tier is one of the ``int`` values 0, 1 and 2 and nothing
+else: ``-1``, ``3``, ``True``, ``1.0`` or ``"1"`` is a ``ValueError``,
+whatever the scope and whatever is stored, so a tier can never pick a schema
+by Python's negative indexing. A store without the Tier 2 scope then raises
+``TierAccessError`` for Tier 2 before it looks at anything else in the
+request. A string the store sends to be compared (every field
+``ehr_strata.retrieval.filters.compared_fields`` lists, the record IDs
+``neighbours`` and ``get_record`` look up and the edge types ``neighbours``
+follows) that holds NUL or does not encode as UTF-8 is a ``ValueError``:
+PostgreSQL text holds neither, so no stored value can match it.
 """
 
 from __future__ import annotations
@@ -71,6 +83,7 @@ from ehr_strata.contracts import (
 )
 from ehr_strata.contracts.records import ensure_aware
 from ehr_strata.index.migrations import TIER_SCHEMAS, IndexMeta, MigrationError, read_meta
+from ehr_strata.retrieval.filters import check_filters
 
 TIERS: Final[tuple[Tier, ...]] = (0, 1, 2)
 
@@ -141,6 +154,28 @@ class StoredRecord:
     def tiers(self) -> frozenset[Tier]:
         """The tiers the record is in, as far as the store may see."""
         return frozenset(self.hits)
+
+
+def _check_tier(tier: object) -> None:
+    """Refuse anything but the ``int`` values of the fixed tier set.
+
+    ``bool`` is a subclass of ``int`` and ``1.0 == 1``, so a membership test
+    alone would let ``True`` and ``1.0`` through; the type is compared exactly.
+    """
+    if type(tier) is not int or tier not in TIERS:
+        raise ValueError(f"tier must be one of the ints 0, 1 and 2, not {tier!r}")
+
+
+def _check_storable(what: str, value: object) -> None:
+    """Refuse a string PostgreSQL text cannot hold: one with NUL or a lone surrogate."""
+    if not isinstance(value, str):
+        return
+    if "\x00" in value:
+        raise ValueError(f"{what} contains NUL, which PostgreSQL text cannot hold")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} cannot be encoded as UTF-8 (it holds a lone surrogate)") from None
 
 
 def _vector_from_text(text: str) -> tuple[float, ...]:
@@ -303,6 +338,8 @@ class PostgresIndexStore:
     # --- helpers -----------------------------------------------------------------
 
     def _check_scope(self, tier: Tier) -> None:
+        """Refuse a tier outside the set, then Tier 2 without the scope."""
+        _check_tier(tier)
         if tier == 2 and not self._tier2:
             raise TierAccessError("this store's database role may not read Tier 2")
 
@@ -592,9 +629,17 @@ class PostgresIndexStore:
         a literal: the HNSW index of Tier 0 is partial on exactly that
         condition, and the planner can match it only against a literal.
 
+        It does not check the Tier 2 scope, because it reads nothing; it
+        checks everything else :meth:`search` checks.
+
         Raises:
+            ValueError: if ``tier`` is not one of 0, 1 and 2, or a compared
+                string of ``q.filters`` holds NUL or a lone surrogate
+                (``ehr_strata.retrieval.filters.FilterValueError``).
             IndexDimensionError: if ``q.vector`` has another dimension than the index.
         """
+        _check_tier(tier)
+        check_filters(q.filters)
         schema = TIER_SCHEMAS[tier]
         args: list[Any] = []
 
@@ -641,6 +686,8 @@ class PostgresIndexStore:
         """Return at most ``q.k`` records of one tier; see ``IndexStore.search``.
 
         Raises:
+            ValueError: if ``tier`` is not one of 0, 1 and 2, or a compared
+                string of ``q.filters`` holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``tier``.
             IndexDimensionError: if ``q.vector`` has another dimension than the index.
         """
@@ -667,9 +714,15 @@ class PostgresIndexStore:
         edge with an end in Tier 2.
 
         Raises:
+            ValueError: if ``to_tier`` is not one of 0, 1 and 2, or a record
+                ID or edge type holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``to_tier``.
         """
         self._check_scope(to_tier)
+        for record_id in record_ids:
+            _check_storable("record_ids: a record ID", record_id)
+        for edge_type in edge_types or ():
+            _check_storable("edge_types: an edge type", edge_type)
         if edge_types is not None and not edge_types:
             return []
         args: list[Any] = [list(record_ids), to_tier]
@@ -852,7 +905,11 @@ class PostgresIndexStore:
         A store without the Tier 2 scope does not look in Tier 2: a record that
         is only there is ``None``, and one that is also there lists only its
         other tiers.
+
+        Raises:
+            ValueError: if ``record_id`` holds NUL or a lone surrogate.
         """
+        _check_storable("record_id", record_id)
         async with (
             self._acquire("get_record", TierAccessError) as connection,
             connection.transaction(isolation="repeatable_read", readonly=True),
@@ -873,8 +930,9 @@ class PostgresIndexStore:
         before or after the change.
 
         Raises:
+            ValueError: if ``tier`` is neither ``None`` nor one of 0, 1 and 2,
+                or ``batch_size`` is below 1.
             TierAccessError: if ``tier`` is 2 and the store may not read it.
-            ValueError: if ``batch_size`` is below 1.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")

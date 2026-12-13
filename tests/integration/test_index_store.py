@@ -1110,3 +1110,6 @@ async def test_every_role_refuses_an_unstorable_string_before_the_database(
                 await store.neighbours([with_tier2["chronic"], bad], tier, None)  # type: ignore[arg-type]
     with pytest.raises(TierAccessError):
         await reader.search(2, by_filter(unstorable))
+    for store in (writer, reader, reader_t2):
+        with pytest.raises(ValueError, match="record_id"):
+            await store.get_record(with_tier2["chronic"] + bad)

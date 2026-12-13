@@ -124,3 +124,10 @@ async def test_an_unstorable_string_is_refused_before_the_database(bad: str) -> 
                 await s.neighbours(["r", "r" + bad], tier, None)  # type: ignore[arg-type]
             with pytest.raises(ValueError, match="edge_types"):
                 await s.neighbours(["r"], tier, ["x" + bad])  # type: ignore[arg-type,list-item]
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+async def test_get_record_refuses_an_unstorable_record_id(bad: str) -> None:
+    for scope in (True, False):
+        with pytest.raises(ValueError, match="record_id"):
+            await store(scope).get_record("r" + bad)

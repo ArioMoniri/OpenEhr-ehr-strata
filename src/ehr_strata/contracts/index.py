@@ -323,6 +323,14 @@ class IndexStore(Protocol):
     A store is bound to credentials. One opened without the Tier 2 scope
     raises ``TierAccessError`` whenever Tier 2 is named; it never answers
     with an empty list instead.
+
+    A tier is one of the ints 0, 1 and 2. Anything else (``-1``, ``3``,
+    ``True``, ``1.0``, ``"1"``, ``None``) raises ``ValueError`` before anything
+    is read, whatever the scope. Tier 2 without the scope is checked next, so
+    nothing else in a request changes that answer. A string the store would
+    compare (a field of a filter, a record ID or edge type of ``neighbours``)
+    that holds NUL or a lone surrogate raises ``ValueError``: no stored value
+    can hold it (ADR-0017, amendment for issue 94).
     """
 
     async def upsert(
@@ -385,6 +393,8 @@ class IndexStore(Protocol):
         """Return at most ``q.k`` records of one tier, ordered as ``TierQuery`` says.
 
         Raises:
+            ValueError: if ``tier`` is not one of 0, 1 and 2, or a compared
+                string of ``q.filters`` holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``tier``.
             IndexDimensionError: if ``q.vector`` has another dimension than the index.
         """
@@ -405,6 +415,8 @@ class IndexStore(Protocol):
         is.
 
         Raises:
+            ValueError: if ``to_tier`` is not one of 0, 1 and 2, or a record
+                ID or edge type holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``to_tier``.
         """
         ...
