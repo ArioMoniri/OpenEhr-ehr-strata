@@ -19,7 +19,8 @@
 ## Candidates for the catalogue
 - **ClinVar `variant_summary` plus GenCC** (chosen). NCBI places no
   restrictions on the use or distribution of the data, asks for
-  acknowledgment, and notes that submitters may hold rights (wording quoted in
+  acknowledgment, and notes that submitters may hold rights (NCBI's general
+  data-usage policy; the ClinVar-specific page could not be read; wording quoted in
   `data/SOURCES.md`, read 2026-12-13); GenCC is CC0.
 - **Hand-written variants.** Rejected: invites invented HGVS strings.
 - **Sequenced individuals' genomes** (for example 1000 Genomes). Forbidden by
@@ -27,14 +28,16 @@
 
 ## Evidence
 - ClinVar documentation and AWS Open Data registry entry, read through search
-  on 2026-12-13. The NCBI policy wording and the column list of
-  `variant_summary` were verified from the downloaded file and policy page in
-  issue #11 (`data/SOURCES.md`).
+  on 2026-12-13. NCBI's general data-usage policy wording and the column list
+  of `variant_summary` were verified from the downloaded file and policy page in
+  issue #11 (`data/SOURCES.md`). The ClinVar-specific maintenance and use page
+  could not be read (it is served behind a browser check).
 - OMIM: ClinVar's phenotype fields contain OMIM identifiers and OMIM-style
   titles. Decision of the fellow, 2026-12-13: the catalogue keeps ClinVar's
   fields verbatim with an OMIM notice in `NOTICE` and `data/SOURCES.md`; the
-  generator takes condition identifiers and names from the MONDO and GenCC
-  per-condition table, so no OMIM-derived text reaches synthetic records.
+  generator must take condition identifiers and names from the MONDO and
+  GenCC per-condition table, not from ClinVar's phenotype fields; GenCC
+  states that its download does not include OMIM data.
 - GenCC terms (CC0 1.0).
 
 ## Ethics note

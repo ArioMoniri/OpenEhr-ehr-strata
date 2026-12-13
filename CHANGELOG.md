@@ -43,4 +43,5 @@ Keep a Changelog; the project has not made a release yet.
   `make test`) (#11).
 - Licence decisions recorded: pathspec approved as a development-only
   MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
-  notice, and the NCBI terms verified (ADR-0012) (#67).
+  notice, and NCBI's general data-usage policy verified; the ClinVar-specific
+  page could not be read (ADR-0012) (#67).
