@@ -132,8 +132,8 @@ def test_every_record_of_the_fixture_resolves_to_its_own_entry() -> None:
     found = records(composition)
     section = composition["content"][0]
     assert [r.provenance.entry_path for r in found][:2] == [
-        f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'Blood pressure']#1",
-        f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'Blood pressure']#2",
+        f"/content[{SECTION}]/items[{BP},'Blood pressure']#1",
+        f"/content[{SECTION}]/items[{BP},'Blood pressure']#2",
     ]
     assert resolve_entry(composition, found[0].provenance.entry_path) is section["items"][0]
     assert resolve_entry(composition, found[1].provenance.entry_path) is section["items"][1]
@@ -159,7 +159,7 @@ def test_ordinals_on_ancestors_follow_document_order() -> None:
 
 def test_a_shared_path_without_its_ordinal_is_ambiguous() -> None:
     composition = load("encounter.json")
-    path = f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'Blood pressure']"
+    path = f"/content[{SECTION}]/items[{BP},'Blood pressure']"
     with pytest.raises(AmbiguousEntryPathError):
         resolve_entry(composition, path)
 
@@ -167,7 +167,7 @@ def test_a_shared_path_without_its_ordinal_is_ambiguous() -> None:
 @pytest.mark.parametrize("ordinal", [3, 4, 99])
 def test_an_ordinal_beyond_the_matches_selects_nothing(ordinal: int) -> None:
     composition = load("encounter.json")
-    path = f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'Blood pressure']#{ordinal}"
+    path = f"/content[{SECTION}]/items[{BP},'Blood pressure']#{ordinal}"
     with pytest.raises(EntryNotFoundError):
         resolve_entry(composition, path)
 
@@ -195,7 +195,7 @@ def test_a_path_in_another_form_than_the_flattener_writes_selects_nothing() -> N
 
 def test_a_name_that_differs_selects_nothing() -> None:
     composition = load("encounter.json")
-    path = f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'blood pressure']#1"
+    path = f"/content[{SECTION}]/items[{BP},'blood pressure']#1"
     with pytest.raises(EntryNotFoundError):
         resolve_entry(composition, path)
 
@@ -205,7 +205,7 @@ def test_a_reordered_version_resolves_by_position() -> None:
     composition = load("encounter.json")
     readings = composition["content"][0]["items"]
     readings[0], readings[1] = readings[1], readings[0]
-    path = f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP},'Blood pressure']#1"
+    path = f"/content[{SECTION}]/items[{BP},'Blood pressure']#1"
     assert resolve_entry(composition, path) is readings[0]
 
 
@@ -213,7 +213,7 @@ def test_unnamed_repeated_siblings_are_not_resolved() -> None:
     composition = load("encounter.json")
     for reading in composition["content"][0]["items"][:2]:
         del reading["name"]
-    path = f"/content[{SECTION},'SYNTHETIC vital signs']/items[{BP}]"
+    path = f"/content[{SECTION}]/items[{BP}]"
     with pytest.raises(EntryNotFoundError):
         resolve_entry(composition, path)
     with pytest.raises(EntryNotFoundError):
