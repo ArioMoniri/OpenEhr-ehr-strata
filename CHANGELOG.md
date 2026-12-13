@@ -271,8 +271,11 @@ Keep a Changelog; the project has not made a release yet.
   processed completely; one the flattener reads only in part is stored as far
   as it can be read. Before any write behind the watermark, the watermark is
   first moved back in `meta`, so a crash never leaves a composition withdrawn
-  and outside the next window. The ADR-0008 amendment records the design and
-  what only a rebuild brings back (#23).
+  and outside the next window. Within a composition, writes that narrow a
+  record's tiers come first (or the composition is withdrawn first when there
+  are several), so a crash never leaves an old copy in a tier the new version
+  excludes. The ADR-0008 amendment records the design and what only a rebuild
+  brings back (#23).
 - `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target, absolute
   or relative and with its path percent-decoded once, resolves to a given
   entry of the same EHR) and `SharedCodeSource` (`shared_code`

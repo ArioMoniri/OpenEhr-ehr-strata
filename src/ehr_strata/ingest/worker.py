@@ -53,9 +53,15 @@ again, compare, and finish the work. Before any write for a composition
 committed before the watermark in ``meta``, the watermark is first moved back
 to its commit time in ``meta``, so a crash after that write still leaves the
 composition inside the next window. Compositions are visited in commit order.
-After a crash the index can be stale (a composition at its earlier version,
-or at two versions), or lack a composition that was withdrawn, but the next
-cycle reads every such composition again: none is forgotten. If the store
+Within a composition, writes that narrow come first: a removal, or an upsert
+that takes a record out of a tier it is stored in (into Tier 2, say). One
+such write is made before the others; with more than one, the composition is
+withdrawn first and written whole. Each store call is one transaction, so
+from the first write of an update on, no record is in a tier the new version
+excludes, whenever a crash comes (rule 6). After a crash the index can be
+stale (a composition at its earlier version, or at two versions), or lack a
+composition that was withdrawn, but the next cycle reads every such
+composition again: none is forgotten. If the store
 fails during a withdraw (``delete_composition`` raises), the cycle stops
 there, the stale copy stays readable until the store works again, and the
 watermark is not written, so the next cycle retries.
@@ -257,6 +263,12 @@ def _unchanged(stored: StoredRecord, entry: _Entry) -> bool:
     return True
 
 
+def _narrows(stored: Mapping[str, StoredRecord], entry: _Entry) -> bool:
+    """Whether writing ``entry`` takes its record out of a tier it is stored in."""
+    current = stored.get(entry.record.record_id)
+    return current is not None and not current.tiers <= entry.assignment.tiers
+
+
 def _is_stored(stored: Mapping[str, StoredRecord], entry: _Entry) -> bool:
     current = stored.get(entry.record.record_id)
     return current is not None and _unchanged(current, entry)
@@ -387,25 +399,36 @@ class _Cycle:
 
         wanted = {entry.record.record_id for entry in entries}
         stale = [s for rid, s in stored.items() if rid not in wanted]
+        # Rule 6 across a crash. A narrowing write is a removal or an upsert
+        # that takes a record out of a tier it is stored in. Each store call
+        # is one transaction. One narrowing write is made first; with more
+        # than one, the composition is withdrawn first (one call) and then
+        # written whole. So once the first write of an update is made, no
+        # record is in a tier that the new version's assignment excludes,
+        # whenever a crash comes.
+        narrowing = [e for e in pending if _narrows(stored, e)]
         written = removed = 0
         try:
             if pending or stale:
                 await self._keep_for_retry(version)
-            for entry in pending:
-                record_id = entry.record.record_id
-                vector = vectors.get(record_id)
-                if vector is None:
-                    vector = list(stored[record_id].vector)
-                await self.store.upsert(entry.record, entry.assignment, entry.text, vector)
-                written += 1
-            if stale and not entries:
-                removed += await self.store.delete_composition(object_id)
+            if (stale and not entries) or len(stale) + len(narrowing) > 1:
+                if stored:
+                    removed += await self.store.delete_composition(object_id)
+                writes = entries
             else:
                 for gone in stale:
                     await self.store.upsert(
                         gone.record, _removal(gone, self.rules, self.as_of), gone.text, gone.vector
                     )
                     removed += 1
+                writes = [*narrowing, *(e for e in pending if not _narrows(stored, e))]
+            for entry in writes:
+                record_id = entry.record.record_id
+                vector = vectors.get(record_id)
+                if vector is None:
+                    vector = list(stored[record_id].vector)
+                await self.store.upsert(entry.record, entry.assignment, entry.text, vector)
+                written += 1
         except ValueError as exc:
             self._count(version.ehr_id, written, removed)
             await self._fail(version, stored, written + removed, exc)
@@ -477,7 +500,8 @@ class _Cycle:
         forgotten. It also means records of a version are only ever written
         while the watermark in ``meta`` is at or before its commit time, which
         :meth:`_complete` relies on. Compositions are visited in commit order,
-        so this costs at most a few extra ``meta`` writes in a cycle.
+        so this costs at most one extra ``meta`` write in a cycle: after it,
+        every later composition has a commit time at or after the new value.
         """
         if self.persisted is not None and version.committed < self.persisted:
             await self.store.update_meta(
@@ -572,7 +596,7 @@ async def run_cycle(
     """Run one ingestion cycle: make the index reflect EHRbase as it is now.
 
     The module docstring describes the steps, the failure handling and why a
-    a crash leaves every composition recoverable.
+    crash leaves every composition recoverable.
 
     Args:
         cdr: the openEHR client (``ehr_strata.openehr.OpenEhrClient``).

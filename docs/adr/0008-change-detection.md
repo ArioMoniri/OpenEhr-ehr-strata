@@ -123,11 +123,32 @@ Discourse thread; every derived index has to solve this.
   at an earlier version, or at two versions) or lack a composition that was
   being withdrawn, but every such composition is inside the next cycle's
   window, so none is forgotten.
+- **A crash never exposes a record beyond its new tiers (rule 6).** Within one
+  composition, the narrowing writes come first: removals (records of entries
+  the new version no longer has or the flattener now skips) and upserts that
+  take a record out of a tier it is stored in (including a move into Tier 2).
+  Each `upsert` and `delete_composition` is one transaction. With exactly one
+  narrowing write, it is made before every other write of the composition;
+  with more than one, the composition is withdrawn first (one
+  `delete_composition`) and then written whole from the fetched version, with
+  the stored vectors reused. The guarantee: from the first write of an update
+  on, a crash at any point leaves no record in a tier that the new version's
+  assignment excludes, so a reader without the Tier 2 scope never sees an
+  old copy of an entry the new version puts in Tier 2. The states a crash can
+  still leave, none of them exposing: the index exactly as before the cycle
+  (the crash came before or during the first write; it is behind EHRbase as
+  between any two cycles); some records at the new version and others still
+  at the old one, each in tiers the new version also gives it (stale text or
+  band, not a wider tier); or, after a withdraw-first, the composition in
+  part or absent. Each is inside the next window, which completes it. The
+  cost of withdraw-first is that the composition is briefly absent for
+  readers while it is rewritten.
 - **The watermark goes back before a write behind it.** Before any write
   (upsert, removal or withdraw) for a composition whose live commit time is
   earlier than the watermark now in `meta`, `meta` is first updated with the
   watermark set to that commit time. Compositions are visited in order of
-  commit time, so a cycle makes at most a few such extra `meta` writes, and
+  commit time, so a cycle makes at most one such extra `meta` write (after it,
+  every later composition has a commit time at or after the new value), and
   in the usual case (only new commits, after the watermark) none. The case
   this closes: X is indexed at version 1; version 2 is live but was committed
   before the window start (the index holds X at another version, so it is
@@ -164,18 +185,27 @@ Discourse thread; every derived index has to solve this.
   `as_of` that are stored. The third condition is what shows that the stored
   set is complete for that version: records of a version are only written
   while the watermark in `meta` is at or before its commit time (see "The
-  watermark goes back before a write behind it"), and the watermark passes that time only at the end of a
-  cycle that processed the version completely (a failure holds it at the
+  watermark goes back before a write behind it"), and the watermark passes
+  that time only at the end of a cycle that processed the version completely (a failure holds it at the
   commit time). A set that a crash left in part therefore has a watermark at
   or before its commit time and is withdrawn on failure, as is a stale copy
   after a failed update (another version UID), and a copy whose stored tiers
   no longer match the overrides (an entry moved to Tier 2). This is
   conservative: the newest composition, with a commit time equal to the
-  watermark, is withdrawn on a failure even when complete. If
+  watermark, is withdrawn on a failure even when complete. While a failing
+  composition holds the watermark, the same goes for every composition
+  committed after the hold: an outage of the CDR in a held window withdraws
+  all of them, and the next successful cycle writes and embeds them again
+  (in a review run, 360 of 360 records withdrawn and re-embedded, against 39
+  of 40 compositions kept in an outage without a hold). This is kept on
+  purpose: it fails closed. A composition the store always refuses (a
+  `ValueError`, for example text with a NUL character, which the store
+  refuses since #97) holds the window open in the same way until it is
+  corrected in the CDR. If
   `delete_composition` itself raises during a withdraw, the cycle aborts, the
   stale copy stays readable until the store works again, and the watermark is
-  not written, so the next cycle retries. It is logged with its version UID and a reason code
-  (the exception's class name) only, and the cycle goes on. It is kept for
+  not written, so the next cycle retries. It is logged with its version UID
+  and a reason code (the exception's class name) only, and the cycle goes on. It is kept for
   retry: the watermark is held at its commit time (moved back if the
   composition was refreshed from outside the window), so every following
   cycle reads it again and lists it in `CycleReport.failed` until it

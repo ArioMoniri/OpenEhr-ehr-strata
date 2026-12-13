@@ -47,6 +47,7 @@ OVERLAP = timedelta(minutes=5)
 ACTION = "openEHR-EHR-ACTION.medication.v1"
 FAMILY = "openEHR-EHR-EVALUATION.family_history.v2"
 ADMIN = "openEHR-EHR-ADMIN_ENTRY.translation_requirements.v1"
+PROBLEM = "openEHR-EHR-EVALUATION.problem_diagnosis.v1"
 STORED_UID = "c0000000-0000-4000-8000-000000000016::local.ehrbase.org::1"
 
 
@@ -910,50 +911,74 @@ async def test_nothing_from_the_content_is_logged(
         assert str(EHR) not in record.getMessage()
 
 
-def narrowing_update(composition: dict[str, Any]) -> dict[str, Any]:
-    """A next version that changes every entry, moves ACTION to Tier 2 and drops ADMIN."""
-    changed = without(composition, ADMIN)
+def narrowing_update(composition: dict[str, Any], *, drop_admin: bool) -> dict[str, Any]:
+    """A next version that moves ACTION to Tier 2 and changes other entries.
+
+    With ``drop_admin`` it drops ADMIN and renames every entry, which also
+    gives the problem diagnoses new record IDs (their entry paths move): four
+    narrowing writes. Without it, the problem diagnoses keep their names and
+    record IDs and nothing is dropped, so the only narrowing write is ACTION's.
+    """
+    changed = without(composition, ADMIN) if drop_admin else copy.deepcopy(composition)
     for i, entry in enumerate(changed["content"]):
-        entry["name"]["value"] = f"SYNTHETIC renamed {i}"
+        if drop_admin or entry["archetype_node_id"] != PROBLEM:
+            entry["name"]["value"] = f"SYNTHETIC renamed {i}"
         if entry["archetype_node_id"] == ACTION:
             entry["subject"] = {"_type": "PARTY_RELATED", "name": "SYNTHETIC relative"}
     return changed
 
 
-# Eight records written and three removed (ADMIN, and two problem diagnoses
-# whose entry paths move up when ADMIN goes), each one upsert.
+# The update writes eight records and drops three (ADMIN, and two problem
+# diagnoses whose entry paths move up when ADMIN goes): at most eleven upserts,
+# however the worker orders them. A position after the last write of the
+# chosen strategy does not crash, and the cycle must then be complete.
 NARROWING_WRITES = 11
 
 
+@pytest.mark.parametrize("drop_admin", [True, False], ids=["three-dropped", "one-moved"])
 @pytest.mark.parametrize("crash_at", range(1, NARROWING_WRITES + 1))
 async def test_a_crash_at_any_write_of_a_narrowing_update_exposes_no_record_beyond_its_tiers(
-    rules: RuleSet, embedder: Embedder, crash_at: int
+    rules: RuleSet, embedder: Embedder, crash_at: int, drop_admin: bool
 ) -> None:
-    # What the new version assigns, from a run without a crash.
-    probe_cdr, probe = FakeCdr(), new_store(embedder)
+    # "one-moved" has a single narrowing write (ACTION into Tier 2), which is
+    # made first; "three-dropped" has four, so the composition is withdrawn
+    # (all nine records) and written whole.
+    # ``probe`` follows the same CDR without a crash: it shows what the new
+    # version assigns.
+    cdr, store, probe = FakeCdr(), new_store(embedder), new_store(embedder)
     body = encounter()
-    first = probe_cdr.commit(EHR, body, T0)
-    await cycle(probe_cdr, probe, rules, embedder)
+    first = cdr.commit(EHR, body, T0)
+    await cycle(cdr, store, rules, embedder)
+    await cycle(cdr, probe, rules, embedder)
     (action,) = [
         s for s in probe.records_of(EHR).values() if s.record.provenance.archetype_node_id == ACTION
     ]
     assert 2 not in action.tiers
-    probe_cdr.update(first, narrowing_update(body), T0 + timedelta(minutes=1))
-    report = await cycle(probe_cdr, probe, rules, embedder)
-    assert (report.records_written, report.records_removed) == (8, 3)
+    cdr.update(first, narrowing_update(body, drop_admin=drop_admin), T0 + timedelta(minutes=1))
+    report = await cycle(cdr, probe, rules, embedder)
+    assert report.records_written == (8 if drop_admin else 9)
+    assert report.records_removed == (9 if drop_admin else 0)
     allowed = {rid: s.tiers for rid, s in probe.records_of(EHR).items()}
     assert 2 in allowed[action.record.record_id]
 
-    cdr, store = FakeCdr(), new_store(embedder)
-    first = cdr.commit(EHR, body, T0)
-    await cycle(cdr, store, rules, embedder)
-    cdr.update(first, narrowing_update(body), T0 + timedelta(minutes=1))
+    before = store.records_of(EHR)
     store.fail_upsert_after = crash_at
-    with pytest.raises(RuntimeError, match="simulated crash"):
+    try:
         await cycle(cdr, store, rules, embedder)
-
-    for record_id, stored in store.records_of(EHR).items():
-        assert stored.tiers <= allowed.get(record_id, frozenset()), (record_id, stored.tiers)
+    except RuntimeError as exc:
+        assert str(exc) == "simulated crash"
+        after = store.records_of(EHR)
+        # Either the crash came before the first write of the update (the
+        # index is as it was before the cycle, behind EHRbase as between any
+        # two cycles), or no record is in a tier the new version excludes.
+        if after != before:
+            for record_id, stored in after.items():
+                allowed_tiers = allowed.get(record_id, frozenset())
+                assert stored.tiers <= allowed_tiers, (record_id, stored.tiers)
+    else:
+        assert store.fail_upsert_after is not None
+        store.fail_upsert_after = None
+        assert await store.fingerprint() == await probe.fingerprint()
     await cycle(cdr, store, rules, embedder)
     assert await store.fingerprint() == await probe.fingerprint()
 

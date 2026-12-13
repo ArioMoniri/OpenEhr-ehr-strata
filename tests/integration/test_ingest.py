@@ -659,7 +659,6 @@ async def test_a_failed_new_version_withdraws_every_record_of_the_composition(
         await reader.close()
 
 
-@pytest.mark.parametrize("crash_at", [1, 2])
 async def test_a_crash_during_an_update_that_moves_an_entry_to_tier_2_never_exposes_it(
     client: OpenEhrClient,
     example: dict[str, Any],
@@ -669,13 +668,14 @@ async def test_a_crash_during_an_update_that_moves_an_entry_to_tier_2_never_expo
     rules: RuleSet,
     embedder: Embedder,
     monkeypatch: pytest.MonkeyPatch,
-    crash_at: int,
 ) -> None:
     # Rule 6 across a crash: version 1 has "Self" and "Mother" in Tier 0,
     # version 2 changes both and makes "Mother" about the mother (Tier 2). The
-    # store fails with a connection error (not a refusal) at an upsert of the
-    # update; whatever was written by then, a reader without the Tier 2 scope
-    # must not see a copy of "Mother".
+    # store fails with a connection error (not a refusal) at the second upsert
+    # of the update, after one write: a reader without the Tier 2 scope must
+    # not see a copy of "Mother". (A failure at the first write leaves the
+    # index as it was before the cycle, behind EHRbase like any index between
+    # two cycles.)
     await start_here(store)
     first = await client.create_composition(
         ehr.ehr_id, composition(example, [("Self", marker("s1")), ("Mother", marker("m1"))])
@@ -691,7 +691,7 @@ async def test_a_crash_during_an_update_that_moves_an_entry_to_tier_2_never_expo
     async def failing_upsert(*args: Any) -> None:
         nonlocal calls
         calls += 1
-        if calls == crash_at:
+        if calls == 2:
             raise ConnectionError("simulated loss of the index database")
         await upsert(*args)
 
