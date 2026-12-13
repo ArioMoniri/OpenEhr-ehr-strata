@@ -70,6 +70,7 @@ def test_committed_rows_match_the_downloaded_sources(repo_root: Path) -> None:
     script = _load_script(repo_root)
     problems = script.verify_against_sources(
         catalogue_path=repo_root / "data" / "variant_catalogue.csv",
+        conditions_path=repo_root / "data" / "variant_conditions.csv",
         provenance_path=provenance_path,
         clinvar_path=clinvar,
         gencc_path=gencc,

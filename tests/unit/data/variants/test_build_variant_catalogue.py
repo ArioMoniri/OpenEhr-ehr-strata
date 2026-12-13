@@ -89,12 +89,14 @@ genes = ["GENE1", "GENE2", "GENE3"]
 clinical_significance = ["Pathogenic", "Pathogenic/Likely pathogenic"]
 review_status = ["{STRONG_REVIEW}", "{EXPERT_PANEL}"]
 per_gene = 3
+join_inheritance = true
 
 [rules.pharmacogenomic]
 genes = ["GENE9"]
 clinical_significance = ["drug response"]
 review_status = ["{EXPERT_PANEL}"]
 per_gene = 2
+join_inheritance = false
 
 [inheritance]
 classification_title = ["Definitive", "Strong"]
@@ -157,10 +159,10 @@ def gencc_record(sgc_id: str, gene: str, disease: str, moi: str, **overrides: st
         gene_curie=f"HGNC:9990{number}",
         gene_symbol=gene,
         disease_curie=disease,
-        disease_title="SYNTHETIC disease",
+        disease_title=f"SYNTHETIC disease {disease.removeprefix('MONDO:')}",
         classification_title="Definitive",
         moi_title=moi,
-        submitter_title="SYNTHETIC submitter",
+        submitter_title=f"SYNTHETIC submitter {sgc_id[-1]}",
     )
     fields.update(overrides)
     return [fields[column] for column in GENCC_HEADER]
@@ -194,14 +196,15 @@ CLINVAR_LINES = [
     clinvar_line(31, "GENE3"),
     # GENE4: not in any gene list.
     clinvar_line(41, "GENE4"),
-    # GENE9: pharmacogenomic.
+    # GENE9: pharmacogenomic. GenCC has a disease record for it, which the
+    # rule must not join.
     clinvar_line(
         92,
         "GENE9",
         ClinicalSignificance="drug response",
         ReviewStatus=EXPERT_PANEL,
-        PhenotypeList="SYNTHETIC drug response - Toxicity",
-        PhenotypeIDS="MedGen:SYNTHETIC9",
+        PhenotypeList="SYNTHETIC drug response - Toxicity|SYNTHETIC condition 9",
+        PhenotypeIDS="MedGen:SYNTHETIC9|MONDO:MONDO:9990009",
     ),
     clinvar_line(
         91,
@@ -237,6 +240,8 @@ GENCC_RECORDS = [
     gencc_record("SGC-999006", "GENE5", "MONDO:9990003", "X-linked"),
     # Right gene, another disease: ignored.
     gencc_record("SGC-999007", "GENE3", "MONDO:9990099", "X-linked"),
+    # Gene and disease of the pharmacogenomic row.
+    gencc_record("SGC-999008", "GENE9", "MONDO:9990009", "Autosomal recessive"),
 ]
 
 
@@ -273,6 +278,7 @@ def build(script: ModuleType, sources: dict[str, Path], out: Path, **kwargs: Any
         "gencc_path": sources["gencc"],
         "config_path": sources["config"],
         "catalogue_paths": [out / "variant_catalogue.csv"],
+        "conditions_paths": [out / "variant_conditions.csv"],
         "provenance_path": out / "variant_catalogue.provenance.json",
     }
     arguments.update(kwargs)
@@ -282,6 +288,12 @@ def build(script: ModuleType, sources: dict[str, Path], out: Path, **kwargs: Any
 def load(out: Path) -> tuple[Any, ...]:
     catalogue = importlib.import_module("ehr_strata.data.variants.catalogue")
     loaded: tuple[Any, ...] = catalogue.load_catalogue(out / "variant_catalogue.csv")
+    return loaded
+
+
+def load_conditions(out: Path) -> tuple[Any, ...]:
+    catalogue = importlib.import_module("ehr_strata.data.variants.catalogue")
+    loaded: tuple[Any, ...] = catalogue.load_conditions(out / "variant_conditions.csv")
     return loaded
 
 
@@ -312,8 +324,8 @@ def test_values_are_copied_verbatim_from_the_source_line(
     assert pgx.name == "SYNTHETIC_NM_9999.1(GENE9):c.92A>G"
     assert pgx.clinical_significance == "drug response"
     assert pgx.review_status == EXPERT_PANEL
-    assert pgx.phenotype_list == "SYNTHETIC drug response - Toxicity"
-    assert pgx.phenotype_ids == "MedGen:SYNTHETIC9"
+    assert pgx.phenotype_list == "SYNTHETIC drug response - Toxicity|SYNTHETIC condition 9"
+    assert pgx.phenotype_ids == "MedGen:SYNTHETIC9|MONDO:MONDO:9990009"
     assert pgx.rcv_accessions == "RCV999000092"
     assert pgx.allele_id == 990092
     assert pgx.hgnc_id == "HGNC:99909"
@@ -371,7 +383,84 @@ def test_mode_of_inheritance_comes_from_gencc_by_gene_and_disease(
     assert by_id[21].inheritance_source == "SGC-999004|SGC-999005"
     assert by_id[31].mode_of_inheritance == ""
     assert by_id[31].inheritance_source == ""
+
+
+def test_a_rule_that_does_not_join_inheritance_leaves_the_columns_empty(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    provenance = build(script, sources, tmp_path / "out")
+    by_id = {v.variation_id: v for v in load(tmp_path / "out")}
+    # GenCC has SGC-999008 for this gene and condition; the rule opts out.
     assert by_id[92].mode_of_inheritance == ""
+    assert by_id[92].inheritance_source == ""
+    assert all(c.variation_id != 92 for c in load_conditions(tmp_path / "out"))
+    record = next(r for r in provenance["rows"] if r["variation_id"] == 92)
+    assert record["inheritance_records"] == []
+
+
+def test_each_condition_keeps_its_own_mode_of_inheritance(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    build(script, sources, tmp_path / "out")
+    rows = load_conditions(tmp_path / "out")
+    assert [
+        (c.variation_id, c.sgc_id, c.disease_curie, c.moi_title, c.classification_title)
+        for c in rows
+    ] == [
+        (9, "SGC-999001", "MONDO:9990001", "Autosomal dominant", "Definitive"),
+        (9, "SGC-999002", "MONDO:9990001", "Autosomal dominant", "Strong"),
+        (10, "SGC-999001", "MONDO:9990001", "Autosomal dominant", "Definitive"),
+        (10, "SGC-999002", "MONDO:9990001", "Autosomal dominant", "Strong"),
+        (100, "SGC-999001", "MONDO:9990001", "Autosomal dominant", "Definitive"),
+        (100, "SGC-999002", "MONDO:9990001", "Autosomal dominant", "Strong"),
+        # One variant, two conditions, two modes: the pairing is kept.
+        (21, "SGC-999004", "MONDO:9990022", "Autosomal recessive", "Definitive"),
+        (21, "SGC-999005", "MONDO:9990002", "Autosomal dominant", "Definitive"),
+    ]
+    last = rows[-1]
+    assert last.allele_id == 990021
+    assert last.hgnc_id == "HGNC:99902"
+    assert last.disease_title == "SYNTHETIC disease 9990002"
+    assert last.submitter_title == "SYNTHETIC submitter 5"
+    assert last.version_number == "1"
+
+
+def test_provenance_names_the_condition_of_every_inheritance_record(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    import hashlib
+
+    provenance = build(script, sources, tmp_path / "out")
+    record = next(r for r in provenance["rows"] if r["variation_id"] == 21)
+    assert [
+        {k: v for k, v in item.items() if k != "source_record_sha256"}
+        for item in record["inheritance_records"]
+    ] == [
+        {
+            "sgc_id": "SGC-999004",
+            "version_number": "1",
+            "gene_curie": "HGNC:99902",
+            "disease_curie": "MONDO:9990022",
+            "disease_title": "SYNTHETIC disease 9990022",
+            "moi_title": "Autosomal recessive",
+            "classification_title": "Definitive",
+            "submitter_title": "SYNTHETIC submitter 4",
+        },
+        {
+            "sgc_id": "SGC-999005",
+            "version_number": "1",
+            "gene_curie": "HGNC:99902",
+            "disease_curie": "MONDO:9990002",
+            "disease_title": "SYNTHETIC disease 9990002",
+            "moi_title": "Autosomal dominant",
+            "classification_title": "Definitive",
+            "submitter_title": "SYNTHETIC submitter 5",
+        },
+    ]
+    conditions = (tmp_path / "out" / "variant_conditions.csv").read_bytes()
+    assert provenance["conditions"]["sha256"] == hashlib.sha256(conditions).hexdigest()
+    assert provenance["conditions"]["row_count"] == 8
+    assert provenance["conditions"]["path"] == "variant_conditions.csv"
 
 
 def test_without_gencc_the_inheritance_columns_stay_empty(
@@ -381,6 +470,7 @@ def test_without_gencc_the_inheritance_columns_stay_empty(
     rows = load(tmp_path / "out")
     assert len(rows) == 6
     assert all(v.mode_of_inheritance == "" and v.inheritance_source == "" for v in rows)
+    assert load_conditions(tmp_path / "out") == ()
     assert provenance["sources"]["gencc"] is None
 
 
@@ -432,7 +522,11 @@ def test_the_build_is_deterministic(
 ) -> None:
     build(script, sources, tmp_path / "a")
     build(script, sources, tmp_path / "b")
-    for name in ("variant_catalogue.csv", "variant_catalogue.provenance.json"):
+    for name in (
+        "variant_catalogue.csv",
+        "variant_conditions.csv",
+        "variant_catalogue.provenance.json",
+    ):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
 
 
@@ -442,8 +536,11 @@ def test_every_catalogue_path_gets_the_same_bytes(
     out = tmp_path / "out"
     paths = [out / "variant_catalogue.csv", out / "package" / "variant_catalogue.csv"]
     (out / "package").mkdir(parents=True)
-    build(script, sources, out, catalogue_paths=paths)
+    conditions = [out / "variant_conditions.csv", out / "package" / "variant_conditions.csv"]
+    build(script, sources, out, catalogue_paths=paths, conditions_paths=conditions)
     assert paths[0].read_bytes() == paths[1].read_bytes()
+    assert conditions[0].read_bytes() == conditions[1].read_bytes()
+    assert conditions[0].stat().st_size > 0
 
 
 # --- Verification against the sources --------------------------------------
@@ -452,6 +549,7 @@ def test_every_catalogue_path_gets_the_same_bytes(
 def verify(script: ModuleType, sources: dict[str, Path], out: Path) -> list[str]:
     problems: list[str] = script.verify_against_sources(
         catalogue_path=out / "variant_catalogue.csv",
+        conditions_path=out / "variant_conditions.csv",
         provenance_path=out / "variant_catalogue.provenance.json",
         clinvar_path=sources["clinvar"],
         gencc_path=sources["gencc"],
@@ -483,6 +581,43 @@ def test_verification_reports_a_value_that_is_not_in_the_source(
     text = path.read_text(encoding="utf-8")
     assert original in text
     path.write_text(text.replace(original, replacement), encoding="utf-8")
+    assert verify(script, sources, out)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement"),
+    [
+        # Swap the modes of the two conditions of one variant: the summary
+        # column of the catalogue would not notice.
+        (
+            "MONDO:9990022,SYNTHETIC disease 9990022,,Autosomal recessive",
+            "MONDO:9990022,SYNTHETIC disease 9990022,,Autosomal dominant",
+        ),
+        ("SYNTHETIC disease 9990002", "SYNTHETIC disease 9990003"),
+        ("SYNTHETIC submitter 5", "SYNTHETIC submitter 6"),
+        ("21,990021,HGNC:99902,MONDO:9990002", "21,990021,HGNC:99902,MONDO:9990001"),
+    ],
+)
+def test_verification_reports_a_condition_value_that_is_not_in_gencc(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path, original: str, replacement: str
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    path = out / "variant_conditions.csv"
+    text = path.read_text(encoding="utf-8")
+    assert original in text
+    path.write_text(text.replace(original, replacement), encoding="utf-8")
+    assert verify(script, sources, out)
+
+
+def test_verification_reports_a_missing_condition_row(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    path = out / "variant_conditions.csv"
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(lines[:-1]), encoding="utf-8")
     assert verify(script, sources, out)
 
 

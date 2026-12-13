@@ -54,6 +54,25 @@ ALLOWED_COLUMNS = (
     "inheritance_source",
 )
 
+# The per-condition table: one row per catalogue variant and GenCC submission.
+# "submitter_title" is the organisation that sent the gene-disease curation to
+# GenCC (a laboratory or a curation group), never a person.
+ALLOWED_CONDITION_COLUMNS = (
+    "variation_id",
+    "allele_id",
+    "hgnc_id",
+    "disease_curie",
+    "disease_title",
+    "moi_curie",
+    "moi_title",
+    "classification_curie",
+    "classification_title",
+    "submitter_curie",
+    "submitter_title",
+    "sgc_id",
+    "version_number",
+)
+
 # Words that would point at a person, a sample or a submission about one.
 INDIVIDUAL_LEVEL_WORDS = (
     "patient",
@@ -220,6 +239,148 @@ def test_inheritance_modes_cover_dominant_recessive_and_x_linked(variants: Any) 
     assert any(mode.startswith("X-linked") for mode in modes)
     for variant in variants:
         assert bool(variant.mode_of_inheritance) == bool(variant.inheritance_source)
+
+
+# --- Mode of inheritance per condition -------------------------------------
+
+
+@pytest.fixture(scope="module")
+def conditions(catalogue_module: Any) -> tuple[Any, ...]:
+    loaded: tuple[Any, ...] = catalogue_module.load_conditions()
+    return loaded
+
+
+def test_condition_loader_returns_typed_immutable_rows(
+    catalogue_module: Any, conditions: Any, repo_root: Path
+) -> None:
+    assert isinstance(conditions, tuple)
+    assert conditions, "the per-condition table is empty"
+    for condition in conditions:
+        assert isinstance(condition, catalogue_module.VariantCondition)
+        assert isinstance(condition.variation_id, int)
+        assert condition.disease_curie.startswith("MONDO:")
+        assert condition.disease_title.strip()
+        assert condition.moi_title.strip()
+        assert condition.submitter_title.strip()
+        assert condition.sgc_id.startswith("SGC-")
+    with pytest.raises(Exception, match="frozen"):
+        conditions[0].moi_title = "changed"
+    path = repo_root / "data" / "variant_conditions.csv"
+    assert catalogue_module.load_conditions(path) == conditions
+
+
+def test_condition_columns_are_exactly_the_allow_list(
+    catalogue_module: Any, repo_root: Path
+) -> None:
+    with (repo_root / "data" / "variant_conditions.csv").open(
+        encoding="utf-8", newline=""
+    ) as handle:
+        header = next(csv.reader(handle))
+    assert tuple(header) == ALLOWED_CONDITION_COLUMNS
+    assert tuple(catalogue_module.CONDITION_COLUMNS) == ALLOWED_CONDITION_COLUMNS
+    assert tuple(catalogue_module.VariantCondition.model_fields) == ALLOWED_CONDITION_COLUMNS
+
+
+def test_condition_loader_rejects_an_unknown_column(catalogue_module: Any, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.csv"
+    bad.write_text(",".join([*ALLOWED_CONDITION_COLUMNS, "patient_id"]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="patient_id"):
+        catalogue_module.load_conditions(bad)
+
+
+def test_condition_table_is_shipped_inside_the_package(repo_root: Path) -> None:
+    packaged = resources.files("ehr_strata.data.variants").joinpath("variant_conditions.csv")
+    assert packaged.is_file(), "the per-condition table is not shipped inside the package"
+    assert packaged.read_bytes() == (repo_root / "data" / "variant_conditions.csv").read_bytes()
+
+
+def test_conditions_belong_to_catalogue_variants_and_keep_the_filter(
+    variants: Any, conditions: Any, selection: dict[str, Any]
+) -> None:
+    by_key = {(v.variation_id, v.allele_id): v for v in variants}
+    allowed = set(selection["inheritance"]["classification_title"])
+    for condition in conditions:
+        variant = by_key[(condition.variation_id, condition.allele_id)]
+        assert condition.hgnc_id == variant.hgnc_id
+        assert condition.classification_title in allowed
+        # The condition is one of those ClinVar lists for the variant.
+        assert condition.disease_curie.replace("MONDO:", "MONDO:MONDO:") in variant.phenotype_ids
+    keys = [(c.variation_id, c.allele_id, c.sgc_id) for c in conditions]
+    assert len(keys) == len(set(keys))
+
+
+def test_summary_columns_agree_with_the_condition_table(variants: Any, conditions: Any) -> None:
+    for variant in variants:
+        own = [
+            c
+            for c in conditions
+            if (c.variation_id, c.allele_id) == (variant.variation_id, variant.allele_id)
+        ]
+        assert "|".join(sorted({c.moi_title for c in own})) == variant.mode_of_inheritance
+        assert "|".join(c.sgc_id for c in own) == variant.inheritance_source
+
+
+def test_a_variant_with_several_modes_has_them_paired_with_conditions(
+    variants: Any, conditions: Any
+) -> None:
+    mixed = [v for v in variants if "|" in v.mode_of_inheritance]
+    assert mixed, "expected at least one variant with more than one mode"
+    for variant in mixed:
+        own = [c for c in conditions if c.variation_id == variant.variation_id]
+        pairs = {(c.disease_curie, c.moi_title) for c in own}
+        assert {mode for _, mode in pairs} == set(variant.mode_of_inheritance.split("|"))
+
+
+def test_rules_that_do_not_join_inheritance_have_no_mode(
+    variants: Any, conditions: Any, selection: dict[str, Any]
+) -> None:
+    assert selection["rules"]["pharmacogenomic"]["join_inheritance"] is False
+    assert selection["rules"]["disease"]["join_inheritance"] is True
+    joined = {v.variation_id for v in variants if v.mode_of_inheritance}
+    for variant in variants:
+        if not selection["rules"][variant.selection_rule]["join_inheritance"]:
+            assert variant.mode_of_inheritance == ""
+            assert variant.inheritance_source == ""
+    assert {c.variation_id for c in conditions} == joined
+
+
+def test_provenance_covers_the_condition_table(
+    provenance: dict[str, Any], conditions: Any, repo_root: Path
+) -> None:
+    path = repo_root / "data" / "variant_conditions.csv"
+    assert provenance["conditions"]["path"] == "data/variant_conditions.csv"
+    assert provenance["conditions"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert provenance["conditions"]["row_count"] == len(conditions)
+    assert tuple(provenance["conditions"]["columns"]) == ALLOWED_CONDITION_COLUMNS
+    recorded = [
+        (
+            row["variation_id"],
+            item["sgc_id"],
+            item["version_number"],
+            item["gene_curie"],
+            item["disease_curie"],
+            item["disease_title"],
+            item["moi_title"],
+            item["classification_title"],
+            item["submitter_title"],
+        )
+        for row in provenance["rows"]
+        for item in row["inheritance_records"]
+    ]
+    assert recorded == [
+        (
+            c.variation_id,
+            c.sgc_id,
+            c.version_number,
+            c.hgnc_id,
+            c.disease_curie,
+            c.disease_title,
+            c.moi_title,
+            c.classification_title,
+            c.submitter_title,
+        )
+        for c in conditions
+    ]
 
 
 # --- Criterion 1 and 2: provenance record ----------------------------------
