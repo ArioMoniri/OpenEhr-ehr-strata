@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import subprocess
 import sys
 
 import pytest
@@ -19,9 +20,11 @@ from ehr_strata.embed.model2vec_backend import (
     DEFAULT_DIM,
     DEFAULT_REPO_ID,
     DEFAULT_REVISION,
+    UNAVAILABLE_MESSAGE,
     Model2VecEmbedder,
     Model2VecUnavailableError,
     load_static_model,
+    model2vec_available,
 )
 
 OTHER_REVISION = "0123456789abcdef0123456789abcdef01234567"
@@ -184,3 +187,67 @@ def test_missing_library_gives_an_error_that_names_what_is_missing(
     assert "model2vec" in message and "huggingface-hub" in message
     assert "ADR-0006" in message
     assert "ehr-strata[" not in message and "pip install" not in message
+
+
+# --- inactive until the licence decision (ADR-0006, "Pending decision") ------
+
+
+@pytest.mark.parametrize(
+    "missing", [("model2vec",), ("huggingface_hub",), ("model2vec", "huggingface_hub")]
+)
+def test_backend_is_unavailable_when_a_library_is_missing(
+    monkeypatch: pytest.MonkeyPatch, missing: tuple[str, ...]
+) -> None:
+    for name in missing:
+        monkeypatch.setitem(sys.modules, name, None)
+    assert model2vec_available() is False
+
+
+def test_availability_follows_the_two_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+
+    expected = all(
+        importlib.util.find_spec(name) is not None for name in ("model2vec", "huggingface_hub")
+    )
+    assert model2vec_available() is expected
+
+
+def test_asking_for_availability_imports_no_library() -> None:
+    script = (
+        "import sys\n"
+        "from ehr_strata.embed.model2vec_backend import model2vec_available\n"
+        "model2vec_available()\n"
+        "loaded = [name for name in ('model2vec', 'numpy', 'huggingface_hub', 'torch')"
+        " if name in sys.modules]\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_missing_library_error_says_the_backend_is_inactive_pending_a_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "model2vec", None)
+    with pytest.raises(Model2VecUnavailableError) as caught:
+        load_static_model(DEFAULT_REPO_ID, DEFAULT_REVISION)
+    message = str(caught.value)
+    assert "inactive" in message
+    assert "licence" in message
+    assert "Pending decision" in message
+    assert message == UNAVAILABLE_MESSAGE
+
+
+def test_model_skip_marker_is_conditioned_on_the_libraries() -> None:
+    # make test-model skips the model tests only when the libraries are not
+    # installed; with them installed the tests run and a model that cannot be
+    # loaded fails them.
+    from support.model2vec import requires_model2vec
+
+    assert requires_model2vec.name == "skipif"
+    assert requires_model2vec.args == (not model2vec_available(),)
+    reason = requires_model2vec.kwargs["reason"]
+    assert "#21" in reason
+    assert "ADR-0006" in reason and "not installed" in reason

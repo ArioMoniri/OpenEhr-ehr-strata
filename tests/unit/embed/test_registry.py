@@ -13,9 +13,10 @@ from ehr_strata.embed import (
     UnknownEmbedderError,
     get_embedder,
     known_embedders,
+    model2vec_backend,
     serialise,
 )
-from ehr_strata.embed.model2vec_backend import Model2VecEmbedder
+from ehr_strata.embed.model2vec_backend import Model2VecEmbedder, Model2VecUnavailableError
 
 
 def test_hashing_backend_by_name() -> None:
@@ -81,3 +82,46 @@ def test_importing_the_package_does_not_import_a_model_library() -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_registry_refuses_model2vec_without_the_libraries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The backend is inactive until the licence decision of ADR-0006: without
+    # the libraries the registry refuses it before anything is loaded.
+    monkeypatch.setitem(sys.modules, "model2vec", None)
+
+    def must_not_be_called(repo_id: str, revision: str) -> None:
+        raise AssertionError("the registry tried to load a model")
+
+    monkeypatch.setattr(model2vec_backend, "load_static_model", must_not_be_called)
+    with pytest.raises(Model2VecUnavailableError) as caught:
+        get_embedder("model2vec")
+    message = str(caught.value)
+    assert "model2vec" in message and "huggingface-hub" in message
+    assert "Pending decision" in message and "ADR-0006" in message
+
+
+def test_registry_refuses_model2vec_with_options_but_without_the_libraries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    with pytest.raises(Model2VecUnavailableError):
+        get_embedder("model2vec", dim=256)
+
+
+def test_registry_accepts_an_injected_loader_without_the_libraries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "model2vec", None)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+
+    class Fake:
+        dim = 256
+
+        def encode(self, sentences: list[str]) -> list[list[float]]:
+            return [[1.0] + [0.0] * 255 for _ in sentences]
+
+    embedder = get_embedder("model2vec", loader=lambda repo_id, revision: Fake())
+    assert isinstance(embedder, Model2VecEmbedder)
+    assert embedder.embed(["x"]) == [[1.0] + [0.0] * 255]
