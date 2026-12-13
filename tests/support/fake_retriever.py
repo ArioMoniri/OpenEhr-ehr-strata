@@ -1,12 +1,13 @@
-"""Two small retrievers and a corpus for the conformance suite.
+"""Three small retrievers and a corpus for the conformance suite.
 
 ``FakeTieredRetriever`` enters at Tier 0 and follows the corpus's edges into
 Tier 1 and then Tier 2, as the tiered mode does (#37). ``FakeFlatRetriever``
-searches every tier alike and follows no edge, as the flat baselines do
-(#35, #36). Both score by counting the words of the question in an item's
-text, which is enough for the contract; they are test doubles, not the
-modes. Running both through one suite shows that the suite, and so the
-contract, favours neither.
+searches every tier alike and follows no edge, as the flat vector baseline
+does (#35); ``FakeFlatAqlRetriever`` does the same as the flat AQL baseline
+(#36), without an index. All score by counting the words of the question in
+an item's text, which is enough for the contract; they are test doubles, not
+the modes. Running all three through one suite shows that the suite, and so
+the contract, favours none.
 
 Nothing here is patient data: the texts are placeholder phrases, the codes
 are in a ``local`` terminology and the EHRs are fixed test UUIDs.
@@ -17,6 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from uuid import UUID
 
 from ehr_strata.contracts import (
     Band,
@@ -46,6 +48,8 @@ from support.index_examples import (
     quantity,
 )
 from support.retriever_suite import RetrievalCorpus
+
+EHR_C = UUID("33333333-3333-4333-8333-333333333333")
 
 WATERMARK = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 OLD = datetime(2019, 3, 1, 8, 0, tzinfo=UTC)
@@ -288,9 +292,9 @@ def _both(src: CanonicalRecord, dst: CanonicalRecord, code: str) -> list[Edge]:
 
 
 def standard_corpus() -> RetrievalCorpus:
-    """Return thirteen records of two EHRs in every tier and band, with edges between them.
+    """Return fifteen records of three EHRs in every tier and band, with edges between them.
 
-    EHR A is the patient, EHR B a relative. Question words "chest pain" match
+    EHR A is the patient, EHRs B and C relatives. Question words "chest pain" match
     records 1, 2, 3 (Tier 0, past band), 4 (Tiers 0 and 1), 5 (Tier 1), 7
     (Tier 2), 9 (unassigned) and 10 (Tier 0 of EHR B).
     Edges: shared code x1 between 1 and 5 and between 1 and 7, shared code
@@ -301,7 +305,9 @@ def standard_corpus() -> RetrievalCorpus:
     record 7 (shared code x4), and record 13 (Tier 1, EHR A) only to record
     12 (Tier 1, EHR B, shared code x5), which is linked to record 1 (x1). A
     retriever that follows edges through Tier 2, or through an EHR outside
-    the scope, reaches them where it must not.
+    the scope, reaches them where it must not. Record 15 (Tier 1, EHR A) is
+    linked only to record 14 (Tier 1, EHR C, shared code x6), which is linked
+    to record 1 (x1): the same trap for a scope of EHRs A and B.
     """
     x1, x2, x3 = coded("x1"), coded("x2"), coded("x3")
     layout: list[tuple[int, set[Tier], Band | None, str, dict[str, object]]] = [
@@ -346,6 +352,8 @@ def standard_corpus() -> RetrievalCorpus:
         (11, {1}, None, "beta blocker, long-term", {"codes": [coded("x4")]}),
         (12, {1}, None, "relative: clinic letter", {"ehr_id": EHR_B, "codes": [x1]}),
         (13, {1}, None, "statin, long-term", {"codes": [coded("x5")]}),
+        (14, {1}, None, "relative: discharge letter", {"ehr_id": EHR_C, "codes": [x1]}),
+        (15, {1}, None, "aspirin, long-term", {"codes": [coded("x6")]}),
     ]
     records: dict[int, CanonicalRecord] = {}
     assignments = {}
@@ -365,6 +373,8 @@ def standard_corpus() -> RetrievalCorpus:
         *_both(r[7], r[11], "x4"),
         *_both(r[1], r[12], "x1"),
         *_both(r[12], r[13], "x5"),
+        *_both(r[1], r[14], "x1"),
+        *_both(r[14], r[15], "x6"),
     ]
     return RetrievalCorpus(
         records=tuple(records.values()),
@@ -400,6 +410,7 @@ def standard_filtered_request(mode: RetrievalMode = "tiered") -> RetrievalReques
 __all__ = [
     "EHR_A",
     "EHR_B",
+    "EHR_C",
     "FakeFlatAqlRetriever",
     "FakeFlatRetriever",
     "FakeTieredRetriever",

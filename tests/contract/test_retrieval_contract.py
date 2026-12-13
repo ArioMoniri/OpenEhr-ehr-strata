@@ -59,6 +59,7 @@ from ehr_strata.contracts import retrieval as retrieval_contract
 from ehr_strata.contracts import tiers as tiers_contract
 from ehr_strata.contracts.links import HEREDITARY_EDGE_TYPES
 from support.fake_retriever import (
+    EHR_C,
     FakeFlatAqlRetriever,
     FakeFlatRetriever,
     FakeTieredRetriever,
@@ -811,6 +812,11 @@ def test_flat_aql_names_no_index() -> None:
             )
 
 
+def test_a_blank_text_search_configuration_is_refused() -> None:
+    with pytest.raises(ValidationError, match="at least 1 character"):
+        version(fts_config="")
+
+
 def test_the_watermark_carries_a_utc_offset() -> None:
     with pytest.raises(ValidationError, match="timezone-aware"):
         version(ingestion_watermark=datetime(2026, 12, 1))
@@ -819,6 +825,10 @@ def test_the_watermark_carries_a_utc_offset() -> None:
 def test_the_result_echoes_ablations_that_fit_it() -> None:
     ctx = LayeredContext(**context_kwargs(ablations={"no_links", "no_time"}))
     assert json.loads(ctx.model_dump_json())["ablations"] == ["no_links", "no_time"]
+    # Sorted on every dump, not only when the set happens to iterate in order.
+    for ablations in ({"no_time", "no_links"}, {"no_links", "no_time"}):
+        dumped = LayeredContext(**context_kwargs(ablations=ablations)).model_dump()
+        assert dumped["ablations"] == ["no_links", "no_time"]
     with pytest.raises(ValidationError, match="only in the tiered mode"):
         LayeredContext(**context_kwargs(mode="flat_vector", ablations={"no_links"}))
     with pytest.raises(ValidationError, match="no_tier2"):
@@ -969,17 +979,21 @@ async def run(kind: type[FakeTieredRetriever], mode: Mode, **scope: Any) -> Laye
 async def test_the_tiered_fake_gives_what_its_example_says() -> None:
     # The suite is only as good as its example: pin what the fake gives on it.
     ctx = await run(FakeTieredRetriever, "tiered")
-    assert numbered(ctx) == [[1, 2, 4], [5, 6, 12, 13], [7, 8]]
+    assert numbered(ctx) == [[1, 2, 4], [5, 6, 12, 13, 14, 15], [7, 8]]
     reached_7 = {e.edge_type for e in ctx.tier2[0].reached_by}
     assert reached_7 == {"shared_code", "condition_to_family_history"}
     assert ctx.tier2[1].provenance.ehr_id == EHR_B
     record_4 = standard_corpus().records[3].record_id
     assert next(i for i in ctx.tier0 if i.record_id == record_4).tiers == {0, 1}
-    # The traps: 11 only through Tier 2, 13 only through EHR B.
+    # The traps: 11 only through Tier 2, 13 only through EHR B, 15 only through EHR C.
     restricted = await run(FakeTieredRetriever, "tiered", tiers=frozenset({0, 1}))
-    assert numbered(restricted) == [[1, 2, 4], [5, 6, 12, 13], []]
+    assert numbered(restricted) == [[1, 2, 4], [5, 6, 12, 13, 14, 15], []]
     alone = await run(FakeTieredRetriever, "tiered", ehr_ids=frozenset({EHR_A}))
     assert numbered(alone) == [[1, 2, 4], [5, 6], [7]]
+    two = await run(FakeTieredRetriever, "tiered", ehr_ids=frozenset({EHR_A, EHR_B}))
+    assert numbered(two) == [[1, 2, 4], [5, 6, 12, 13], [7, 8]]
+    without_b = await run(FakeTieredRetriever, "tiered", ehr_ids=frozenset({EHR_A, EHR_C}))
+    assert numbered(without_b) == [[1, 2, 4], [5, 6, 14, 15], [7]]
 
 
 @pytest.mark.anyio
@@ -1199,6 +1213,52 @@ class FlatLeaksUnderPrimacy(FakeFlatRetriever):
         return base + tier2_bonus(self) if base and req.time.primacy > 0 else base
 
 
+def tier2_links(retriever: FakeTieredRetriever, record: CanonicalRecord) -> int:
+    tier2 = retriever.corpus.in_tier2()
+    return sum(
+        e.src_record_id == record.record_id and e.dst_record_id in tier2
+        for e in retriever.corpus.edges
+    )
+
+
+Trigger = Callable[[RetrievalRequest, Scope], bool]
+
+
+def leaks_when(
+    trigger: Trigger, name: str, base: type[FakeTieredRetriever] = FakeTieredRetriever
+) -> type[FakeTieredRetriever]:
+    """A retriever that adds 0.5 per Tier 2 link to its scores, only when ``trigger`` holds."""
+
+    class Leaks(base):  # type: ignore[valid-type,misc]
+        async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+            self._leak = trigger(req, scope)
+            return await super().retrieve(req, scope)
+
+        def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+            base_score = super().score(req, record)
+            if base_score and self._leak:
+                return base_score + 0.5 * tier2_links(self, record)
+            return base_score
+
+    Leaks.__name__ = name
+    return Leaks
+
+
+LeaksWhenOnlyTheOwnEhrIsInScope = leaks_when(
+    lambda req, scope: 2 not in scope.tiers and scope.ehr_ids == {req.ehr_id},
+    "LeaksWhenOnlyTheOwnEhrIsInScope",
+)
+LeaksWhenAsOfIsGiven = leaks_when(
+    lambda req, scope: 2 not in scope.tiers and req.as_of is not None, "LeaksWhenAsOfIsGiven"
+)
+LeaksUnderAnotherHalfLife = leaks_when(
+    lambda req, scope: req.time.half_life_days != 30.0, "LeaksUnderAnotherHalfLife"
+)
+AqlLeaksWithoutRecency = leaks_when(
+    lambda req, scope: req.time.recency == 0, "AqlLeaksWithoutRecency", FakeFlatAqlRetriever
+)
+
+
 class ScoresCountOtherEhrs(FakeTieredRetriever):
     """Scores grow with the number of records of other EHRs."""
 
@@ -1229,6 +1289,15 @@ class FollowsIntoOtherEhrs(FakeTieredRetriever):
 
     def visible(self, record: CanonicalRecord, scope: Scope) -> frozenset[Tier]:
         return self.corpus.assignments[record.record_id].tiers & scope.tiers
+
+
+class FollowsIntoOtherEhrsUnderSeveral(FakeTieredRetriever):
+    """Keeps to the scope's EHRs when it holds one, but not when it holds several."""
+
+    def visible(self, record: CanonicalRecord, scope: Scope) -> frozenset[Tier]:
+        if len(scope.ehr_ids) > 1:
+            return self.corpus.assignments[record.record_id].tiers & scope.tiers
+        return super().visible(record, scope)
 
 
 class IgnoresFilters(FakeTieredRetriever):
@@ -1377,6 +1446,19 @@ class IgnoresAnUnreadyIndex(FakeTieredRetriever):
         return self.corpus.index_version or STANDARD_VERSION
 
 
+class RefusesAnUnreadyIndexOnlyUnderTheFullScope(FakeTieredRetriever):
+    """Raises over an index never ingested under the full scope; otherwise makes a version up."""
+
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+        self._full = scope.tiers == {0, 1, 2} and scope.ehr_ids == self.corpus.ehr_ids()
+        return await super().retrieve(req, scope)
+
+    def index_version(self, req: RetrievalRequest) -> IndexVersion:
+        if self._full:
+            return super().index_version(req)
+        return self.corpus.index_version or STANDARD_VERSION
+
+
 class FindsNothing(FakeTieredRetriever):
     """Gives an empty result: valid, but the checks would prove nothing on it."""
 
@@ -1451,7 +1533,37 @@ BROKEN: list[tuple[type[FakeTieredRetriever], Mode, Check, str]] = [
         check_withheld_tier2_reveals_nothing,
         "depends on Tier 2",
     ),
+    (
+        LeaksWhenOnlyTheOwnEhrIsInScope,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"EHRs requested only,.*depends on Tier 2",
+    ),
+    (
+        LeaksWhenAsOfIsGiven,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"\+as_of,.*depends on Tier 2",
+    ),
+    (
+        LeaksUnderAnotherHalfLife,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"\+half-life,.*depends on Tier 2",
+    ),
+    (
+        AqlLeaksWithoutRecency,
+        "flat_aql",
+        check_withheld_tier2_reveals_nothing,
+        r"\+recency 0,.*depends on Tier 2",
+    ),
     (ScoresCountOtherEhrs, "tiered", check_other_ehrs_reveal_nothing, "another EHR's data"),
+    (
+        FollowsIntoOtherEhrsUnderSeveral,
+        "tiered",
+        check_other_ehrs_reveal_nothing,
+        r"EHRs 2 of 3,.*another EHR's data",
+    ),
     (FollowsIntoOtherEhrs, "tiered", check_items_are_true_to_the_data, "outside the scope"),
     (FollowsIntoOtherEhrs, "tiered", check_other_ehrs_reveal_nothing, "another EHR's data"),
     (IgnoresEhrScope, "tiered", check_ehr_outside_the_scope_is_refused, "DID NOT RAISE"),
@@ -1489,6 +1601,12 @@ BROKEN: list[tuple[type[FakeTieredRetriever], Mode, Check, str]] = [
     (FlatAqlReadsTheClock, "flat_aql", check_result_answers_the_request, "index version"),
     (AnswersEveryMode, "tiered", check_other_modes_are_refused, "DID NOT RAISE"),
     (IgnoresAnUnreadyIndex, "tiered", check_unready_index_is_refused, "DID NOT RAISE"),
+    (
+        RefusesAnUnreadyIndexOnlyUnderTheFullScope,
+        "tiered",
+        check_unready_index_is_refused,
+        "DID NOT RAISE",
+    ),
     (FindsNothing, "tiered", check_example_reaches_every_tier, "gives no item in tier 0"),
     (FindsNothing, "tiered", check_entry_items_answer_the_request, "gives no entry item"),
     (FindsNothing, "tiered", check_withheld_tier2_reveals_nothing, "gives no Tier 2 item"),
@@ -1543,6 +1661,14 @@ async def test_the_ehr_checks_refuse_a_corpus_of_one_ehr(check: Check) -> None:
     alone = replace(case, corpus=case.corpus.only_ehrs(frozenset({EHR_A})))
     with pytest.raises(AssertionError, match="the corpus has one EHR"):
         await check(alone)
+
+
+@pytest.mark.anyio
+async def test_the_other_ehr_check_refuses_a_corpus_of_two_ehrs() -> None:
+    case = make_case(FakeTieredRetriever)
+    two = replace(case, corpus=case.corpus.only_ehrs(frozenset({EHR_A, EHR_B})))
+    with pytest.raises(AssertionError, match="the corpus has two EHRs"):
+        await check_other_ehrs_reveal_nothing(two)
 
 
 def test_a_corpus_never_ingested_has_no_version() -> None:
