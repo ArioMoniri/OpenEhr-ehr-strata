@@ -361,12 +361,19 @@ def test_a_query_is_semantic_lexical_or_filter_only() -> None:
         {"vector": (math.nan, 1.0)},
         {"vector": (0.0, 0.0)},
         {"text": "  "},
+        # ADR-0013: the past band is never a semantic entry point.
+        {"vector": (1.0, 0.0), "include_past": True},
     ],
     ids=str,
 )
 def test_tier_query_rejects(changes: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         TierQuery(**({"ehr_id": EHR_A, "k": 5} | changes))
+
+
+def test_the_past_band_is_reached_by_text_or_filters() -> None:
+    assert TierQuery(ehr_id=EHR_A, k=5, include_past=True).include_past
+    assert TierQuery(ehr_id=EHR_A, k=5, text="fracture", include_past=True).include_past
 
 
 # --- QuantityPredicate and StructuredFilter: shape ------------------------------------------

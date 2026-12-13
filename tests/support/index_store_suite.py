@@ -209,11 +209,16 @@ class IndexStoreSuite:
         entry_points = await stores.full.search(0, by_vector(0))
         assert [(h.record_id, h.band) for h in entry_points] == [(current.record_id, "current")]
 
-        everything = await stores.full.search(0, by_vector(0, include_past=True))
-        assert [(h.record_id, h.band) for h in everything] == [
+        # The past band is reached by a structured query, never by a semantic one.
+        everything = await stores.full.search(0, by_filter(include_past=True))
+        assert {(h.record_id, h.band) for h in everything} == {
             (past.record_id, "past"),
             (current.record_id, "current"),
-        ]
+        }
+        lexical = await stores.full.search(
+            0, TierQuery(ehr_id=EHR_A, text="then", k=10, include_past=True)
+        )
+        assert [(h.record_id, h.band) for h in lexical] == [(past.record_id, "past")]
 
     async def test_text_search_finds_the_word(self, stores: StorePair) -> None:
         first, second = make_record(1), make_record(2)
@@ -389,6 +394,129 @@ class IndexStoreSuite:
         from_b1 = await stores.full.neighbours([b1.record_id], 1, None)
         assert [n.hit.record_id for n in from_b1] == [b2.record_id]
 
+    async def test_neighbours_do_not_follow_edges_backwards(self, stores: StorePair) -> None:
+        source, target = make_record(1), make_record(2)
+        await stores.full.upsert(source, make_assignment(source, {1}), "s", unit_vector(0))
+        await stores.full.upsert(target, make_assignment(target, {1}), "t", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+
+        assert len(await stores.full.neighbours([source.record_id], 1, None)) == 1
+        assert await stores.full.neighbours([target.record_id], 1, None) == []
+
+    async def test_neighbours_reach_the_past_band_of_tier0(self, stores: StorePair) -> None:
+        # ADR-0013: past records are no entry points, but edges lead to them.
+        chronic, old_event = make_record(1), make_record(2)
+        await stores.full.upsert(chronic, make_assignment(chronic, {1}), "c", unit_vector(0))
+        await stores.full.upsert(
+            old_event, make_assignment(old_event, {0}, band="past"), "o", unit_vector(1)
+        )
+        await stores.full.replace_edges(EHR_A, [edge(chronic.record_id, old_event.record_id)])
+
+        (found,) = await stores.full.neighbours([chronic.record_id], 0, None)
+        assert (found.hit.record_id, found.hit.tier, found.hit.band) == (
+            old_event.record_id,
+            0,
+            "past",
+        )
+
+    async def test_two_edges_may_differ_only_in_their_evidence(self, stores: StorePair) -> None:
+        # Two records that share two codes are linked twice, once per code.
+        first, second = make_record(1), make_record(2)
+        await stores.full.upsert(first, make_assignment(first, {1}), "a", unit_vector(0))
+        await stores.full.upsert(second, make_assignment(second, {1}), "b", unit_vector(1))
+        by_x1 = edge(first.record_id, second.record_id, evidence={"code": "local:x1"})
+        by_x2 = edge(first.record_id, second.record_id, evidence={"code": "local:x2"})
+        await stores.full.replace_edges(EHR_A, [by_x1, by_x2])
+
+        found = await stores.full.neighbours([first.record_id], 1, None)
+        assert sorted(n.edge.evidence["code"] for n in found) == ["local:x1", "local:x2"]
+        assert {n.hit.record_id for n in found} == {second.record_id}
+
+    async def test_the_same_edge_twice_is_refused(self, stores: StorePair) -> None:
+        first, second = make_record(1), make_record(2)
+        await stores.full.upsert(first, make_assignment(first, {1}), "a", unit_vector(0))
+        await stores.full.upsert(second, make_assignment(second, {1}), "b", unit_vector(1))
+        kept = edge(first.record_id, second.record_id, edge_type="same_folder")
+        await stores.full.replace_edges(EHR_A, [kept])
+
+        # The weight is not part of what an edge is.
+        twice = [
+            edge(first.record_id, second.record_id, weight=1.0),
+            edge(first.record_id, second.record_id, weight=0.5),
+        ]
+        with pytest.raises(ValueError, match="edge"):
+            await stores.full.replace_edges(EHR_A, twice)
+        # A refused call changes nothing.
+        found = await stores.full.neighbours([first.record_id], 1, None)
+        assert [n.edge for n in found] == [kept]
+
+    async def test_an_edge_to_a_record_that_is_not_stored_is_refused(
+        self, stores: StorePair
+    ) -> None:
+        stored, unassigned = make_record(1), make_record(2)
+        await stores.full.upsert(stored, make_assignment(stored, {1}), "a", unit_vector(0))
+        await stores.full.upsert(unassigned, make_assignment(unassigned, ()), "b", unit_vector(1))
+
+        for dangling in (
+            edge(stored.record_id, unassigned.record_id),
+            edge(unassigned.record_id, stored.record_id),
+        ):
+            with pytest.raises(ValueError, match="edge"):
+                await stores.full.replace_edges(EHR_A, [dangling])
+        assert await stores.full.neighbours([stored.record_id], 1, None) == []
+
+    async def test_a_source_in_two_tiers_gives_one_neighbour(self, stores: StorePair) -> None:
+        source, target = make_record(1), make_record(2)
+        await stores.full.upsert(source, make_assignment(source, {0, 1}), "s", unit_vector(0))
+        await stores.full.upsert(target, make_assignment(target, {1}), "t", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+
+        found = await stores.full.neighbours([source.record_id], 1, None)
+        assert [n.hit.record_id for n in found] == [target.record_id]
+
+    async def test_a_target_in_two_tiers_is_reached_in_each(self, stores: StorePair) -> None:
+        source, target = make_record(1), make_record(2)
+        await stores.full.upsert(source, make_assignment(source, {0}), "s", unit_vector(0))
+        await stores.full.upsert(target, make_assignment(target, {0, 1}), "t", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+
+        for tier in (0, 1):
+            (found,) = await stores.full.neighbours([source.record_id], tier, None)  # type: ignore[arg-type]
+            assert (found.hit.record_id, found.hit.tier) == (target.record_id, tier)
+
+    async def test_upsert_keeps_the_edges_of_memberships_it_keeps(self, stores: StorePair) -> None:
+        source, target = make_record(1), make_record(2)
+        await stores.full.upsert(source, make_assignment(source, {1}), "s", unit_vector(0))
+        await stores.full.upsert(target, make_assignment(target, {1}), "t", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+
+        await stores.full.upsert(target, make_assignment(target, {1}), "changed", unit_vector(2))
+        await stores.full.upsert(source, make_assignment(source, {0, 1}), "s", unit_vector(0))
+
+        (found,) = await stores.full.neighbours([source.record_id], 1, None)
+        assert found.hit.text == "changed"
+
+    async def test_upsert_removes_the_edges_of_memberships_it_removes(
+        self, stores: StorePair
+    ) -> None:
+        source, target = make_record(1), make_record(2)
+        await stores.full.upsert(source, make_assignment(source, {1}), "s", unit_vector(0))
+        await stores.full.upsert(target, make_assignment(target, {1}), "t", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+
+        # The target moves to Tier 2. Its ID and the evidence must not stay
+        # behind where a reader without the scope can see them; the edge
+        # comes back when the links are rebuilt.
+        await stores.full.upsert(target, make_assignment(target, {2}), "t", unit_vector(1))
+
+        for store in (stores.full, stores.restricted):
+            assert await store.neighbours([source.record_id], 1, None) == []
+        assert await stores.full.neighbours([source.record_id], 2, None) == []
+
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+        assert len(await stores.full.neighbours([source.record_id], 2, None)) == 1
+        assert await stores.restricted.neighbours([source.record_id], 1, None) == []
+
     # --- Tier 2 isolation -------------------------------------------------------------
 
     async def test_tier2_is_refused_without_the_scope(self, stores: StorePair) -> None:
@@ -418,6 +546,44 @@ class IndexStoreSuite:
             assert hereditary.record_id not in {h.record_id for h in hits}
             found = await stores.restricted.neighbours([chronic.record_id], tier, None)  # type: ignore[arg-type]
             assert found == []
+
+    async def test_an_edge_out_of_tier2_is_hidden_without_the_scope(
+        self, stores: StorePair
+    ) -> None:
+        hereditary, chronic = make_record(1), make_record(2)
+        await stores.full.upsert(hereditary, make_assignment(hereditary, {2}), "h", unit_vector(0))
+        await stores.full.upsert(chronic, make_assignment(chronic, {1}), "c", unit_vector(1))
+        await stores.full.replace_edges(EHR_A, [edge(hereditary.record_id, chronic.record_id)])
+
+        # With the scope the edge is followed from Tier 2 into Tier 1.
+        (found,) = await stores.full.neighbours([hereditary.record_id], 1, None)
+        assert found.hit.record_id == chronic.record_id
+        # Without it the edge does not exist: its source ID and its evidence
+        # belong to Tier 2, even though the destination does not.
+        assert await stores.restricted.neighbours([hereditary.record_id], 1, None) == []
+
+    async def test_a_lower_tier_row_does_not_name_the_tier2_rules(self, stores: StorePair) -> None:
+        # The names of the rules that fired would tell a reader without the
+        # scope that the record is also in Tier 2.
+        both = make_record(1)
+        rules = ("T1-CHRONIC", "T2-HEREDITARY")
+        await stores.full.upsert(
+            both, make_assignment(both, {0, 1, 2}, rules_fired=rules), "b", unit_vector(0)
+        )
+        lower_only = make_record(2)
+        await stores.full.upsert(
+            lower_only, make_assignment(lower_only, {1}, rules_fired=rules), "l", unit_vector(1)
+        )
+
+        for tier in (0, 1):
+            hits = await stores.restricted.search(tier, by_filter())  # type: ignore[arg-type]
+            (hit,) = [h for h in hits if h.record_id == both.record_id]
+            assert hit.rules_fired == ()
+        (in_tier2,) = await stores.full.search(2, by_filter())
+        assert in_tier2.rules_fired == rules
+        # A record that is not in Tier 2 keeps its trace.
+        hits = await stores.restricted.search(1, by_vector(1, k=1))
+        assert (hits[0].record_id, hits[0].rules_fired) == (lower_only.record_id, rules)
 
     # --- fingerprint --------------------------------------------------------------------
 
@@ -451,6 +617,30 @@ class IndexStoreSuite:
             return await stores.full.fingerprint()
 
         assert await fill([0, 1, 2], [0, 1]) == await fill([2, 0, 1], [1, 0])
+
+    async def test_fingerprint_depends_on_vectors_membership_and_edges(
+        self, stores: StorePair
+    ) -> None:
+        first, second = make_record(1), make_record(2)
+        seen: list[str] = []
+
+        async def state(tiers: set[int], vector: list[float], edges: list[Edge]) -> None:
+            await stores.full.upsert(first, make_assignment(first, {1}), "a", unit_vector(0))
+            await stores.full.upsert(second, make_assignment(second, tiers), "b", vector)  # type: ignore[arg-type]
+            await stores.full.replace_edges(EHR_A, edges)
+            seen.append(await stores.full.fingerprint())
+
+        link = edge(first.record_id, second.record_id)
+        await state({1}, unit_vector(1), [])
+        await state({1}, unit_vector(2), [])  # another vector
+        await state({1, 2}, unit_vector(2), [])  # another membership
+        await state({0, 1}, unit_vector(2), [])  # yet another
+        await state({0, 1}, unit_vector(2), [link])  # an edge
+        await state({0, 1}, unit_vector(2), [edge(first.record_id, second.record_id, weight=0.5)])
+        await state({0, 1}, unit_vector(2), [link])
+
+        assert len(set(seen[:6])) == 6
+        assert seen[6] == seen[4]
 
 
 __all__ = ["IndexStoreSuite", "StorePair", "by_filter", "by_vector", "edge"]

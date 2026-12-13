@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from importlib import resources
+from pathlib import Path
 from typing import get_args
 
 import pytest
@@ -44,9 +45,9 @@ def test_every_numbered_file_is_loaded_and_nothing_else() -> None:
         assert migration.checksum == hashlib.sha256(sql.encode("utf-8")).hexdigest()
 
 
-def test_the_other_sql_files_are_the_two_the_runner_names() -> None:
+def test_the_other_sql_files_are_the_three_the_runner_names() -> None:
     others = {name for name in _sql_files() if not FILE_NAME.match(name)}
-    assert others == {"drop_all.sql", "schema_migrations.sql"}
+    assert others == {"check_roles.sql", "drop_all.sql", "schema_migrations.sql"}
 
 
 def test_migrations_are_read_as_package_resources() -> None:
@@ -98,3 +99,23 @@ def test_embedding_type_refuses_dimensions_hnsw_cannot_index(dim: object) -> Non
 )
 def test_embedding_type_follows_the_hnsw_limits(dim: int, expected: str) -> None:
     assert migrations.embedding_type(dim) == expected
+
+
+def test_sql_files_are_checked_out_with_unix_line_ends(repo_root: Path) -> None:
+    # The checksum of an applied migration is compared with its file, so a
+    # checkout that rewrites line ends would make every migration look edited.
+    attributes = (repo_root / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "*.sql text eol=lf" in attributes
+    for name, sql in _sql_files().items():
+        assert "\r" not in sql, name
+
+
+@pytest.mark.parametrize("fts_config", ["", " english", "English", "english;", "a b", 7, None])
+def test_fts_config_must_be_a_plain_name(fts_config: object) -> None:
+    with pytest.raises(ValueError, match="fts_config"):
+        migrations.check_fts_config(fts_config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("fts_config", ["english", "simple", "pg_catalog_x"])
+def test_fts_config_accepts_a_configuration_name(fts_config: str) -> None:
+    assert migrations.check_fts_config(fts_config) == fts_config

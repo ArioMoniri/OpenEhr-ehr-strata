@@ -118,10 +118,26 @@ def record_row(n: int = 1, **changes: Any) -> dict[str, Any]:
         "as_of": "2026-12-01T00:00:00+00:00",
     }
     row |= changes
+    if "record" not in changes:
+        # The whole CanonicalRecord as JSON. The database checks only that it
+        # names the same record and the same place as the columns beside it.
+        row["record"] = json.dumps(
+            {
+                "record_id": row["record_id"],
+                "provenance": {
+                    "composition_uid": row["composition_uid"],
+                    "entry_path": row["entry_path"],
+                },
+                "rm_type": "EVALUATION",
+                "qualifiers": {"course_label": "at0094"},
+            },
+            default=lambda value: None,
+        )
     return {column: value for column, value in row.items() if value is not ...}
 
 
 CASTS = {
+    "record": "jsonb",
     "ehr_id": "uuid",
     "time_committed": "timestamptz",
     "entry_time": "timestamptz",
@@ -273,6 +289,7 @@ async def test_records_have_the_columns_of_the_spec(db: asyncpg.Connection) -> N
         "entry_time": "timestamp with time zone",
         "band": "text",
         "text": "text",
+        "record": "jsonb",
         "embedding": f"vector({DIM})",
         "fts": "tsvector",
         "rules_fired": "text[]",
@@ -345,17 +362,20 @@ async def test_meta_records_the_model_and_the_dimension(db: asyncpg.Connection) 
         "vector",
     )
     assert (meta.rules_version, meta.as_of, meta.ingestion_watermark) == (None, None, None)
+    assert meta.fts_config == "english"
     assert await db.fetchval("SELECT count(*) FROM public.meta") == 1
     # One index, one model: a second row is refused.
     with pytest.raises(asyncpg.PostgresError):
         await db.execute(
-            "INSERT INTO public.meta (singleton, embedding_model_id, embedding_dim, embedding_type)"
-            " VALUES (false, 'other', 8, 'vector')"
+            "INSERT INTO public.meta "
+            "(singleton, embedding_model_id, embedding_dim, embedding_type, fts_config)"
+            " VALUES (false, 'other', 8, 'vector', 'english')"
         )
     with pytest.raises(asyncpg.UniqueViolationError):
         await db.execute(
-            "INSERT INTO public.meta (embedding_model_id, embedding_dim, embedding_type)"
-            " VALUES ('other', 8, 'vector')"
+            "INSERT INTO public.meta "
+            "(embedding_model_id, embedding_dim, embedding_type, fts_config)"
+            " VALUES ('other', 8, 'vector', 'english')"
         )
 
 
@@ -632,7 +652,22 @@ async def test_writer_writes_every_tier_but_cannot_change_the_schema(
             await db.execute(f"UPDATE {tier}.records SET text = 'changed'")
         await insert(db, "public.edges", edge_row(0, 1))
         await insert(db, "tier2.edges", edge_row(1, 2))
-        await db.execute("UPDATE public.meta SET rules_version = 'v0.1'")
+        await db.execute(
+            "UPDATE public.meta SET rules_version = 'v0.1', as_of = now(), "
+            "ingestion_watermark = now()"
+        )
+        # What the index was built with is not the writer's to change.
+        for forbidden in (
+            "UPDATE public.meta SET embedding_dim = 8",
+            "UPDATE public.meta SET embedding_model_id = 'other'",
+            "UPDATE public.meta SET embedding_type = 'halfvec'",
+            "UPDATE public.meta SET fts_config = 'simple'",
+            "DELETE FROM public.meta",
+            "INSERT INTO public.meta (singleton, embedding_model_id, embedding_dim, "
+            "embedding_type, fts_config) VALUES (false, 'x', 8, 'vector', 'english')",
+        ):
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await db.execute(forbidden)
         assert await db.fetchval("SELECT count(*) FROM tier2.records") == 1
         await db.execute("DELETE FROM tier2.records")
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
@@ -883,6 +918,7 @@ async def test_a_quantity_code_is_whole_or_absent(db: asyncpg.Connection) -> Non
 # --- Provenance on every stored item (invariant I2) ----------------------------------------------
 
 PROVENANCE_COLUMNS = (
+    "record",
     "ehr_id",
     "composition_uid",
     "entry_path",
@@ -1034,6 +1070,7 @@ async def test_edge_tables_have_the_same_columns(db: asyncpg.Connection, table: 
         ("source", "text", "NO"),
         ("evidence", "jsonb", "NO"),
         ("weight", "double precision", "NO"),
+        ("evidence_hash", "text", "NO"),
     ]
 
 
@@ -1071,3 +1108,298 @@ async def test_an_edge_names_its_source_and_carries_evidence(
 async def test_edge_columns_are_required(db: asyncpg.Connection, column: str) -> None:
     with pytest.raises(asyncpg.NotNullViolationError):
         await insert(db, "tier2.edges", edge_row(1, 2, **{column: ...}))
+
+
+# --- Review of pull request 70 --------------------
+
+
+@pytest.mark.parametrize("tier", TIERS)
+async def test_every_row_carries_the_whole_record(db: asyncpg.Connection, tier: str) -> None:
+    # ADR-0013: retier recomputes membership from the index alone, so the row
+    # holds everything assign() and the link sources read.
+    await insert_record(db, tier, 1)
+    stored = json.loads(await db.fetchval(f"SELECT record::text FROM {tier}.records"))
+    assert stored["record_id"] == f"{1:064x}"
+    assert stored["rm_type"] == "EVALUATION"
+    assert stored["qualifiers"] == {"course_label": "at0094"}
+
+
+async def test_numbers_inside_the_record_stay_numbers(db: asyncpg.Connection) -> None:
+    record = {
+        "record_id": f"{1:064x}",
+        "provenance": {
+            "composition_uid": f"{OBJECT_ID.format(n=1)}::local.ehrbase.org::1",
+            "entry_path": "/content[openEHR-EHR-EVALUATION.problem_diagnosis.v1]",
+        },
+        "quantities": [{"name": "Result", "magnitude": 10.5, "units": "mmol/L"}],
+    }
+    await insert_record(db, "tier1", 1, record=json.dumps(record))
+    kind = await db.fetchval(
+        "SELECT jsonb_typeof(record #> '{quantities,0,magnitude}') FROM tier1.records"
+    )
+    assert kind == "number"
+    assert await db.fetchval(
+        "SELECT (record #>> '{quantities,0,magnitude}')::double precision > 9 FROM tier1.records"
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "[]",
+        '"text"',
+        "{}",
+        {"record_id": "f" * 64},
+        {"provenance": {"composition_uid": "c0000000-0000-4000-8000-000000000009::x::1"}},
+        {"provenance": {"entry_path": "/content[other]"}},
+        {"provenance": None},
+    ],
+    ids=str,
+)
+async def test_the_record_must_agree_with_its_columns(
+    db: asyncpg.Connection, record: str | dict[str, Any]
+) -> None:
+    if isinstance(record, dict):
+        good = json.loads(record_row(1)["record"])
+        provenance = record.get("provenance", good["provenance"])
+        if isinstance(provenance, dict):
+            provenance = good["provenance"] | provenance
+        record = json.dumps(good | record | {"provenance": provenance})
+    with pytest.raises(asyncpg.CheckViolationError):
+        await insert_record(db, "tier1", 1, record=record)
+
+
+async def test_meta_records_the_text_search_configuration(empty: asyncpg.Connection) -> None:
+    await migrations.init(empty, model_id=MODEL_ID, dim=DIM, fts_config="simple")
+    meta = await migrations.read_meta(empty)
+    assert meta is not None
+    assert meta.fts_config == "simple"
+    # "simple" does not stem: the generated column really uses the configuration.
+    await insert_record(empty, "tier1", 1, text="Fracture of the left radius")
+    fts = await empty.fetchval("SELECT fts::text FROM tier1.records")
+    assert "'fracture'" in fts
+    assert "'the'" in fts
+
+    await migrations.init(empty, model_id=MODEL_ID, dim=DIM, fts_config="simple")
+    with pytest.raises(migrations.IndexConfigMismatchError, match="rebuild"):
+        await migrations.init(empty, model_id=MODEL_ID, dim=DIM)
+    with pytest.raises(migrations.IndexConfigMismatchError, match="rebuild"):
+        await migrations.init(empty, model_id=MODEL_ID, dim=DIM, fts_config="english")
+
+
+@pytest.mark.parametrize("fts_config", ["", "klingon", "english'; DROP TABLE x; --", "ENGLISH "])
+async def test_an_unknown_text_search_configuration_is_refused(
+    empty: asyncpg.Connection, fts_config: str
+) -> None:
+    with pytest.raises((ValueError, migrations.MigrationError), match="fts_config"):
+        await migrations.init(empty, model_id=MODEL_ID, dim=DIM, fts_config=fts_config)
+    assert await relations(empty) == set()
+
+
+async def test_init_builds_an_index_at_the_largest_dimension(empty: asyncpg.Connection) -> None:
+    await migrations.init(empty, model_id="test/widest", dim=4000)
+    meta = await migrations.read_meta(empty)
+    assert meta is not None
+    assert (meta.embedding_dim, meta.embedding_type) == (4000, "halfvec")
+    await insert_record(empty, "tier0", 1, embedding=vector_text([1.0] * 4000))
+    assert await empty.fetchval("SELECT count(*) FROM pg_indexes WHERE indexdef LIKE '%hnsw%'") == 3
+
+
+async def test_two_inits_at_once_apply_each_migration_once(empty_dsn: str) -> None:
+    first, second = await asyncpg.connect(empty_dsn), await asyncpg.connect(empty_dsn)
+    try:
+        applied = await asyncio.gather(
+            migrations.init(first, model_id=MODEL_ID, dim=DIM),
+            migrations.init(second, model_id=MODEL_ID, dim=DIM),
+        )
+        known = tuple(m.version for m in migrations.load_migrations())
+        assert sorted(applied) == [(), known]
+        assert await first.fetchval("SELECT count(*) FROM public.schema_migrations") == len(known)
+    finally:
+        await first.close()
+        await second.close()
+
+
+async def test_init_waits_for_the_lock_another_init_holds(empty_dsn: str) -> None:
+    holder, waiter = await asyncpg.connect(empty_dsn), await asyncpg.connect(empty_dsn)
+    try:
+        transaction = holder.transaction()
+        await transaction.start()
+        await holder.execute("SELECT pg_advisory_xact_lock($1)", migrations.ADVISORY_LOCK_KEY)
+        task = asyncio.ensure_future(migrations.init(waiter, model_id=MODEL_ID, dim=DIM))
+        await asyncio.sleep(0.5)
+        assert not task.done(), "init did not wait for the advisory lock"
+        await transaction.rollback()
+        assert await asyncio.wait_for(task, timeout=30) != ()
+    finally:
+        await holder.close()
+        await waiter.close()
+
+
+# --- Functions and default privileges --------------------
+
+
+@pytest.mark.parametrize("role", ["strata_reader", "strata_writer"])
+async def test_a_later_function_is_closed_until_it_is_granted(
+    db: asyncpg.Connection, role: str
+) -> None:
+    # A SECURITY DEFINER function runs as its owner and could hand Tier 2 to
+    # anyone allowed to call it. New functions are therefore executable by
+    # nobody but their owner until a migration grants them.
+    await insert_record(db, "tier2", 1)
+    await db.execute(
+        "CREATE FUNCTION public.tier2_count() RETURNS bigint LANGUAGE sql SECURITY DEFINER "
+        "AS 'SELECT count(*) FROM tier2.records'"
+    )
+    assert await db.fetchval("SELECT public.tier2_count()") == 1
+    assert not await db.fetchval(
+        "SELECT has_function_privilege($1, 'public.tier2_count()', 'EXECUTE')", role
+    )
+    await db.execute(f"SET ROLE {role}")
+    try:
+        with pytest.raises(asyncpg.InsufficientPrivilegeError, match="permission denied"):
+            await db.fetchval("SELECT public.tier2_count()")
+    finally:
+        await db.execute("RESET ROLE")
+
+
+async def test_no_function_of_the_index_is_open_to_public(db: asyncpg.Connection) -> None:
+    rows = await db.fetch(
+        """
+        SELECT p.oid::regprocedure::text AS name
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname IN ('tier0', 'tier1', 'tier2')
+          AND has_function_privilege('public', p.oid, 'EXECUTE')
+        """
+    )
+    assert [row["name"] for row in rows] == []
+    # pgvector's own functions stay callable: without them nobody could search.
+    await db.execute("SET ROLE strata_reader")
+    try:
+        assert await db.fetchval("SELECT '[1,0]'::vector <=> '[1,0]'::vector") == 0
+    finally:
+        await db.execute("RESET ROLE")
+
+
+async def test_drop_all_restores_the_default_function_privileges(db: asyncpg.Connection) -> None:
+    assert await db.fetchval("SELECT count(*) FROM pg_default_acl") == 1
+    await migrations.drop_all(db)
+    assert await db.fetchval("SELECT count(*) FROM pg_default_acl") == 0
+
+
+# --- Roles that already exist on the server --------------------
+
+ROLE_DEFECTS = {
+    "login": ("ALTER ROLE strata_reader LOGIN", "ALTER ROLE strata_reader NOLOGIN"),
+    "createrole": ("ALTER ROLE strata_writer CREATEROLE", "ALTER ROLE strata_writer NOCREATEROLE"),
+    "bypassrls": (
+        "ALTER ROLE strata_reader_t2 BYPASSRLS",
+        "ALTER ROLE strata_reader_t2 NOBYPASSRLS",
+    ),
+    "t2 is no reader": (
+        "REVOKE strata_reader FROM strata_reader_t2",
+        "GRANT strata_reader TO strata_reader_t2",
+    ),
+    "reader is t2": (
+        "GRANT strata_reader_t2 TO strata_reader",
+        "REVOKE strata_reader_t2 FROM strata_reader",
+    ),
+    "reader is writer": (
+        "GRANT strata_writer TO strata_reader",
+        "REVOKE strata_writer FROM strata_reader",
+    ),
+}
+
+
+@pytest.mark.parametrize("defect", sorted(ROLE_DEFECTS))
+async def test_init_refuses_roles_that_are_not_what_it_would_create(
+    db: asyncpg.Connection, index_dsn: str, defect: str
+) -> None:
+    """The roles belong to the server; one that exists already may have been made differently."""
+    spoil, repair = ROLE_DEFECTS[defect]
+    other = await _create_database(index_dsn)
+    try:
+        fresh = await asyncpg.connect(_with_database(index_dsn, other))
+        try:
+            if defect == "reader is t2":
+                # PostgreSQL refuses a membership loop, so the legitimate one goes first.
+                await db.execute("REVOKE strata_reader FROM strata_reader_t2")
+            await db.execute(spoil)
+            try:
+                # On a database that has no index yet ...
+                with pytest.raises(migrations.MigrationError, match="strata_"):
+                    await migrations.init(fresh, model_id=MODEL_ID, dim=DIM)
+                assert await relations(fresh) == set()
+                # ... and on one that is already up to date.
+                with pytest.raises(migrations.MigrationError, match="strata_"):
+                    await migrations.init(db, model_id=MODEL_ID, dim=DIM)
+            finally:
+                await db.execute(repair)
+                await db.execute("GRANT strata_reader TO strata_reader_t2")
+            assert await migrations.init(fresh, model_id=MODEL_ID, dim=DIM) != ()
+            assert await migrations.init(db, model_id=MODEL_ID, dim=DIM) == ()
+        finally:
+            await fresh.close()
+    finally:
+        await _drop_database(index_dsn, other)
+
+
+# --- Edge identity and edges of rows that go away --------------------
+
+
+@pytest.mark.parametrize("table", ["public.edges", "tier2.edges"])
+async def test_edges_may_differ_only_in_their_evidence(db: asyncpg.Connection, table: str) -> None:
+    tiers = (0, 1) if table == "public.edges" else (1, 2)
+    await insert(db, table, edge_row(*tiers, evidence=json.dumps({"code": "local:x1"})))
+    await insert(db, table, edge_row(*tiers, evidence=json.dumps({"code": "local:x2"})))
+    # The same edge again, whatever its weight and however its evidence is written.
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await insert(db, table, edge_row(*tiers, evidence='{ "code" : "local:x1" }', weight=0.5))
+    two_keys = edge_row(*tiers, evidence=json.dumps({"a": "1", "b": "2"}))
+    await insert(db, table, two_keys)
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await insert(db, table, two_keys | {"evidence": json.dumps({"b": "2", "a": "1"})})
+    with pytest.raises(asyncpg.PostgresError):
+        await insert(db, table, edge_row(*tiers, evidence_hash="chosen by the writer"))
+
+
+async def test_deleting_a_row_deletes_its_edges_in_that_tier(db: asyncpg.Connection) -> None:
+    one, two, three = f"{1:064x}", f"{2:064x}", f"{3:064x}"
+    await insert_record(db, "tier1", 1)
+    await insert_record(db, "tier0", 1)  # record 1 is in tiers 0 and 1
+    await insert_record(db, "tier1", 2)
+    await insert_record(db, "tier2", 3)
+
+    def row(src: str, src_tier: int, dst: str, dst_tier: int) -> dict[str, Any]:
+        return edge_row(src_tier, dst_tier, src_record_id=src, dst_record_id=dst)
+
+    await insert(db, "public.edges", row(one, 1, two, 1))
+    await insert(db, "public.edges", row(one, 0, two, 1))
+    await insert(db, "public.edges", row(two, 1, one, 0))
+    await insert(db, "tier2.edges", row(one, 1, three, 2))
+    await insert(db, "tier2.edges", row(one, 0, three, 2))
+    await insert(db, "tier2.edges", row(three, 2, two, 1))
+
+    async def edges() -> set[tuple[str, str, int, int]]:
+        rows = await db.fetch(
+            "SELECT src_record_id, dst_record_id, src_tier, dst_tier FROM public.edges "
+            "UNION ALL SELECT src_record_id, dst_record_id, src_tier, dst_tier FROM tier2.edges"
+        )
+        return {(r[0][-1], r[1][-1], r[2], r[3]) for r in rows}
+
+    # Record 1 leaves Tier 1 (for example because it moved to Tier 2).
+    await db.execute("SET ROLE strata_writer")
+    try:
+        await db.execute("DELETE FROM tier1.records WHERE record_id = $1", one)
+    finally:
+        await db.execute("RESET ROLE")
+    assert await edges() == {("1", "2", 0, 1), ("2", "1", 1, 0), ("1", "3", 0, 2), ("3", "2", 2, 1)}
+
+    # An update keeps the edges.
+    await db.execute("UPDATE tier1.records SET text = 'changed' WHERE record_id = $1", two)
+    assert len(await edges()) == 4
+
+    await db.execute("DELETE FROM tier2.records WHERE record_id = $1", three)
+    assert await edges() == {("1", "2", 0, 1), ("2", "1", 1, 0)}
+    await db.execute("DELETE FROM tier0.records")
+    assert await edges() == set()
