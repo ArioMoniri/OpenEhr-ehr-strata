@@ -266,3 +266,18 @@ Keep a Changelog; the project has not made a release yet.
   `ehr_strata.links`; conventions in an amendment to ADR-0020. An
   integration test pins that EHRbase 2.40.0 refuses unencoded entry paths in
   absolute LINK targets with 400 and stores encoded ones verbatim (#28).
+- Structured filters for retrieval in `ehr_strata.retrieval.filters`:
+  `filtered_query` builds the `TierQuery` that carries a request's filters,
+  `check_filters` refuses a filter that compares a string containing NUL
+  or a lone surrogate (the database can hold neither, so it could never
+  match) with `FilterValueError`, `compared_fields` and `compared_strings`
+  list the values a filter sends as parameters and `matches_all` is the
+  reference meaning of a tuple of filters. The SQL stays the index store's own translation; tests on the
+  real database show that it selects exactly what the contract selects over
+  a grid of more than 4,400 filters (one quantity per predicate, numbers as
+  doubles, exact units strings, inclusive `between`, `time_from` inclusive
+  and `time_to` exclusive as instants in any session time zone, undated
+  records), that hostile strings leave the statement
+  byte-identical and change nothing, and that a filtered search below Tier
+  2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
+  (#33).

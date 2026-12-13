@@ -360,3 +360,68 @@ What the suite cannot check, and the mode issues test themselves:
 
 ## Status
 Proposed.
+
+## Amendment (issue #33): how filters reach the index
+
+- **One translation, the store's.** `PostgresIndexStore.search_sql` already
+  translates `StructuredFilter`s into SQL over the `records`, `codes` and
+  `quantities` tables of one tier schema (#22): schema names from the
+  store's fixed tuple, every value a bound parameter, magnitudes cast to
+  `float8`, units compared with `=`. `ehr_strata.retrieval.filters` does not
+  translate again, so there is one meaning in SQL to keep in step with
+  `matches`, not two. Retrievers build every index query that carries a
+  request's filters with `filters.filtered_query` and run it with
+  `IndexStore.search`. Filters are passed to the store, not composed into
+  SQL by the retrievers: the store also owns the tier scope check and the
+  Tier 0 band literal, which a composed statement would have to repeat.
+- **What the tests pin on the real database.** The store's results equal
+  `matches_all` over the stored records for a grid of 4,464 filters in
+  Tier 0 (with and without the past band) and Tier 1, and for every pair of
+  44 one-condition filters: a predicate holds for one quantity (the code or
+  name of one row and the units and magnitude of another never match
+  together), magnitudes as doubles (`"10" < "9.5"` as text
+  does not matter, `0.1 + 0.2 = 0.3` is false, `-0.0 = 0.0` is true, `5e-324`
+  and `1e308` compare), `between` with both bounds included, units as exact
+  strings under the database's collation (case, spaces, the micro sign
+  against Greek mu and NFC against NFD are different units; nothing is
+  converted), codes by terminology and code, `time_from` inclusive and
+  `time_to` exclusive as instants whatever the offset, with the sessions in
+  a zone with summer time and entries on both sides of its end (so a
+  comparison through the text form of an instant would fail), no record without an
+  entry time under a time filter, and no restriction from an empty filter
+  or an empty tuple.
+- **Hostile strings are data.** For each compared field (code,
+  archetype, quantity name, quantity code, units) the statement is
+  byte-identical for a benign and a hostile value, the value is among the
+  arguments, a hostile value selects exactly the record stored with that
+  value through the store's own write path, and the catalogue, row counts
+  and `fingerprint()` are unchanged afterwards.
+- **NUL and lone surrogates are refused.** PostgreSQL text cannot hold
+  NUL, and a string with a lone surrogate cannot be encoded as UTF-8: no
+  stored value is either. Sent to the database, such a filter value is an
+  error (`CharacterNotInRepertoireError` for NUL, an `asyncpg.DataError`
+  for a surrogate), not an empty result. Pydantic refuses lone surrogates
+  only in some fields: the constrained strings (`Coded.terminology` and
+  `code`, `archetype_node_id`, `QuantityPredicate.name`) refuse them,
+  `QuantityPredicate.units`, a plain `str`, accepts them. `check_filters`
+  therefore checks every compared string, as `compared_fields` lists them
+  (the same list `compared_strings` reads), and raises `FilterValueError`,
+  a `ValueError` naming the filter and the field, before any query is
+  built; the API answers it as invalid input (#42). `display` and `path`
+  of a filter's code are not compared and not checked.
+- **The store does not check.** `PostgresIndexStore` still accepts NUL and
+  lone surrogates from a caller that builds a `TierQuery` without
+  `filtered_query`, and answers with the database's error. That, and a
+  negative `tier` that selects a schema by Python negative indexing, is
+  the store's side, issue #94; this record does not change the store.
+- **Contradictory filters are not refused.** Within one filter the
+  contract refuses what can never match (an empty time range, an inverted
+  `between`, NaN or infinite bounds). Filters of a tuple that contradict
+  each other (two archetypes, disjoint ranges) are a valid request that
+  selects nothing; refusing them would make retrieval stricter than
+  `RetrievalRequest`, which is a contract change.
+- **Tier 2 cannot influence a lower tier through a filter.** The statement
+  for a tier names that tier's three tables only. With records in Tier 2
+  that match every filter, results in Tiers 0 and 1 are unchanged, for a
+  writer and for a reader whose role has no privilege on any `tier2` table
+  (which would refuse a statement that touched one).
