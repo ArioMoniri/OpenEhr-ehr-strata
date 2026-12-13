@@ -14,8 +14,9 @@ is not listed: a composition filed only in the root has no folder path.
 EHRbase 2.40.0 accepts a folder name that holds ``/`` (a root folder named
 ``episodes/e2`` beside ``episodes`` > ``e2``); its path would be the same as
 another folder's, so such a folder is left out together with every folder
-below it, and that is logged without the name. Two sibling folders with the
-same name also share a path; EHRbase does not refuse them either.
+below it, and that is logged without the name. Two sibling folders cannot
+share a name: EHRbase 2.40.0 refuses that on create and on update of the
+directory (400 "Duplicate folder name"), so a path names one folder.
 :func:`folder_paths_by_composition` computes them from a directory read
 through the client; the flattener puts them in ``CanonicalRecord.folder_paths``,
 so the source itself needs no client call (ADR-0020) and its edges can be

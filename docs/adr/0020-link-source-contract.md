@@ -220,9 +220,13 @@ give two unrelated folders one path; such a folder is left out together with
 its sub-folders, and a warning without names says how many were.
 `ehr_strata.links.folder.folder_paths_by_composition` computes the paths
 from a directory read through the client; #31 passes its result to the
-flattener as `folder_paths`. Two sibling folders with the same name also
-share a path; EHRbase does not refuse that either, and nothing tells them
-apart.
+flattener as `folder_paths`. Two sibling folders cannot share a name:
+EHRbase 2.40.0 refuses a duplicate sibling name with 400 ("Duplicate folder
+name") on create and on update of the directory, below the root and in it,
+and also in a CONTRIBUTION that carries the directory (checked on the stack;
+`tests/integration/test_folder_links.py` pins create and update). Names that
+differ only in case or by a trailing space are accepted and give different
+paths. So, apart from names with `/`, a folder path names one folder.
 
 **Episode folders.** An episode FOLDER is a direct sub-folder of the folder
 path given as `episode_parent` when `SameFolderSource` is built

@@ -172,7 +172,8 @@ Keep a Changelog; the project has not made a release yet.
   once. All three pass the conformance suite; edge weights are configuration,
   never counts. `item_tag` edges cannot be rebuilt from the index alone. A
   folder whose name holds `/` (EHRbase accepts one) is left out of the folder
-  paths with its sub-folders, so it cannot join an episode. The conventions
+  paths with its sub-folders, so it cannot join an episode; EHRbase refuses
+  sibling folders with the same name, and a test pins that. The conventions
   (folder path format, episode folders, "only across tiers", public evidence,
   literal tag target paths, the quadratic size of a group) are an amendment
   to ADR-0020 and a comment on `folder_paths` in SPEC section 7 (#29).
