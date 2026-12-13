@@ -284,12 +284,52 @@ class IndexStore(Protocol):
                          edge_types: Collection[EdgeType] | None) -> list[EdgeHit]: ...
     async def fingerprint(self) -> str: ...        # order-independent hash, for the rebuild test
 
+# A store is bound to credentials. Without the Tier 2 scope, naming Tier 2
+# raises TierAccessError (a PermissionError); it never returns an empty list.
+# A vector of another dimension than the index raises IndexDimensionError.
+
+class TierQuery(BaseModel, frozen=True):          # ADR-0017
+    ehr_id: UUID
+    vector: tuple[float, ...] | None = None       # semantic; never together with text
+    text: str | None = None                       # lexical
+    filters: tuple[StructuredFilter, ...] = ()    # all must match
+    k: int
+    include_past: bool = False                    # Tier 0: also the "past" band; never with vector
+
+class Hit(BaseModel, frozen=True):                # ADR-0017
+    record_id: str
+    tier: Tier                    # the tier searched
+    band: Band | None             # set if and only if tier is 0
+    text: str
+    codes: tuple[Coded, ...]
+    quantities: tuple[Quantity, ...]
+    entry_time: datetime | None
+    rules_fired: tuple[str, ...]
+    as_of: datetime
+    provenance: Provenance        # never optional
+    distance: float | None        # cosine distance, for a vector query
+    rank: float | None            # lexical rank, for a text query
+
+class EdgeHit(BaseModel, frozen=True):            # ADR-0017
+    edge: Edge
+    hit: Hit                      # the destination record in the tier asked for
+
+class QuantityPredicate(BaseModel, frozen=True):  # ADR-0017
+    name: str | None = None       # element name; name or code is required
+    code: Coded | None = None     # only terminology and code are compared
+    operator: Literal["<", "<=", "=", ">=", ">", "between"]
+    magnitude: float              # the bound; the lower bound for "between"
+    magnitude_to: float | None = None             # upper bound, only for "between"; inclusive
+    units: str                    # exact match; no unit conversion
+    def matches(self, quantity: Quantity) -> bool: ...        # reference meaning
+
 class StructuredFilter(BaseModel, frozen=True):
     code: Coded | None = None
     archetype_node_id: str | None = None
     quantity: QuantityPredicate | None = None      # name or code, operator, magnitude, units
-    time_from: datetime | None = None
-    time_to: datetime | None = None
+    time_from: datetime | None = None              # inclusive
+    time_to: datetime | None = None                # exclusive
+    def matches(self, record: CanonicalRecord) -> bool: ...   # reference meaning
 
 class TimeWeighting(BaseModel, frozen=True):
     recency: float = 1.0          # weight of exponential decay towards as_of
@@ -366,23 +406,46 @@ failure mode for agents over health records (EHR-MCP, 2025).
 | Query | `POST /query/aql` |
 | Tags (optional, experimental in EHRbase) | `/rest/experimental/tags/ehr/{ehr_id}/composition/{uid}/item_tag` |
 
-## 8. Index schema (summary; ADR-0003)
+## 8. Index schema (summary; ADR-0003, ADR-0017)
+
+The schema is the numbered SQL files in `src/ehr_strata/index/migrations/`,
+applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
+`drop_all`.
 
 - Schemas `tier0`, `tier1`, `tier2`, each with a `records` table of the same
-  shape: `record_id`, `ehr_id`, provenance columns, `entry_time`, `band`,
-  `text`, `embedding vector(D)`, `fts tsvector`, `rules_fired`, `as_of`.
-- Child tables per tier: `codes(record_id, terminology, code, display, path)`
-  and `quantities(record_id, name, terminology, code, magnitude double
-  precision, units, path)`, indexed for filtering.
-- `public.edges(src_record_id, dst_record_id, src_tier, dst_tier, edge_type,
-  source, evidence jsonb, weight)`. Edges whose destination is in Tier 2 live
-  in `tier2.edges`.
-- `public.meta`: rules version, embedding model ID and dimension, `as_of`,
-  ingestion watermark.
-- Roles: `strata_writer` (ingestion), `strata_reader` (schemas `tier0`,
-  `tier1`, `public`), `strata_reader_t2` (adds `tier2`). The flat vector mode
-  queries each tier index and merges the results, so Tier 2 is never copied
-  into a shared index. A config flag `index.merge_tier2` exists and is off.
+  shape: `record_id`, `ehr_id`, provenance columns (all `NOT NULL`),
+  `versioned_object_id` (generated from `composition_uid`), `entry_time`,
+  `band`, `text`, `record jsonb` (the whole `CanonicalRecord`, checked
+  against the columns, so that retier and the link sources work from the
+  index alone), `embedding vector(D)`, `fts tsvector` (generated from
+  `text`), `rules_fired`, `as_of`. A record in several tiers has one row in
+  each. `band` is `current` or `past` in `tier0` and null elsewhere. If the
+  record is also in Tier 2, `rules_fired` is empty in its lower-tier rows.
+- One HNSW index (cosine) per tier; the one in `tier0` covers only the
+  `current` band (ADR-0013).
+- Child tables per tier: `codes(record_id, ordinal, terminology, code,
+  display, path)` and `quantities(record_id, ordinal, name, terminology, code,
+  code_display, code_path, magnitude double precision, units, path)`, indexed
+  for filtering. `ordinal` keeps the order of the tuples in the record.
+- `public.edges(ehr_id, src_record_id, dst_record_id, src_tier, dst_tier,
+  edge_type, source, evidence jsonb, weight)`. Edges with either end in Tier 2
+  live in `tier2.edges`; check constraints enforce both halves. An edge is
+  identified by everything but its weight. A trigger removes the edges of a
+  row that leaves its tier.
+- `public.meta` (one row): embedding model ID, dimension and column type,
+  text search configuration, rules version, `as_of`, ingestion watermark. One
+  index holds one model, one dimension `D` (`vector` up to 2,000, `halfvec`
+  up to 4,000) and one text search configuration; another means drop and
+  rebuild. `public.schema_migrations` records the
+  applied migrations.
+- Roles, all groups without login: `strata_writer` (ingestion),
+  `strata_reader` (schemas `tier0`, `tier1`, `public`), `strata_reader_t2`
+  (adds `tier2`). `strata_reader` gets "permission denied" on every object in
+  `tier2`. `init` refuses roles that already exist with a login, special
+  attributes or other memberships. New functions are not executable by
+  `PUBLIC`. The flat vector mode queries each tier index and merges the
+  results, so Tier 2 is never copied into a shared index. A config flag
+  `index.merge_tier2` exists and is off.
 
 ## 9. Configuration
 

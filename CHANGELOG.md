@@ -55,6 +55,15 @@ Keep a Changelog; the project has not made a release yet.
   hereditary entries are in Tier 2 only and that the Tier 0 windows are
   settings of the rule file; section 9 no longer lists them as configuration
   (#17).
+- Index store contract in `ehr_strata.contracts` (`IndexStore`, `Edge`,
+  `StructuredFilter`, `QuantityPredicate`, `TierQuery`, `Hit`, `EdgeHit`) and
+  the index schema as numbered SQL migrations in
+  `ehr_strata.index.migrations` with `init` and `drop_all`: one schema and
+  one HNSW index per tier, the whole record in every row, numeric
+  quantities, provenance `NOT NULL`, and the
+  roles `strata_writer`, `strata_reader` and `strata_reader_t2`, of which only
+  the last can read `tier2`. A conformance suite for `IndexStore`
+  implementations is in `tests/support`. Decisions are in ADR-0017 (#20).
 - openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
   for EHR, template, composition (canonical JSON and FLAT), revision history,
   single versions with their commit audit, contributions, AQL with paging,
