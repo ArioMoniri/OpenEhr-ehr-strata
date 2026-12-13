@@ -44,6 +44,8 @@ import enum
 import hashlib
 import json
 import math
+import re
+import struct
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -90,6 +92,17 @@ ELSE false END
 _HIT_COLUMNS: Final = (
     "r.record_id, r.band, r.text, r.record::text AS record, r.rules_fired, r.as_of"
 )
+
+# struct format of one component of each pgvector type.
+_STORAGE_FORMAT: Final[Mapping[str, str]] = MappingProxyType({"vector": "<f", "halfvec": "<e"})
+
+# The words of a lexical query or text, as the in-memory reference reads them.
+_WORD: Final = re.compile(r"[a-z0-9]+")
+
+# The indexed side of a lexical match, written in SQL with the same meaning as
+# _WORD: lower-case with full Unicode case mapping (as Python's str.lower),
+# then everything that is not a-z or 0-9 becomes a space.
+_DOCUMENT: Final = "regexp_replace(lower(r.text COLLATE pg_unicode_fast), '[^a-z0-9]+', ' ', 'g')"
 
 _OPERATORS: Final[Mapping[str, str]] = MappingProxyType(
     {"<": "<", "<=": "<=", "=": "=", ">=": ">=", ">": ">"}
@@ -310,8 +323,21 @@ class PostgresIndexStore:
         values = [float(x) for x in vector]
         if not all(math.isfinite(x) for x in values):
             raise ValueError("vector has a component that is not finite")
-        if not any(values):
-            raise ValueError("vector is all zeros; its cosine distance is undefined")
+        # The column stores 4-byte floats (vector) or 2-byte floats (halfvec).
+        # Round each component the same way, so that a value the column cannot
+        # hold, or a vector that would become all zeros there, is refused here
+        # with a ValueError rather than by the database.
+        storage = _STORAGE_FORMAT[self._embedding_type]
+        try:
+            stored = [struct.unpack(storage, struct.pack(storage, x))[0] for x in values]
+        except OverflowError:
+            raise ValueError(
+                f"vector has a component out of the range of {self._embedding_type}"
+            ) from None
+        if not any(stored):
+            raise ValueError(
+                f"vector is all zeros as {self._embedding_type}; its cosine distance is undefined"
+            )
         return "[" + ",".join(repr(x) for x in values) + "]"
 
     @contextlib.asynccontextmanager
@@ -577,6 +603,7 @@ class PostgresIndexStore:
             return f"${len(args)}"
 
         where = [f"r.ehr_id = {bind(q.ehr_id)}"]
+        lateral = ""
         if tier == 0 and not q.include_past:
             where.append("r.band = 'current'")
         for f in q.filters:
@@ -586,17 +613,26 @@ class PostgresIndexStore:
             scores = f"r.embedding <=> {vector}::text::{self._embedding_type} AS distance"
             order = "distance, r.record_id"
         elif q.text is not None:
-            query = (
-                f"websearch_to_tsquery({bind(self._meta.fts_config)}::regconfig, {bind(q.text)})"
+            # A question is words, never operators: the query is split into
+            # words here and joined with AND by plainto_tsquery, and the text
+            # is split the same way on the server. The stored fts column
+            # splits differently ("mmol/L" is one token there), so it is not
+            # used; the scan is bounded by ehr_id.
+            words = " ".join(_WORD.findall(q.text.lower()))
+            config = bind(self._meta.fts_config)
+            query = f"plainto_tsquery({config}::regconfig, {bind(words)})"
+            lateral = (
+                f" CROSS JOIN LATERAL (SELECT to_tsvector({config}::regconfig, {_DOCUMENT})"
+                " AS document) d"
             )
-            where.append(f"r.fts @@ {query}")
-            scores = f"ts_rank_cd(r.fts, {query})::float8 AS rank"
+            where.append(f"d.document @@ {query}" if words else "false")
+            scores = f"ts_rank_cd(d.document, {query})::float8 AS rank"
             order = "rank DESC, r.record_id"
         else:
             scores = "NULL::float8 AS distance"
             order = "r.entry_time DESC NULLS LAST, r.record_id"
         sql = (
-            f"SELECT {_HIT_COLUMNS}, {scores} FROM {schema}.records r "
+            f"SELECT {_HIT_COLUMNS}, {scores} FROM {schema}.records r{lateral} "
             f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {bind(q.k)}"
         )
         return sql, args

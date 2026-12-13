@@ -114,8 +114,10 @@ Keep a Changelog; the project has not made a release yet.
   `TierAccessError`. Outside the protocol it adds `meta`, `update_meta`,
   `get_record` and `iter_records` for ingestion, retier and provenance. It
   passes the conformance suite in `tests/support`, run as real login roles
-  in `strata_writer`, `strata_reader` and `strata_reader_t2`. ADR-0017 is
-  amended (#22).
+  in `strata_writer`, `strata_reader` and `strata_reader_t2`. Lexical
+  queries are words joined with AND, never operators, and query and text
+  are split into `[a-z0-9]+` as the reference store splits them. ADR-0017
+  is amended with what still differs (#22).
 - `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
   `HashingEmbedder` (`hashing-v1-256`) and `get_embedder`; the `Embedder`
   Protocol in `ehr_strata.contracts` with one contract suite for every
