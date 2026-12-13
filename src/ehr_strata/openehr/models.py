@@ -5,6 +5,14 @@ documents EHRbase returned, as plain dictionaries. What is typed is everything
 around them that callers act on: identifiers, versions, commit times, query
 result sets and tags. All models are frozen, like the contracts in
 :mod:`ehr_strata.contracts`.
+
+Frozen is shallow. A field cannot be assigned, but a ``body`` or ``data`` is
+the mutable dictionary the server's answer was parsed into, and an AQL row can
+hold such dictionaries; changing one changes the result. For the same reason a
+result that holds a dictionary is not hashable. Copy a body before editing it.
+
+Error texts of this module never repeat the value they complain about: an
+identifier or a date in an exception text ends up in a log.
 """
 
 from __future__ import annotations
@@ -34,9 +42,13 @@ def parse_datetime(text: str) -> datetime:
     Raises:
         ValueError: if ``text`` is not a date-time or has no UTC offset.
     """
-    value = datetime.fromisoformat(text)
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError:
+        # The library's text repeats the value.
+        raise ValueError("not an ISO 8601 date-time") from None
     if value.utcoffset() is None:
-        raise ValueError(f"date-time without a UTC offset: {text!r}")
+        raise ValueError("date-time without a UTC offset")
     return value
 
 
@@ -69,7 +81,7 @@ class VersionUid(_Result):
         """
         match = _VERSION_UID.fullmatch(value)
         if match is None:
-            raise ValueError(f"not a version UID (<uuid>::<system id>::<version>): {value!r}")
+            raise ValueError("not a version UID (<uuid>::<system id>::<version>)")
         return cls(
             object_id=UUID(match["object_id"]),
             system_id=match["system_id"],
@@ -148,6 +160,40 @@ class CompositionVersion(_Versioned):
     ehr_id: UUID
     format: CompositionFormat
     body: dict[str, Any] | None = None
+
+
+class Version(_Versioned):
+    """An ORIGINAL_VERSION of a composition: the commit audit and the content.
+
+    This is the one place where a deletion can be read as a resource: its
+    version has a commit audit with change type ``deleted`` (code 523), names
+    the version it deleted in ``preceding_version_uid`` and has no ``data``.
+    """
+
+    ehr_id: UUID
+    preceding_version_uid: str | None = None
+    """The version this one replaced or deleted; ``None`` for the first."""
+    contribution_id: UUID
+    """The contribution (one commit) the version belongs to."""
+    time_committed: datetime
+    change_type: str
+    """Name of the change type: ``creation``, ``modification``, ``deleted``, ..."""
+    change_type_code: str
+    """Code in the openEHR terminology: 249 creation, 251 modification, 523 deleted."""
+    committer_name: str | None = None
+    lifecycle_state: str | None = None
+    """Name of the lifecycle state, e.g. ``complete``."""
+    data: dict[str, Any] | None = None
+    """The composition in canonical JSON; ``None`` for a deletion."""
+
+
+class Contribution(_Result):
+    """A stored contribution: the versions that were committed together."""
+
+    ehr_id: UUID
+    uid: UUID
+    version_uids: tuple[str, ...]
+    """Version UIDs of the committed versions, as the server lists them."""
 
 
 class RevisionHistoryItem(_Result):

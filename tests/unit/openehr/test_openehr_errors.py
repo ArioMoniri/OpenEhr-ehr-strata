@@ -223,6 +223,15 @@ def test_the_error_name_in_the_text_is_a_status_phrase_not_server_text() -> None
     assert str(error) == f"GET {TEMPLATE} -> 404 Not Found"
 
 
+def test_the_status_phrase_does_not_depend_on_the_python_version() -> None:
+    # http.HTTPStatus(422).phrase is "Unprocessable Entity" up to Python 3.12
+    # and "Unprocessable Content" from 3.13 on.
+    error = error_from_response(TEMPLATE, _response(422, method="PUT", json={"error": "x"}))
+    assert str(error) == f"PUT {TEMPLATE} -> 422 Unprocessable Entity"
+    unknown = error_from_response(TEMPLATE, _response(599))
+    assert str(unknown) == f"GET {TEMPLATE} -> 599"
+
+
 def test_an_error_without_a_request_has_no_status() -> None:
     error = ItemTagsDisabledError()
     assert error.status is None

@@ -251,14 +251,16 @@ async def test_create_an_ehr_with_a_subject_and_find_it_by_subject(client: OpenE
     assert not isinstance(duplicate.value, PreconditionFailedError)
     assert "already used by a different EHR" in duplicate.value.server_message
 
+    unknown_subject = _marker("nobody")
     with pytest.raises(NotFoundError) as missing:
-        await client.get_ehr_by_subject(_marker("nobody"), namespace)
+        await client.get_ehr_by_subject(unknown_subject, namespace)
     assert missing.value.status == 404
     assert "No EHR with supplied subject parameters found" in missing.value.server_message
     # The subject ID travels in the query string and is kept out of the error.
     assert "?" not in missing.value.url
     assert subject_id not in _shown(duplicate.value)
-    assert "nobody" not in _shown(missing.value)
+    # The traceback shows source lines, so the generated value is looked for.
+    assert unknown_subject not in _shown(missing.value)
 
 
 async def test_create_an_ehr_with_a_given_id(client: OpenEhrClient) -> None:
@@ -601,9 +603,14 @@ async def test_what_ehrbase_validation_lets_through(
         await commit({"_type": "DV_NO_SUCH_TYPE", "value": 1})
     assert no_such_type.value.status == 400
 
-    # And one mistake is answered with 500 instead of a client error: a FLAT
-    # composition for a template the server does not have. (A FLAT write with
-    # no template ID at all is 500 too; the client refuses that before sending.)
+    # Two mistakes are answered with 500 instead of a client error. One is a
+    # value of the right type that the database cannot hold: a NUL character.
+    with pytest.raises(ServerError) as nul_character:
+        await commit({"_type": "DV_TEXT", "value": "a\u0000b"})
+    assert nul_character.value.status == 500
+    # The other is a FLAT composition for a template the server does not have.
+    # (A FLAT write with no template ID at all is 500 too; the client refuses
+    # that before sending.) No wrong data value type gave a 500 with this template.
     with pytest.raises(ServerError) as unknown_flat_template:
         await client.create_composition(
             ehr.ehr_id,

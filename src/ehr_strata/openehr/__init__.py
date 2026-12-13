@@ -26,12 +26,14 @@ from ehr_strata.openehr.models import (
     AqlResult,
     CompositionFormat,
     CompositionVersion,
+    Contribution,
     Directory,
     Ehr,
     ItemTag,
     RevisionHistoryItem,
     ServerStatus,
     TemplateSummary,
+    Version,
     VersionUid,
 )
 
@@ -44,6 +46,7 @@ __all__ = [
     "CompositionFormat",
     "CompositionVersion",
     "ConflictError",
+    "Contribution",
     "Directory",
     "Ehr",
     "ItemTag",
@@ -60,5 +63,6 @@ __all__ = [
     "TransportError",
     "UnsupportedError",
     "ValidationError",
+    "Version",
     "VersionUid",
 ]

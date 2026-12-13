@@ -1,11 +1,18 @@
 """Typed errors of the openEHR client.
 
-Every failure the client reports is an :class:`OpenEhrError`. An error that
-came from an HTTP answer carries the status, the request method, the URL
-without its query string and credentials, and the ``error`` and ``message``
-EHRbase put in the body. The message is EHRbase's own text and can quote
-values from the rejected request; it is carried on the exception for the
-caller and is never written to the log by this package.
+Every failure the client reports is an :class:`OpenEhrError`.
+
+The text of an error (``str()``, ``repr()`` and therefore a traceback) holds
+the request method, the path *template*, the status and the standard phrase of
+that status, and nothing else: ``GET /rest/openehr/v1/ehr/{ehr_id} -> 404 Not
+Found``. It is safe to log.
+
+The attributes ``url``, ``server_error`` and ``server_message`` are not. The
+URL holds the EHR ID and the composition UID; the message is EHRbase's own
+text and quotes identifiers and values from the rejected request, so both can
+hold patient-related values. They are there for the caller to act on and must
+never be written to a log, a metric label or a message shown to a user. This
+package never logs them.
 """
 
 from __future__ import annotations
@@ -13,6 +20,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from http import HTTPStatus
 
 import httpx2
 
@@ -29,9 +37,14 @@ class OpenEhrError(Exception):
     Attributes:
         status: HTTP status of the answer, or ``None`` when there was none.
         method: HTTP method of the request, or ``None`` when nothing was sent.
+        path_template: the path of the request with its placeholders, e.g.
+            ``/rest/openehr/v1/ehr/{ehr_id}``, or ``None`` when nothing was sent.
         url: URL of the request without query string, fragment and credentials.
+            It holds identifiers (EHR ID, composition UID): never log it.
         server_error: the ``error`` field of EHRbase's answer, e.g. ``"Not Found"``.
+            Server text: never log it.
         server_message: the ``message`` field of EHRbase's answer, or ``""``.
+            It can quote identifiers and values of the request: never log it.
     """
 
     def __init__(
@@ -40,14 +53,19 @@ class OpenEhrError(Exception):
         *,
         status: int | None = None,
         method: str | None = None,
+        path_template: str | None = None,
         url: str | None = None,
         server_error: str = "",
         server_message: str = "",
     ) -> None:
-        """Create the error; ``message`` is what ``str()`` returns."""
+        """Create the error; ``message`` is what ``str()`` returns.
+
+        ``message`` must not hold a URL, an identifier or server text.
+        """
         super().__init__(message)
         self.status = status
         self.method = method
+        self.path_template = path_template
         self.url = url
         self.server_error = server_error
         self.server_message = server_message
@@ -122,6 +140,7 @@ class ItemTagsDisabledError(UnsupportedError):
         *,
         status: int | None = None,
         method: str | None = None,
+        path_template: str | None = None,
         url: str | None = None,
         server_error: str = "",
         server_message: str = "",
@@ -136,6 +155,7 @@ class ItemTagsDisabledError(UnsupportedError):
             ),
             status=status,
             method=method,
+            path_template=path_template,
             url=url,
             server_error=server_error,
             server_message=server_message,
@@ -200,22 +220,56 @@ def read_error_body(response: httpx2.Response) -> tuple[str, str]:
     )
 
 
-def describe(method: str, url: str, status: int, error: str, message: str) -> str:
-    """Return the one-line text of an HTTP error."""
-    text = f"{method} {url} -> {status}"
-    if error:
-        text += f" {error}"
-    if message:
-        text += f": {message}"
-    return text
+# Fixed here because the standard library renamed some phrases between Python
+# versions (422 is "Unprocessable Entity" up to 3.12 and "Unprocessable Content"
+# after), and the text of an error must not depend on the interpreter.
+_PHRASES: dict[int, str] = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    406: "Not Acceptable",
+    409: "Conflict",
+    412: "Precondition Failed",
+    413: "Content Too Large",
+    415: "Unsupported Media Type",
+    422: "Unprocessable Entity",
+    500: "Internal Server Error",
+    501: "Not Implemented",
+    502: "Bad Gateway",
+    503: "Service Unavailable",
+    504: "Gateway Timeout",
+}
 
 
-def error_from_response(response: httpx2.Response) -> OpenEhrError:
+def status_phrase(status: int) -> str:
+    """Return the reason phrase of an HTTP status, or ``""`` for an unknown one."""
+    phrase = _PHRASES.get(status)
+    if phrase is not None:
+        return phrase
+    try:
+        return HTTPStatus(status).phrase
+    except ValueError:
+        return ""
+
+
+def describe(method: str, path_template: str, status: int) -> str:
+    """Return the one-line text of an HTTP error.
+
+    Built from the method, the path template and the status only. The phrase
+    is the standard one of the status, not the ``error`` field of the answer,
+    which is server text like the message.
+    """
+    return f"{method} {path_template} -> {status} {status_phrase(status)}".rstrip()
+
+
+def error_from_response(path_template: str, response: httpx2.Response) -> OpenEhrError:
     """Build the typed error for an HTTP answer that is not a success.
 
-    The class follows the status; the status, the method, the URL without its
-    query string and EHRbase's ``error`` and ``message`` are attached. The raw
-    body is never copied into the error.
+    The class follows the status. The text is :func:`describe`; the URL without
+    its query string and EHRbase's ``error`` and ``message`` are attached as
+    attributes only. The raw body is never copied into the error.
     """
     status = response.status_code
     error_class = _BY_STATUS.get(status)
@@ -223,12 +277,12 @@ def error_from_response(response: httpx2.Response) -> OpenEhrError:
         error_class = ServerError if status >= 500 else OpenEhrError
     server_error, server_message = read_error_body(response)
     method = response.request.method
-    url = safe_url(response.request.url)
     return error_class(
-        describe(method, url, status, server_error or response.reason_phrase, server_message),
+        describe(method, path_template, status),
         status=status,
         method=method,
-        url=url,
+        path_template=path_template,
+        url=safe_url(response.request.url),
         server_error=server_error,
         server_message=server_message,
     )

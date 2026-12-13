@@ -11,7 +11,14 @@ what the openEHR REST specification suggests, the method's docstring says so.
 Logging: one record per HTTP attempt on the logger ``ehr_strata.openehr``, with
 the method, the path *template*, the status and the duration. Bodies, query
 strings, identifiers, headers and server messages are never logged: request and
-response bodies are patient data.
+response bodies are patient data. The text of every exception raised here is
+built the same way, so it can be logged; the attributes ``url`` and
+``server_message`` of an error cannot (see :mod:`ehr_strata.openehr.errors`).
+
+The HTTP library logs by itself: the logger ``httpx2`` writes the full URL of
+every request at INFO, and ``httpcore2`` writes response headers (the ETag and
+Location hold identifiers) at DEBUG. A service that uses this client sets
+``httpx2`` to WARNING and keeps ``httpcore2`` above DEBUG.
 """
 
 from __future__ import annotations
@@ -35,7 +42,6 @@ from ehr_strata.openehr.errors import (
     CompositionDeletedError,
     ItemTagsDisabledError,
     NotFoundError,
-    OpenEhrError,
     ProtocolError,
     TransportError,
     error_from_response,
@@ -46,12 +52,14 @@ from ehr_strata.openehr.models import (
     AqlResult,
     CompositionFormat,
     CompositionVersion,
+    Contribution,
     Directory,
     Ehr,
     ItemTag,
     RevisionHistoryItem,
     ServerStatus,
     TemplateSummary,
+    Version,
     VersionUid,
     parse_datetime,
 )
@@ -71,6 +79,8 @@ _TEMPLATE_EXAMPLE = _TEMPLATE + "/example"
 _COMPOSITIONS = _EHR_BY_ID + "/composition"
 _COMPOSITION = _COMPOSITIONS + "/{uid}"
 _REVISION_HISTORY = _EHR_BY_ID + "/versioned_composition/{uid}/revision_history"
+_VERSION = _EHR_BY_ID + "/versioned_composition/{uid}/version/{version_uid}"
+_CONTRIBUTIONS = _EHR_BY_ID + "/contribution"
 _DIRECTORY = _EHR_BY_ID + "/directory"
 _AQL = _API + "/query/aql"
 # Experimental in EHRbase; not the path of openEHR REST API 1.1.0 (ADR-0002).
@@ -144,13 +154,15 @@ class OpenEhrClient:
             base_url: EHRbase's root URL including its context path, e.g.
                 ``http://127.0.0.1:8080/ehrbase``.
             http: an ``httpx2.AsyncClient`` to send requests with. It is used as
-                it is configured and is not closed by this client. Without one,
-                the client creates its own, with ``timeout`` and without proxy
-                settings from the environment (the CDR is reached directly).
+                it is configured, except for the timeout, and is not closed by
+                this client. Without one, the client creates its own, without
+                proxy settings from the environment (the CDR is reached directly).
             auth_headers: called before every request for the headers that
                 authenticate it; may be a coroutine function. The development
                 stack runs without authentication.
-            timeout: seconds, for the client's own HTTP client only.
+            timeout: seconds, for connecting, for each read and write and for
+                waiting for a connection. It is sent with every request, so it
+                also holds for an ``http`` client that was configured without one.
             max_retries: how often a read is repeated after a transient failure.
             retry_backoff: seconds before the first retry; doubles each time.
             item_tags_enabled: the setting ``openehr.item_tags_enabled``. Item
@@ -158,17 +170,22 @@ class OpenEhrClient:
             sleep: waits between retries; replaceable in tests.
 
         Raises:
-            ValueError: if ``base_url`` is not an http(s) URL or a number is negative.
+            ValueError: if ``base_url`` is not an http(s) URL, ``timeout`` is not
+                positive or another number is negative. The text does not
+                repeat ``base_url``, which can hold credentials.
         """
         if not base_url.startswith(("http://", "https://")):
-            raise ValueError(f"base_url must be an http:// or https:// URL, got {base_url!r}")
+            raise ValueError("base_url must be an http:// or https:// URL")
+        if not timeout > 0:
+            raise ValueError("timeout must be a positive number of seconds")
         if max_retries < 0:
             raise ValueError("max_retries must not be negative")
         if retry_backoff < 0:
             raise ValueError("retry_backoff must not be negative")
         self._base_url = base_url.rstrip("/")
         self._owns_http = http is None
-        self._http = http or httpx2.AsyncClient(timeout=timeout, trust_env=False)
+        self._timeout = httpx2.Timeout(timeout)
+        self._http = http or httpx2.AsyncClient(timeout=self._timeout, trust_env=False)
         self._auth_headers = auth_headers
         self._max_retries = max_retries
         self._retry_backoff = retry_backoff
@@ -215,8 +232,8 @@ class OpenEhrClient:
             return ServerStatus(
                 **{name: body[name] for name in ServerStatus.model_fields if name in body}
             )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "a server status") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a server status") from None
 
     # --- EHR ---------------------------------------------------------------
 
@@ -336,8 +353,8 @@ class OpenEhrClient:
                 )
                 for entry in body
             )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "a template list") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a template list") from None
 
     async def get_template_opt(self, template_id: str) -> str:
         """Return the operational template as the XML document that was uploaded.
@@ -508,12 +525,12 @@ class OpenEhrClient:
             read_only=True,
         )
         if response.status_code == 204:
-            url = safe_url(response.request.url)
             raise CompositionDeletedError(
-                f"GET {url} -> 204: the composition has been deleted",
+                f"GET {_COMPOSITION} -> 204: the composition has been deleted",
                 status=204,
                 method="GET",
-                url=url,
+                path_template=_COMPOSITION,
+                url=safe_url(response.request.url),
             )
         return self._composition(response, ehr_id, format)
 
@@ -567,9 +584,84 @@ class OpenEhrClient:
                         committer_name=(audit.get("committer") or {}).get("name"),
                     )
                 )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "a revision history") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a revision history") from None
         return tuple(history)
+
+    async def get_version(self, ehr_id: UUID, version_uid: str) -> Version:
+        """Read one version of a composition with its commit audit.
+
+        Unlike :meth:`get_composition` this also answers for the version that
+        is the deletion of the composition: it has an audit with change type
+        ``deleted`` (code 523), names the deleted version and has no data.
+
+        Raises:
+            NotFoundError: there is no such EHR, composition or version.
+            ValueError: ``version_uid`` is not a version UID.
+        """
+        parsed = VersionUid.parse(version_uid)
+        response = await self._request(
+            "GET",
+            _VERSION,
+            {"ehr_id": ehr_id, "uid": parsed.object_id, "version_uid": version_uid},
+            headers={"Accept": _JSON},
+            read_only=True,
+        )
+        body = self._json_object(response)
+        try:
+            audit = body["commit_audit"]
+            change_type = audit["change_type"]
+            preceding = body.get("preceding_version_uid")
+            return Version(
+                ehr_id=ehr_id,
+                uid=body["uid"]["value"],
+                preceding_version_uid=preceding["value"] if preceding else None,
+                contribution_id=UUID(body["contribution"]["id"]["value"]),
+                time_committed=parse_datetime(audit["time_committed"]["value"]),
+                change_type=change_type["value"],
+                change_type_code=change_type["defining_code"]["code_string"],
+                committer_name=(audit.get("committer") or {}).get("name"),
+                lifecycle_state=(body.get("lifecycle_state") or {}).get("value"),
+                data=body.get("data"),
+            )
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a version") from None
+
+    # --- contributions -------------------------------------------------------
+
+    async def create_contribution(
+        self, ehr_id: UUID, contribution: Mapping[str, Any]
+    ) -> Contribution:
+        """Commit several versions in one contribution (``POST .../contribution``).
+
+        ``contribution`` is the openEHR CONTRIBUTION in canonical JSON: an
+        ``audit`` and a list of ``versions``, each an ORIGINAL_VERSION with its
+        ``data``, ``commit_audit`` and ``lifecycle_state``. EHRbase needs
+        ``system_id`` and ``committer`` in the ``audit`` and in every
+        ``commit_audit``. All versions are stored or none, and all get the same
+        commit time. Like every write, the request is never retried.
+
+        Raises:
+            ValidationError: the contribution or one of its versions is
+                malformed (400) or breaks its template (422); nothing is stored.
+            NotFoundError: there is no such EHR.
+        """
+        response = await self._request(
+            "POST",
+            _CONTRIBUTIONS,
+            {"ehr_id": ehr_id},
+            headers=self._json_write_headers(True),
+            json=contribution,
+        )
+        body = self._json_object(response)
+        try:
+            return Contribution(
+                ehr_id=ehr_id,
+                uid=UUID(body["uid"]["value"]),
+                version_uids=tuple(version["id"]["value"] for version in body["versions"]),
+            )
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a contribution") from None
 
     # --- AQL -----------------------------------------------------------------
 
@@ -632,8 +724,8 @@ class OpenEhrClient:
                 offset=meta.get("offset"),
                 fetch=meta.get("fetch"),
             )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "an AQL result set") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "an AQL result set") from None
 
     async def query_pages(
         self,
@@ -861,15 +953,16 @@ class OpenEhrClient:
             if not exc.server_message.startswith(UNMAPPED_PATH_MESSAGE):
                 raise
             raise ItemTagsDisabledError(
-                f"{exc.method} {exc.url} -> 404: the server has no item tag endpoints. "
+                f"{method} {_COMPOSITION_TAGS} -> 404: the server has no item tag endpoints. "
                 "Start EHRbase with ehrbase.rest.experimental.tags.enabled=true, or switch "
                 "openehr.item_tags_enabled off.",
                 status=exc.status,
-                method=exc.method,
+                method=method,
+                path_template=_COMPOSITION_TAGS,
                 url=exc.url,
                 server_error=exc.server_error,
                 server_message=exc.server_message,
-            ) from exc
+            ) from None
 
     # --- requests ----------------------------------------------------------------
 
@@ -913,7 +1006,13 @@ class OpenEhrClient:
             started = time.perf_counter()
             try:
                 response = await self._http.request(
-                    method, url, headers=request_headers, json=json, content=content
+                    method,
+                    url,
+                    headers=request_headers,
+                    json=json,
+                    content=content,
+                    # Per request, so that it also holds for an injected client.
+                    timeout=self._timeout,
                 )
             except httpx2.HTTPError as exc:
                 elapsed_ms = (time.perf_counter() - started) * 1000
@@ -922,12 +1021,14 @@ class OpenEhrClient:
                 if isinstance(exc, httpx2.TransportError) and not last_attempt:
                     await self._sleep(self._retry_backoff * 2**attempt)
                     continue
-                # The exception text of the HTTP library can hold the full URL.
+                # The exception of the HTTP library can hold the full URL, so it
+                # is neither quoted nor chained: only its class name is kept.
                 raise TransportError(
-                    f"{method} {safe_url(url)} failed: {reason}",
+                    f"{method} {template} failed: {reason}",
                     method=method,
+                    path_template=template,
                     url=safe_url(url),
-                ) from exc
+                ) from None
 
             elapsed_ms = (time.perf_counter() - started) * 1000
             status = response.status_code
@@ -943,28 +1044,37 @@ class OpenEhrClient:
                 await self._sleep(self._retry_backoff * 2**attempt)
                 continue
             if not 200 <= status < 300:
-                raise error_from_response(response)
+                raise error_from_response(template, response)
+            response.extensions["path_template"] = template
             return response
         raise AssertionError("unreachable: the last attempt returns or raises")
 
     # --- answers -------------------------------------------------------------------
 
     @staticmethod
-    def _unexpected(response: httpx2.Response, expected: str) -> ProtocolError:
+    def _protocol_error(response: httpx2.Response, problem: str) -> ProtocolError:
+        """Build the error for a success that cannot be used.
+
+        The text names the path template; nothing of the answer is quoted.
+        """
         method = response.request.method
-        url = safe_url(response.request.url)
+        template = response.extensions["path_template"]
         return ProtocolError(
-            f"{method} {url} -> {response.status_code}: the answer is not {expected}",
+            f"{method} {template} -> {response.status_code}: {problem}",
             status=response.status_code,
             method=method,
-            url=url,
+            path_template=template,
+            url=safe_url(response.request.url),
         )
+
+    def _unexpected(self, response: httpx2.Response, expected: str) -> ProtocolError:
+        return self._protocol_error(response, f"the answer is not {expected}")
 
     def _json(self, response: httpx2.Response) -> Any:
         try:
             return response.json()
-        except ValueError as exc:
-            raise self._unexpected(response, "JSON") from exc
+        except ValueError:
+            raise self._unexpected(response, "JSON") from None
 
     def _json_object(self, response: httpx2.Response) -> dict[str, Any]:
         body = self._json(response)
@@ -978,14 +1088,7 @@ class OpenEhrClient:
             etag = etag[2:]
         etag = etag.strip('"')
         if not etag:
-            method = response.request.method
-            url = safe_url(response.request.url)
-            raise ProtocolError(
-                f"{method} {url} -> {response.status_code}: the answer has no ETag header",
-                status=response.status_code,
-                method=method,
-                url=url,
-            )
+            raise self._protocol_error(response, "the answer has no ETag header")
         return etag
 
     def _body_or_none(self, response: httpx2.Response) -> dict[str, Any] | None:
@@ -1002,8 +1105,8 @@ class OpenEhrClient:
                 ehr_status_uid=body["ehr_status"]["id"]["value"],
                 time_created=parse_datetime(body["time_created"]["value"]),
             )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "an EHR") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "an EHR") from None
 
     def _composition(
         self, response: httpx2.Response, ehr_id: UUID, format: CompositionFormat
@@ -1012,8 +1115,8 @@ class OpenEhrClient:
         body = self._body_or_none(response)
         try:
             return CompositionVersion(ehr_id=ehr_id, uid=uid, format=format, body=body)
-        except pydantic.ValidationError as exc:
-            raise self._unexpected(response, "a composition with a version UID") from exc
+        except pydantic.ValidationError:
+            raise self._unexpected(response, "a composition with a version UID") from None
 
     def _directory(self, response: httpx2.Response, ehr_id: UUID) -> Directory:
         return Directory(ehr_id=ehr_id, uid=self._etag(response), body=self._body_or_none(response))
@@ -1033,8 +1136,8 @@ class OpenEhrClient:
                 )
                 for entry in body
             )
-        except _SHAPE_ERRORS as exc:
-            raise self._unexpected(response, "a list of item tags") from exc
+        except _SHAPE_ERRORS:
+            raise self._unexpected(response, "a list of item tags") from None
 
     @staticmethod
     def _composition_headers(format: CompositionFormat, return_body: bool) -> dict[str, str]:
@@ -1060,4 +1163,4 @@ class OpenEhrClient:
         return [("templateId", template_id)] if template_id is not None else []
 
 
-__all__ = ["AuthHeaderProvider", "OpenEhrClient", "OpenEhrError"]
+__all__ = ["AuthHeaderProvider", "OpenEhrClient"]
