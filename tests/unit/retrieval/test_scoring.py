@@ -79,6 +79,12 @@ def test_primacy_refuses_an_earliest_instant_after_the_entry() -> None:
         primacy_weight(days_before(10), days_before(5), AS_OF, PRIMACY)
 
 
+def test_primacy_refuses_a_dated_entry_without_an_anchor() -> None:
+    # A set that holds a dated entry has an earliest dated entry.
+    with pytest.raises(ValueError, match="earliest"):
+        primacy_weight(days_before(10), None, AS_OF, PRIMACY)
+
+
 def test_earliest_entry_time_ignores_undated_entries_and_clamps_to_as_of() -> None:
     assert earliest_entry_time([None, days_before(3), days_before(8)], AS_OF) == days_before(8)
     assert earliest_entry_time([None, None], AS_OF) is None

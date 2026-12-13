@@ -64,25 +64,30 @@ def test_with_recency_only_a_newer_entry_never_scores_below_an_older_one(
     half_life=st.floats(min_value=30.0, max_value=3650.0),
     relevance=st.floats(min_value=0.01, max_value=100.0),
     as_of=MODERATE,
-    first=MODERATE,
-    second=MODERATE,
+    newer_age=st.floats(min_value=0.0, max_value=10.0),
+    gap=st.floats(min_value=0.0, max_value=10.0),
+    offsets=st.tuples(OFFSETS, OFFSETS),
 )
 def test_with_recency_only_a_clearly_newer_entry_before_as_of_scores_higher(
     recency: float,
     half_life: float,
     relevance: float,
     as_of: datetime,
-    first: datetime,
-    second: datetime,
+    newer_age: float,
+    gap: float,
+    offsets: tuple[timezone, timezone],
 ) -> None:
-    older, newer = sorted([first, second])
-    # Far enough apart, before as_of, and not so old that the decay is lost
-    # in rounding against the constant part of the factor.
-    assume(newer - older >= timedelta(hours=1) and newer <= as_of)
-    assume((as_of - older) / timedelta(days=1) <= 20 * half_life)
+    # Ages in half-lives: before as_of, at least an hour apart, and at most
+    # about twenty half-lives old, so that the decay is not lost in rounding
+    # against the constant part of the factor.
+    newer = as_of - timedelta(days=newer_age * half_life)
+    older = newer - max(timedelta(days=gap * half_life), timedelta(hours=1))
     weighting = TimeWeighting(recency=recency, primacy=0.0, half_life_days=half_life)
     old_score, new_score = time_weighted_scores(
-        [relevance, relevance], [older, newer], as_of, weighting
+        [relevance, relevance],
+        [older.astimezone(offsets[0]), newer.astimezone(offsets[1])],
+        as_of,
+        weighting,
     )
     assert old_score < new_score
 
@@ -200,13 +205,39 @@ def test_adding_an_entry_not_earlier_than_the_earliest_changes_no_other_factor(
 ) -> None:
     # Primacy is relative to the candidate set, anchored at its earliest
     # dated entry; a record dated later (or undated) moves no other weight.
+    # With no dated entry before, any added one becomes the anchor, and the
+    # undated entries keep the neutral primacy whatever the anchor.
     dated = [min(t, as_of) for t in times if t is not None]
     floor = min(dated) if dated else None
     added = data.draw(
         st.none() | INSTANTS.filter(lambda t: floor is None or min(t, as_of) >= floor)
     )
-    # With no dated entry before, any added one becomes the anchor; the
-    # undated entries keep the neutral primacy whatever the anchor.
+    before = time_factors(times, as_of, weighting)
+    after = time_factors([*times, added], as_of, weighting)
+    assert after[: len(times)] == before
+
+
+@given(
+    recency=WEIGHTS,
+    primacy=st.floats(min_value=0.01, max_value=100.0),
+    half_life=st.floats(min_value=1.0, max_value=3650.0),
+    as_of=MODERATE,
+    times=st.lists(MODERATE, min_size=2, max_size=6),
+    later=st.timedeltas(min_value=timedelta(0), max_value=timedelta(days=3650)),
+)
+def test_adding_a_later_dated_entry_changes_no_other_primacy(
+    recency: float,
+    primacy: float,
+    half_life: float,
+    as_of: datetime,
+    times: list[datetime],
+    later: timedelta,
+) -> None:
+    # The same invariance where primacy carries weight and every entry is
+    # dated, so that a primacy normalised by the latest entry, or by the
+    # spread of the set, is told apart.
+    weighting = TimeWeighting(recency=recency, primacy=primacy, half_life_days=half_life)
+    added = max(times) + later
     before = time_factors(times, as_of, weighting)
     after = time_factors([*times, added], as_of, weighting)
     assert after[: len(times)] == before
