@@ -14,6 +14,13 @@ A tag without a ``target_path``, or with the composition's root path
 ``target_path`` applies to the entry at that path or containing it, that is,
 an entry whose ``entry_path`` equals the target path or is followed in it by
 ``/``; a target path outside every entry (``/context``, say) applies to none.
+The target path is compared as a literal string: EHRbase 2.40.0 stores it
+verbatim and checks its syntax only, and it refuses the flattener's ``#<n>``
+ordinal, so a tag cannot address a repeated entry by path (ADR-0020
+amendment). Tag keys and values are copied verbatim into evidence, which is
+public for edges with no end in Tier 2, so tags must not encode hereditary
+information; a composition-level tag applies to all its entries, whatever
+their tiers.
 
 Reading tags is I/O, so it happens before the source is built, once per
 batch of records (ADR-0020): :func:`read_item_tags` reads them through the

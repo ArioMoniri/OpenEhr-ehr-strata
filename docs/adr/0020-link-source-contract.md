@@ -202,5 +202,70 @@ mutable `dict`. Build a new `Edge(...)` instead.
 - `ehr_strata.contracts` exports `LinkSource`, `SYMMETRIC_EDGE_TYPES`,
   `DIRECTED_EDGE_TYPES` and `HEREDITARY_EDGE_TYPES`.
 
+## Amendment of 2026-12-13: conventions of the context sources (#29)
+
+Issue #29 implements `same_composition`, `same_folder` and `item_tag`
+(`ehr_strata.links.context`, `.folder`, `.item_tag`). Nothing before it
+fixed the following; they are now part of this contract, and #13 (loader)
+and #31 (link builder wiring) must follow them.
+
+**Folder paths.** `CanonicalRecord.folder_paths` holds, for the
+composition, the path of every FOLDER of its EHR's directory whose `items`
+reference it: the names of the nested folders below the root joined by `/`,
+the form `OpenEhrClient.get_directory(path=)` takes. The root is not listed;
+a composition filed only in the root has no folder path. Sorted, distinct.
+EHRbase 2.40.0 accepts a folder name that holds `/` (a root folder named
+`episodes/e2` beside `episodes` > `e2`, checked on the stack), which would
+give two unrelated folders one path; such a folder is left out together with
+its sub-folders, and a warning without names says how many were.
+`ehr_strata.links.folder.folder_paths_by_composition` computes the paths
+from a directory read through the client; #31 passes its result to the
+flattener as `folder_paths`. Two sibling folders with the same name also
+share a path; EHRbase does not refuse that either, and nothing tells them
+apart.
+
+**Episode folders.** An episode FOLDER is a direct sub-folder of the folder
+path given as `episode_parent` when `SameFolderSource` is built
+(configuration, no default; `""` makes the root's sub-folders the
+episodes). A composition filed in an episode folder or in any folder below
+it belongs to that episode. Neither the root nor `episode_parent` itself is
+an episode. #13 files event compositions into such folders (SPEC section 5)
+and #31 passes the same `episode_parent`. Only compositions of one EHR are
+linked, whatever their tiers; entries of one composition are left to
+`same_composition`.
+
+**"Only across tiers".** For `same_composition` (and `shared_code`, #28),
+two entries are linked only when their two sets of tiers differ: `{0, 1}`
+and `{1}` are linked, two entries in `{0, 1}` are not. This is the rule of
+the contract's fake source in `tests/support/fake_link_source.py`.
+
+**Public evidence.** Folder names and tag keys and values are copied
+verbatim into the evidence of edges, and an edge with no end in Tier 2 is
+stored in `public.edges`, which a reader without the Tier 2 scope can read.
+So folder names and tags must not encode hereditary information (a
+relative, a variant, a family history). A tag on the composition (no
+`target_path`) belongs to the composition, not to a tier: it applies to
+every entry of the composition, Tier 2 entries and others alike, and links
+the others in public edges.
+
+**Tag target paths.** `target_path` is compared as a literal string with
+the record's `entry_path`: the tag applies to the entry whose path equals it
+or is followed in it by `/`. EHRbase 2.40.0 stores the path verbatim (a
+trailing space is kept) and checks only its syntax, not that it exists in
+the composition (checked on the stack: `/context` and paths below the entry
+are stored; `/`, `not a path` and any path with the flattener's `#<n>`
+ordinal are refused with 422). So a tag cannot address an entry whose
+flattener path carries `#<n>` (a repeated entry, ADR-0021); such entries
+are reached only by a composition-level tag. This is a known limit, left for
+a follow-up issue.
+
+**Size of a group.** Each source links every pair in a group (a
+composition, an episode, a tag), so the edges grow with the square of the
+group. Measured on the review: 1,000 entries in one folder give 999,000
+edges and about 1.4 GB at the peak in Python; 3,000 would give about 9
+million and some 12 GB. This is a known limit, left for a follow-up issue
+(a cap per group, or one edge to a group node, are the candidates); #31
+must not give a source a batch with groups of that size until then.
+
 ## Status
 Proposed.

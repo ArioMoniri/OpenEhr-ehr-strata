@@ -9,9 +9,13 @@ that folder (project rule 4).
 **Folder paths.** A composition's folder paths are the paths of the FOLDERs
 of its EHR's directory whose ``items`` reference it, each written as the
 names of the nested folders below the root joined by ``/``: the form
-``OpenEhrClient.get_directory(path=)`` takes, so that every path can be read
-back from EHRbase. The root has the empty path and is not listed: a
-composition filed only in the root has no folder path.
+``OpenEhrClient.get_directory(path=)`` takes. The root has the empty path and
+is not listed: a composition filed only in the root has no folder path.
+EHRbase 2.40.0 accepts a folder name that holds ``/`` (a root folder named
+``episodes/e2`` beside ``episodes`` > ``e2``); its path would be the same as
+another folder's, so such a folder is left out together with every folder
+below it, and that is logged without the name. Two sibling folders with the
+same name also share a path; EHRbase does not refuse them either.
 :func:`folder_paths_by_composition` computes them from a directory read
 through the client; the flattener puts them in ``CanonicalRecord.folder_paths``,
 so the source itself needs no client call (ADR-0020) and its edges can be
@@ -24,6 +28,11 @@ folder below it belongs to the episode. ``episode_parent`` itself is not an
 episode, nor is any folder outside it, so the root never is. An empty
 ``episode_parent`` makes the direct sub-folders of the root the episodes.
 
+Folder names are copied verbatim into evidence, which is public for edges
+with no end in Tier 2, so they must not encode hereditary information. Each
+episode links every pair of its entries, so the edges grow with the square
+of its size (a known limit, ADR-0020 amendment).
+
 Folder paths are local to an EHR's directory, so only compositions of the
 same EHR are linked; and entries of one composition are not linked by this
 source (``same_composition`` links them).
@@ -31,6 +40,7 @@ source (``same_composition`` links them).
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -40,6 +50,8 @@ from uuid import UUID
 from ehr_strata.contracts import CanonicalRecord, Edge, TierAssignment
 
 __all__ = ["SameFolderSource", "folder_paths_by_composition"]
+
+logger = logging.getLogger(__name__)
 
 # OBJECT_REF types of a FOLDER item that name a composition.
 _COMPOSITION_REF_TYPES = frozenset({"VERSIONED_COMPOSITION", "COMPOSITION"})
@@ -57,9 +69,11 @@ def folder_paths_by_composition(directory: Mapping[str, Any]) -> dict[UUID, tupl
         its folder paths, sorted and distinct. A reference by version UID
         (``<uuid>::<system>::<n>``) counts for its versioned object;
         references of other types (a PARTY, for example) and IDs that are not
-        UUIDs are left out.
+        UUIDs are left out. A folder whose name holds ``/`` is left out with
+        its sub-folders, and one warning without names says how many were.
     """
     found: dict[UUID, set[str]] = defaultdict(set)
+    skipped = 0
 
     def walk(folder: Mapping[str, Any], path: str) -> None:
         if path:
@@ -71,10 +85,21 @@ def folder_paths_by_composition(directory: Mapping[str, Any]) -> dict[UUID, tupl
             if not isinstance(child, Mapping):
                 continue
             name = (child.get("name") or {}).get("value")
-            if isinstance(name, str) and name:
-                walk(child, f"{path}/{name}" if path else name)
+            if not isinstance(name, str) or not name:
+                continue
+            if "/" in name:
+                nonlocal skipped
+                skipped += 1
+                continue
+            walk(child, f"{path}/{name}" if path else name)
 
     walk(directory, "")
+    if skipped:
+        logger.warning(
+            "%d folder(s) with '/' in the name left out of the folder paths, "
+            "with their sub-folders",
+            skipped,
+        )
     return {object_id: tuple(sorted(paths)) for object_id, paths in found.items()}
 
 

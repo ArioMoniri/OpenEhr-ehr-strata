@@ -1,9 +1,9 @@
-"""Commit synthetic compositions to EHRbase and describe them as canonical records.
+"""Commit synthetic compositions to EHRbase and flatten them into canonical records.
 
-For integration tests of the link sources while the flattener (#16) is not
-merged: the records are built from what EHRbase stored and answered (the
-version UID, the archetype of the one ENTRY, the commit time from the
-revision history), not from ``ehr_strata.canonical``.
+For integration tests of the link sources: each record is what
+``ehr_strata.canonical.flatten`` makes of the composition EHRbase stored,
+with the commit time from its revision history and the folder paths the test
+read from the directory.
 
 The compositions come from EHRbase's own example for its test template
 ``minimal_observation`` (``third_party/ehrbase/test-templates/``), whose one
@@ -19,16 +19,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from ehr_strata.contracts import CanonicalRecord, Provenance
+from ehr_strata.canonical import flatten
+from ehr_strata.contracts import CanonicalRecord
 from ehr_strata.openehr import CompositionVersion, ConflictError, OpenEhrClient
-from support.index_examples import record_id_for
 
 TEMPLATE_ID = "minimal_observation.en.v1"
 TEMPLATE_FILE = Path("third_party/ehrbase/test-templates/minimal_observation.opt")
-# openEHR terminology, group "composition category" (specifications-TERM,
-# computable/XML/en/openehr_terminology.xml): 431 persistent, 433 event,
-# 451 episodic.
-CATEGORIES = {"431": "persistent", "433": "event", "451": "episodic"}
 
 
 async def ensure_template(client: OpenEhrClient, repo_root: Path) -> str:
@@ -77,35 +73,16 @@ async def record_of(
     *,
     folder_paths: Sequence[str] = (),
 ) -> CanonicalRecord:
-    """Return the canonical record of the one ENTRY of ``stored``."""
+    """Return the canonical record of the one ENTRY of ``stored``, from the flattener."""
     assert stored.body is not None
-    (entry,) = stored.body["content"]
-    archetype = str(entry["archetype_node_id"])
-    entry_path = f"/content[{archetype}]"
     (first, *_) = await client.get_revision_history(stored.ehr_id, stored.versioned_object_id)
-    object_id = str(stored.versioned_object_id)
-    return CanonicalRecord(
-        record_id=record_id_for(object_id, entry_path),
-        provenance=Provenance(
-            ehr_id=stored.ehr_id,
-            composition_uid=stored.uid,
-            entry_path=entry_path,
-            template_id=TEMPLATE_ID,
-            archetype_node_id=archetype,
-            time_committed=first.time_committed,
-        ),
-        rm_type=entry["_type"],
-        composition_category=CATEGORIES[stored.body["category"]["defining_code"]["code_string"]],
-        composition_start=None,
-        entry_time=None,
-        subject_is_relative=False,
-        relationship=None,
-        name=str(entry["name"]["value"]),
-        codes=(),
-        quantities=(),
-        text_items=(),
-        qualifiers={},
-        contained_archetypes=(),
-        links=(),
-        folder_paths=tuple(folder_paths),
+    result = flatten(
+        stored.body,
+        ehr_id=stored.ehr_id,
+        time_committed=first.time_committed,
+        folder_paths=folder_paths,
+        composition_uid=stored.uid,
     )
+    (record,) = result.records
+    assert record.provenance.composition_uid == stored.uid
+    return record
