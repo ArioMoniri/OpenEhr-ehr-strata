@@ -23,7 +23,7 @@ import pytest
 
 from ehr_strata.contracts import CanonicalRecord, Edge, Tier, TierAssignment
 from ehr_strata.links.folder import SameFolderSource, folder_paths_by_composition
-from ehr_strata.openehr import CompositionVersion, Ehr, OpenEhrClient
+from ehr_strata.openehr import CompositionVersion, Ehr, OpenEhrClient, ValidationError
 from support.committed_records import commit_synthetic, ensure_template, record_of
 from support.index_examples import make_assignment
 
@@ -222,3 +222,51 @@ async def test_a_folder_name_with_a_slash_does_not_join_an_episode(
     ]
     assignments = {r.record_id: make_assignment(r, {1}) for r in records}
     assert list(SameFolderSource(episode_parent="episodes").propose(records, assignments)) == []
+
+
+async def test_ehrbase_refuses_sibling_folders_with_the_same_name(
+    client: OpenEhrClient, ehr: Ehr
+) -> None:
+    """Sibling names are unique, so a folder path names one folder (ADR-0020 amendment).
+
+    EHRbase 2.40.0 refuses a duplicate name among siblings, on create and on
+    update, below the root and directly in it. Names that differ only in case
+    or in a trailing space are different names and are accepted; they also
+    give different paths. If an upgrade starts accepting duplicates, this test
+    fails and ``folder_paths_by_composition`` has to deal with them.
+    """
+    a, b = [await commit_synthetic(client, ehr.ehr_id, f"dup-{n}") for n in "ab"]
+
+    def nested(first: str, second: str) -> dict[str, Any]:
+        return _folder(
+            "root",
+            folders=[
+                _folder("episodes", folders=[_folder(first, items=[a]), _folder(second, items=[b])])
+            ],
+        )
+
+    in_root = _folder("root", folders=[_folder("e1", items=[a]), _folder("e1", items=[b])])
+
+    for directory in (nested("e1", "e1"), in_root):
+        with pytest.raises(ValidationError) as on_create:
+            await client.create_directory(ehr.ehr_id, directory)
+        assert on_create.value.status == 400
+        assert "Duplicate folder name" in on_create.value.server_message
+
+    created = await client.create_directory(ehr.ehr_id, nested("e1", "e2"))
+    for directory in (nested("e1", "e1"), in_root):
+        with pytest.raises(ValidationError) as on_update:
+            await client.update_directory(ehr.ehr_id, created.uid, directory)
+        assert on_update.value.status == 400
+        assert "Duplicate folder name" in on_update.value.server_message
+    # Nothing was changed by the refused updates.
+    assert (await client.get_directory(ehr.ehr_id)).uid == created.uid
+
+    updated = await client.update_directory(ehr.ehr_id, created.uid, nested("e1", "E1"))
+    read = await client.get_directory(ehr.ehr_id)
+    assert read.uid == updated.uid
+    assert read.body is not None
+    assert folder_paths_by_composition(read.body) == {
+        a.versioned_object_id: ("episodes/e1",),
+        b.versioned_object_id: ("episodes/E1",),
+    }
