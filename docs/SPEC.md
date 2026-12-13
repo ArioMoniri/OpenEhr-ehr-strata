@@ -244,6 +244,10 @@ class CanonicalRecord(BaseModel, frozen=True):
     contained_archetypes: tuple[str, ...]  # archetype IDs of archetyped nodes inside the entry; sorted, distinct
     links: tuple[RmLink, ...]     # RM LINK objects found on the entry or composition
     folder_paths: tuple[str, ...] # FOLDER paths that reference the composition
+                                  # names below the root joined by "/", root not
+                                  # listed, folders with "/" in the name left out;
+                                  # episode folders are the direct sub-folders of
+                                  # the configured episode_parent (ADR-0020 amendment)
 
 class OverrideRef(BaseModel, frozen=True):
     override_id: str

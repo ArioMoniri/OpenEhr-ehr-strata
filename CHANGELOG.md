@@ -159,6 +159,24 @@ Keep a Changelog; the project has not made a release yet.
   not depend on Tier 2 records unless an end is in Tier 2. The conformance
   suite `tests/support/link_source_suite.py` checks this for issues 28 to 30.
   Decisions are in ADR-0020; SPEC section 7 updated (#27).
+- Link sources for composition context, FOLDER and ITEM_TAG in
+  `ehr_strata.links`: `SameCompositionSource` links entries of one
+  composition that are in different sets of tiers; `SameFolderSource` links
+  compositions of one EHR filed in the same episode FOLDER, a direct
+  sub-folder of the configured `episode_parent`, or below it;
+  `folder_paths_by_composition` turns a directory read through the client into
+  folder paths (names below the root joined by `/`, the form
+  `get_directory(path=)` takes); `ItemTagSource` links entries of one EHR
+  that carry the same tag key and value, with the tags read beforehand by
+  `read_item_tags`, and with tags disabled proposes nothing and logs that
+  once. All three pass the conformance suite; edge weights are configuration,
+  never counts. `item_tag` edges cannot be rebuilt from the index alone. A
+  folder whose name holds `/` (EHRbase accepts one) is left out of the folder
+  paths with its sub-folders, so it cannot join an episode; EHRbase refuses
+  sibling folders with the same name, and a test pins that. The conventions
+  (folder path format, episode folders, "only across tiers", public evidence,
+  literal tag target paths, the quadratic size of a group) are an amendment
+  to ADR-0020 and a comment on `folder_paths` in SPEC section 7 (#29).
 - `strata` command line with `strata templates upload` (standard-library
   `argparse`, no new dependency): uploads every OPT in
   `third_party/ckm/templates/` to EHRbase, idempotently; a template already
