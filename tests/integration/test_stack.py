@@ -121,6 +121,32 @@ def test_make_targets_drive_compose_and_the_integration_tests(repo_root: Path) -
     assert '-m "integration or golden"' in test_int
 
 
+def _makefile_copy(repo_root: Path, directory: Path) -> Path:
+    shutil.copy(repo_root / "Makefile", directory / "Makefile")
+    return directory
+
+
+def test_one_env_file_drives_compose_and_the_integration_tests(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    # Compose reads .env by itself. The tests must see the same overrides, with
+    # the same precedence (the shell environment wins), so pytest is started
+    # through uv's --env-file.
+    checkout = _makefile_copy(repo_root, tmp_path)
+    (checkout / ".env").write_text("EHRBASE_PORT=28099\n", encoding="utf-8")
+    test_int = _make_dry_run(checkout, "test-int")
+    assert "--env-file .env" in test_int
+    assert test_int.index("--env-file .env") < test_int.index("pytest")
+
+
+def test_integration_tests_run_without_an_env_file(repo_root: Path, tmp_path: Path) -> None:
+    # uv stops with an error when the file named by --env-file does not exist.
+    checkout = _makefile_copy(repo_root, tmp_path)
+    test_int = _make_dry_run(checkout, "test-int")
+    assert "--env-file" not in test_int
+    assert '-m "integration or golden"' in test_int
+
+
 # --- Criterion 2: EHRbase ---------------------------------------------------
 
 
