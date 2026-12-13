@@ -23,6 +23,7 @@ import inspect
 import json
 import random
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal, get_args, get_type_hints
 from uuid import UUID
@@ -37,6 +38,7 @@ from ehr_strata.contracts import (
     ContextItem,
     Edge,
     EhrAccessError,
+    IndexNotReadyError,
     IndexVersion,
     LayeredContext,
     Provenance,
@@ -55,7 +57,9 @@ from ehr_strata.contracts import index as index_contract
 from ehr_strata.contracts import records as records_contract
 from ehr_strata.contracts import retrieval as retrieval_contract
 from ehr_strata.contracts import tiers as tiers_contract
+from ehr_strata.contracts.links import HEREDITARY_EDGE_TYPES
 from support.fake_retriever import (
+    FakeFlatAqlRetriever,
     FakeFlatRetriever,
     FakeTieredRetriever,
     standard_corpus,
@@ -64,6 +68,8 @@ from support.fake_retriever import (
 )
 from support.index_examples import AS_OF, EHR_A, EHR_B, make_record
 from support.retriever_suite import (
+    CHECKS,
+    Check,
     RetrievalCorpus,
     RetrieverCase,
     RetrieverSuite,
@@ -74,9 +80,11 @@ from support.retriever_suite import (
     check_example_reaches_every_tier,
     check_is_a_retriever,
     check_items_are_true_to_the_data,
+    check_other_ehrs_reveal_nothing,
     check_other_modes_are_refused,
     check_result_answers_the_request,
     check_tier_statuses,
+    check_unready_index_is_refused,
     check_withheld_tier2_reveals_nothing,
 )
 
@@ -120,6 +128,7 @@ EXPECTED_FIELDS: dict[type[BaseModel], dict[str, Any]] = {
         "rules_version": str,
         "as_of": datetime,
         "embedding_model_id": str | None,
+        "fts_config": str | None,
         "ingestion_watermark": datetime | None,
     },
     LayeredContext: {
@@ -132,6 +141,7 @@ EXPECTED_FIELDS: dict[type[BaseModel], dict[str, Any]] = {
         "searched_tiers": tuple[TierType, ...],
         "withheld_tiers": tuple[TierType, ...],
         "not_requested_tiers": tuple[TierType, ...],
+        "ablations": frozenset[AblationType],
         "index_version": IndexVersion,
     },
 }
@@ -201,6 +211,7 @@ def test_the_other_contracts_types_are_reused_not_copied() -> None:
     assert defined_here == {
         "ContextItem",
         "EhrAccessError",
+        "IndexNotReadyError",
         "IndexVersion",
         "LayeredContext",
         "RetrievalRequest",
@@ -237,6 +248,7 @@ def test_the_retrieval_names_are_exported_from_the_contracts_package() -> None:
         "Ablation",
         "ContextItem",
         "EhrAccessError",
+        "IndexNotReadyError",
         "IndexVersion",
         "LayeredContext",
         "RetrievalMode",
@@ -278,8 +290,9 @@ def test_retriever_can_be_checked_at_runtime() -> None:
     assert not isinstance(object(), Retriever)
 
 
-def test_ehr_access_error_is_a_permission_error() -> None:
+def test_the_errors_are_builtin_kinds() -> None:
     assert issubclass(EhrAccessError, PermissionError)
+    assert issubclass(IndexNotReadyError, RuntimeError)
 
 
 # --- the request -----------------------------------------------------------------
@@ -462,6 +475,7 @@ def version(**changes: Any) -> IndexVersion:
         "rules_version": "test-0",
         "as_of": AS_OF,
         "embedding_model_id": "fake-model",
+        "fts_config": "simple",
         "ingestion_watermark": AS_OF,
     }
     return IndexVersion(**(base | changes))
@@ -478,6 +492,7 @@ def context_kwargs(**changes: Any) -> dict[str, Any]:
         "searched_tiers": (0, 1, 2),
         "withheld_tiers": (),
         "not_requested_tiers": (),
+        "ablations": frozenset(),
         "index_version": version(),
     }
     return base | changes
@@ -552,7 +567,7 @@ def edge_to(dst: CanonicalRecord, src: CanonicalRecord = RECORD, **changes: Any)
 @pytest.mark.parametrize(
     "changes",
     [
-        {"tiers": frozenset()},
+        {"tiers": frozenset(), "band": None},
         {"tiers": frozenset({0, 2}), "band": "current"},
         {"tiers": frozenset({1}), "band": "current"},
         {"tiers": frozenset({0}), "band": None},
@@ -562,7 +577,7 @@ def edge_to(dst: CanonicalRecord, src: CanonicalRecord = RECORD, **changes: Any)
         {"score": "1"},
         {"record_id": ""},
         {"entry_time": datetime(2026, 1, 1)},
-        {"reached_by": (edge_to(make_record(2)),)},
+        {"reached_by": (edge_to(make_record(2), make_record(3)),)},
         {"reached_by": (edge_to(RECORD),)},
         {"reached_by": (edge_to(RECORD, make_record(3)),) * 2},
         {"distance": 0.1},
@@ -626,9 +641,22 @@ def test_withheld_not_requested_and_nothing_found_are_told_apart() -> None:
         {"searched_tiers": (0, 1), "withheld_tiers": (2, 2), "not_requested_tiers": ()},
         {"searched_tiers": (1, 0), "withheld_tiers": (2,), "not_requested_tiers": ()},
         {"searched_tiers": (0, 1, 2, 3), "withheld_tiers": (), "not_requested_tiers": ()},
-        {"searched_tiers": (0, 1), "withheld_tiers": (True,), "not_requested_tiers": ()},
+        {"searched_tiers": (False, True, 2), "withheld_tiers": (), "not_requested_tiers": ()},
+        {"searched_tiers": (0.0, 1.0, 2.0), "withheld_tiers": (), "not_requested_tiers": ()},
+        {"searched_tiers": (0, 1), "withheld_tiers": (2.0,), "not_requested_tiers": ()},
+        {"searched_tiers": (0, 1), "withheld_tiers": (), "not_requested_tiers": (True,)},
     ],
-    ids=["tier 2 unnamed", "tier 2 twice", "repeat", "unordered", "tier 3", "bool"],
+    ids=[
+        "tier 2 unnamed",
+        "tier 2 twice",
+        "repeat",
+        "unordered",
+        "tier 3",
+        "bool searched",
+        "float searched",
+        "float withheld",
+        "bool not requested",
+    ],
 )
 def test_a_result_must_name_every_tier_exactly_once(statuses: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
@@ -759,19 +787,90 @@ def test_a_hereditary_edge_needs_an_end_in_tier2() -> None:
         LayeredContext(**context_kwargs(tier1=(reached,)))
 
 
-def test_a_mode_that_reads_the_index_names_its_embedding_model() -> None:
-    for mode in ("tiered", "flat_vector"):
-        with pytest.raises(ValidationError, match="embedding model"):
+@pytest.mark.parametrize("missing", ["embedding_model_id", "fts_config", "ingestion_watermark"])
+@pytest.mark.parametrize("mode", ["tiered", "flat_vector"])
+def test_a_mode_that_reads_the_index_names_what_it_read(mode: str, missing: str) -> None:
+    with pytest.raises(ValidationError, match="reads the index"):
+        LayeredContext(**context_kwargs(mode=mode, index_version=version(**{missing: None})))
+
+
+def aql_version(**changes: Any) -> IndexVersion:
+    return version(
+        **({"embedding_model_id": None, "fts_config": None, "ingestion_watermark": None} | changes)
+    )
+
+
+def test_flat_aql_names_no_index() -> None:
+    ctx = LayeredContext(**context_kwargs(mode="flat_aql", index_version=aql_version()))
+    assert ctx.index_version.embedding_model_id is None
+    for field in ("embedding_model_id", "fts_config", "ingestion_watermark"):
+        value = AS_OF if field == "ingestion_watermark" else "x"
+        with pytest.raises(ValidationError, match="reads no index"):
             LayeredContext(
-                **context_kwargs(mode=mode, index_version=version(embedding_model_id=None))
+                **context_kwargs(mode="flat_aql", index_version=aql_version(**{field: value}))
             )
-    flat_aql = LayeredContext(
+
+
+def test_the_watermark_carries_a_utc_offset() -> None:
+    with pytest.raises(ValidationError, match="timezone-aware"):
+        version(ingestion_watermark=datetime(2026, 12, 1))
+
+
+def test_the_result_echoes_ablations_that_fit_it() -> None:
+    ctx = LayeredContext(**context_kwargs(ablations={"no_links", "no_time"}))
+    assert json.loads(ctx.model_dump_json())["ablations"] == ["no_links", "no_time"]
+    with pytest.raises(ValidationError, match="only in the tiered mode"):
+        LayeredContext(**context_kwargs(mode="flat_vector", ablations={"no_links"}))
+    with pytest.raises(ValidationError, match="no_tier2"):
+        LayeredContext(**context_kwargs(ablations={"no_tier2"}))
+    searched = context_kwargs(ablations={"no_tier2"}, searched_tiers=(0, 1))
+    assert LayeredContext(**(searched | {"not_requested_tiers": (2,)})).ablations == {"no_tier2"}
+
+
+def test_a_hereditary_edge_from_tier2_to_another_tier_is_accepted() -> None:
+    # The Tier 2 end may be the source: the model checks both ends.
+    family = make_record(7)
+    target = make_record(2)
+    to_family = edge_to(family, edge_type="shared_code")
+    from_family = edge_to(target, family, edge_type="condition_to_variant", evidence={"v": "x"})
+    ctx = LayeredContext(
         **context_kwargs(
-            mode="flat_aql",
-            index_version=version(embedding_model_id=None, ingestion_watermark=None),
+            tier1=(
+                ContextItem(
+                    **item_kwargs(
+                        target, tiers=frozenset({1}), band=None, reached_by=(from_family,)
+                    )
+                ),
+            ),
+            tier2=(tier2_item(family, reached_by=(to_family,)),),
         )
     )
-    assert flat_aql.index_version.embedding_model_id is None
+    assert ctx.tier1[0].reached_by[0].edge_type == "condition_to_variant"
+
+
+def test_two_edges_that_differ_in_evidence_are_two_edges_but_weight_is_not_identity() -> None:
+    target = make_record(2)
+    one = edge_to(target, evidence={"code": "local:x1"})
+    other = edge_to(target, evidence={"code": "local:x2"})
+    item = ContextItem(
+        **item_kwargs(target, tiers=frozenset({1}), band=None, reached_by=(one, other))
+    )
+    assert len(item.reached_by) == 2
+    heavier = edge_to(target, weight=2.0)
+    with pytest.raises(ValidationError, match="same edge twice"):
+        ContextItem(
+            **item_kwargs(target, tiers=frozenset({1}), band=None, reached_by=(one, heavier))
+        )
+
+
+def test_an_item_changed_with_model_copy_is_validated_again_in_a_result() -> None:
+    # model_copy(update=...) skips validation; a result validates its items again.
+    broken = ContextItem(**item_kwargs()).model_copy(update={"provenance": None})
+    with pytest.raises(ValidationError, match="provenance"):
+        LayeredContext(**context_kwargs(tier0=(broken,)))
+    banded = ContextItem(**item_kwargs()).model_copy(update={"band": None})
+    with pytest.raises(ValidationError, match="band"):
+        LayeredContext(**context_kwargs(tier0=(banded,)))
 
 
 @pytest.mark.parametrize(
@@ -803,15 +902,115 @@ def test_times_with_any_offset_are_accepted() -> None:
     assert ctx.as_of == datetime(2026, 12, 1, tzinfo=UTC)
 
 
-async def full_result() -> LayeredContext:
+# --- the fakes pass the conformance suite -------------------------------------------
+
+STANDARD_VERSION = standard_corpus().version()
+
+
+def builder(kind: type[FakeTieredRetriever]) -> Callable[[RetrievalCorpus], Any]:
+    """Return the ``build`` coroutine of a case for retriever class ``kind``."""
+
+    async def build(corpus: RetrievalCorpus) -> Retriever:
+        if issubclass(kind, FakeFlatAqlRetriever):
+            # The harness configures flat_aql with the index's rules version and as_of.
+            return kind(
+                corpus,
+                rules_version=STANDARD_VERSION.rules_version,
+                as_of=STANDARD_VERSION.as_of,
+            )
+        return kind(corpus)
+
+    return build
+
+
+def make_case(kind: type[FakeTieredRetriever], mode: Mode = "tiered") -> RetrieverCase:
+    return RetrieverCase(
+        build=builder(kind),
+        corpus=standard_corpus(),
+        request=standard_request(mode),
+        filtered=standard_filtered_request(mode),
+    )
+
+
+Mode = Literal["tiered", "flat_aql", "flat_vector"]
+
+
+class TestFakeTieredRetriever(RetrieverSuite):
+    @pytest.fixture
+    def case(self) -> RetrieverCase:
+        return make_case(FakeTieredRetriever, "tiered")
+
+
+class TestFakeFlatVectorRetriever(RetrieverSuite):
+    @pytest.fixture
+    def case(self) -> RetrieverCase:
+        return make_case(FakeFlatRetriever, "flat_vector")
+
+
+class TestFakeFlatAqlRetriever(RetrieverSuite):
+    @pytest.fixture
+    def case(self) -> RetrieverCase:
+        return make_case(FakeFlatAqlRetriever, "flat_aql")
+
+
+def numbered(ctx: LayeredContext) -> list[list[int]]:
+    ids = {r.record_id: n for n, r in enumerate(standard_corpus().records, start=1)}
+    return [sorted(ids[i.record_id] for i in ctx.in_tier(t)) for t in (0, 1, 2)]
+
+
+async def run(kind: type[FakeTieredRetriever], mode: Mode, **scope: Any) -> LayeredContext:
     corpus = standard_corpus()
-    scope = Scope(tiers=frozenset({0, 1, 2}), ehr_ids=corpus.ehr_ids())
-    return await FakeTieredRetriever(corpus).retrieve(standard_request(), scope)
+    retriever = await builder(kind)(corpus)
+    fields: dict[str, Any] = {"tiers": frozenset({0, 1, 2}), "ehr_ids": corpus.ehr_ids()}
+    return await retriever.retrieve(standard_request(mode), Scope(**(fields | scope)))
+
+
+@pytest.mark.anyio
+async def test_the_tiered_fake_gives_what_its_example_says() -> None:
+    # The suite is only as good as its example: pin what the fake gives on it.
+    ctx = await run(FakeTieredRetriever, "tiered")
+    assert numbered(ctx) == [[1, 2, 4], [5, 6, 12, 13], [7, 8]]
+    reached_7 = {e.edge_type for e in ctx.tier2[0].reached_by}
+    assert reached_7 == {"shared_code", "condition_to_family_history"}
+    assert ctx.tier2[1].provenance.ehr_id == EHR_B
+    record_4 = standard_corpus().records[3].record_id
+    assert next(i for i in ctx.tier0 if i.record_id == record_4).tiers == {0, 1}
+    # The traps: 11 only through Tier 2, 13 only through EHR B.
+    restricted = await run(FakeTieredRetriever, "tiered", tiers=frozenset({0, 1}))
+    assert numbered(restricted) == [[1, 2, 4], [5, 6, 12, 13], []]
+    alone = await run(FakeTieredRetriever, "tiered", ehr_ids=frozenset({EHR_A}))
+    assert numbered(alone) == [[1, 2, 4], [5, 6], [7]]
+
+
+@pytest.mark.anyio
+async def test_the_flat_fakes_give_what_their_example_says() -> None:
+    flat = await run(FakeFlatRetriever, "flat_vector")
+    assert numbered(flat) == [[1, 2, 4], [5], [7]]
+    assert all(i.is_entry for i in flat.ranked())
+    aql = await run(FakeFlatAqlRetriever, "flat_aql")
+    assert numbered(aql) == [[1, 2, 3, 4], [5], [7]]  # the past record 3 enters: no semantics
+    assert aql.index_version.embedding_model_id is None
+
+
+@pytest.mark.anyio
+async def test_without_the_tier2_scope_the_fake_withholds_tier2() -> None:
+    ctx = await run(FakeTieredRetriever, "tiered", tiers=frozenset({0, 1}))
+    assert ctx.withheld_tiers == (2,)
+    assert ctx.searched_tiers == (0, 1)
+    assert ctx.tier2 == ()
+
+
+@pytest.mark.anyio
+async def test_a_fake_over_an_index_never_ingested_refuses() -> None:
+    retriever = FakeTieredRetriever(standard_corpus().never_ingested())
+    scope = Scope(tiers=frozenset({0}), ehr_ids=frozenset({EHR_A}))
+    with pytest.raises(IndexNotReadyError):
+        await retriever.retrieve(standard_request(), scope)
 
 
 @pytest.mark.anyio
 async def test_a_result_round_trips_through_json() -> None:
-    ctx = await full_result()
+    ctx = await run(FakeTieredRetriever, "tiered")
     assert LayeredContext.model_validate_json(ctx.model_dump_json()) == ctx
     assert hash(ctx) == hash(LayeredContext.model_validate_json(ctx.model_dump_json()))
 
@@ -821,76 +1020,15 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-# --- the fakes pass the conformance suite -------------------------------------------
-
-
-def make_case(
-    kind: Callable[[RetrievalCorpus], Retriever],
-    mode: Literal["tiered", "flat_aql", "flat_vector"],
-) -> RetrieverCase:
-    corpus = standard_corpus()
-    return RetrieverCase(
-        retriever=kind(corpus),
-        without_tier2=kind(corpus.without_tier2()),
-        corpus=corpus,
-        request=standard_request(mode),
-        filtered=standard_filtered_request(mode),
-    )
-
-
-class TestFakeTieredRetriever(RetrieverSuite):
-    @pytest.fixture
-    def case(self) -> RetrieverCase:
-        return make_case(FakeTieredRetriever, "tiered")
-
-
-class TestFakeFlatRetriever(RetrieverSuite):
-    @pytest.fixture
-    def case(self) -> RetrieverCase:
-        return make_case(FakeFlatRetriever, "flat_vector")
-
-
-@pytest.mark.anyio
-async def test_the_tiered_fake_gives_what_its_example_says() -> None:
-    # The suite is only as good as its example: pin what the fake gives on it.
-    corpus = standard_corpus()
-    ids = {r.record_id: n for n, r in enumerate(corpus.records, start=1)}
-    ctx = await full_result()
-    numbers = [[ids[i.record_id] for i in ctx.in_tier(t)] for t in (0, 1, 2)]
-    assert sorted(numbers[0]) == [1, 2, 4]
-    assert sorted(numbers[1]) == [5, 6]
-    assert numbers[2] == [7, 8]
-    assert ctx.tier0[[i.record_id for i in ctx.tier0].index(corpus.records[3].record_id)].tiers == {
-        0,
-        1,
-    }
-    reached_7 = {e.edge_type for e in ctx.tier2[0].reached_by}
-    assert reached_7 == {"shared_code", "condition_to_family_history"}
-    assert ctx.tier2[1].provenance.ehr_id == EHR_B
-
-
-@pytest.mark.anyio
-async def test_the_flat_fake_gives_what_its_example_says() -> None:
-    corpus = standard_corpus()
-    ids = {r.record_id: n for n, r in enumerate(corpus.records, start=1)}
-    scope = Scope(tiers=frozenset({0, 1, 2}), ehr_ids=corpus.ehr_ids())
-    ctx = await FakeFlatRetriever(corpus).retrieve(standard_request("flat_vector"), scope)
-    numbers = [sorted(ids[i.record_id] for i in ctx.in_tier(t)) for t in (0, 1, 2)]
-    assert numbers == [[1, 2, 4], [5], [7]]
-    assert all(i.is_entry for i in ctx.ranked())
-
-
-@pytest.mark.anyio
-async def test_without_the_tier2_scope_the_fake_withholds_tier2() -> None:
-    corpus = standard_corpus()
-    scope = Scope(tiers=frozenset({0, 1}), ehr_ids=corpus.ehr_ids())
-    ctx = await FakeTieredRetriever(corpus).retrieve(standard_request(), scope)
-    assert ctx.withheld_tiers == (2,)
-    assert ctx.searched_tiers == (0, 1)
-    assert ctx.tier2 == ()
-
-
 # --- every check catches a retriever that breaks it ----------------------------------
+#
+# Each broken retriever breaks one rule. Its case names the check meant to
+# catch it and the reason that check must give, so that it cannot pass by
+# failing somewhere else.
+
+
+def tier2_bonus(retriever: FakeTieredRetriever) -> float:
+    return float(len(retriever.corpus.in_tier2()))
 
 
 class NoProvenance(FakeTieredRetriever):
@@ -904,28 +1042,79 @@ class NoProvenance(FakeTieredRetriever):
         return ContextItem(**fields)
 
 
+class NoProvenanceViaModelCopy(FakeTieredRetriever):
+    """Strips provenance with ``model_copy``, which skips validation."""
+
+    def item(
+        self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
+    ) -> Any:
+        built = super().item(record, scope, score, reached_by)
+        return built.model_copy(update={"provenance": None})
+
+
+class StrandsAnItemViaModelCopy(FakeTieredRetriever):
+    """Drops the entry items with ``model_copy``, leaving the reached items stranded."""
+
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+        ctx = await super().retrieve(req, scope)
+        return ctx.model_copy(update={"tier0": ()})
+
+
+class ReturnsADict(FakeTieredRetriever):
+    """Returns the result's dump instead of the result."""
+
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> Any:
+        return (await super().retrieve(req, scope)).model_dump()
+
+
+class ListsInsteadOfTuples(FakeTieredRetriever):
+    """Puts a list where the model holds a tuple, with ``model_copy``."""
+
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+        ctx = await super().retrieve(req, scope)
+        return ctx.model_copy(update={"searched_tiers": list(ctx.searched_tiers)})
+
+
+class ClaimsAnUnknownMode(FakeTieredRetriever):
+    """Names a mode that does not exist."""
+
+    mode = "hybrid"  # type: ignore[assignment]
+
+
+class ClaimsAnotherMode(FakeTieredRetriever):
+    """Says it is a flat retriever."""
+
+    mode = "flat_vector"
+
+
 class IgnoresTier2Scope(FakeTieredRetriever):
     """Searches Tier 2 whatever the scope, and says it did."""
 
     def plan(self, req: RetrievalRequest, scope: Scope) -> TierPlan:
-        wide = scope.model_copy(update={"tiers": scope.tiers | {2}})
-        return plan_tiers(req, wide)
+        return plan_tiers(req, scope.model_copy(update={"tiers": scope.tiers | {2}}))
 
     def visible(self, record: CanonicalRecord, scope: Scope) -> frozenset[Tier]:
-        wide = scope.model_copy(update={"tiers": scope.tiers | {2}})
-        return super().visible(record, wide)
+        return super().visible(record, scope.model_copy(update={"tiers": scope.tiers | {2}}))
 
 
 class Tier2DisguisedAsTier1(FakeTieredRetriever):
-    """Without the Tier 2 scope, passes Tier 2 records off as Tier 1."""
+    """Without the Tier 2 scope, passes Tier 2 records off as Tier 1, hereditary edges hidden."""
 
     def visible(self, record: CanonicalRecord, scope: Scope) -> frozenset[Tier]:
         if record.provenance.ehr_id not in scope.ehr_ids:
             return frozenset()
         tiers = self.corpus.assignments[record.record_id].tiers
         if 2 in tiers and 2 not in scope.tiers:
-            return frozenset({1})
+            # The patient's own Tier 2 records; a relative's would need the hereditary edge.
+            return frozenset({1}) if record.provenance.ehr_id == EHR_A else frozenset()
         return tiers & scope.tiers
+
+    def item(
+        self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
+    ) -> Any:
+        if 2 not in scope.tiers:
+            reached_by = [e for e in reached_by if e.edge_type not in HEREDITARY_EDGE_TYPES]
+        return super().item(record, scope, score, reached_by)
 
 
 class CallsWithheldNotRequested(FakeTieredRetriever):
@@ -957,15 +1146,82 @@ class ScoresCountTier2(FakeTieredRetriever):
 
     def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
         base = super().score(req, record)
-        return base + len(self.corpus.in_tier2()) if base else 0.0
+        return base + tier2_bonus(self) if base else 0.0
+
+
+class LeaksUnderTier0OnlyScope(FakeTieredRetriever):
+    """Counts Tier 2 records in its scores, but only under a scope of Tier 0 alone."""
+
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+        self._leak = scope.tiers == {0}
+        return await super().retrieve(req, scope)
+
+    def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+        base = super().score(req, record)
+        return base + tier2_bonus(self) if base and self._leak else base
+
+
+class LeaksWhenMaxTierBelow2(FakeTieredRetriever):
+    """Counts Tier 2 records in its scores when Tier 2 is not requested."""
+
+    def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+        base = super().score(req, record)
+        return base + tier2_bonus(self) if base and req.max_tier < 2 else base
+
+
+class Tier2EatsTheBudget(FakeTieredRetriever):
+    """Counts the Tier 2 neighbours of placed items against the Tier 1 budget."""
+
+    def expand(
+        self, req: RetrievalRequest, scope: Scope, tier: Tier, placed: set[str]
+    ) -> tuple[ContextItem, ...]:
+        tier2 = self.corpus.in_tier2()
+        eaten = len(
+            {e.dst_record_id for e in self.corpus.edges if e.src_record_id in placed} & tier2
+        )
+        budget = max(1, req.k_per_tier - eaten)
+        return super().expand(req.model_copy(update={"k_per_tier": budget}), scope, tier, placed)
+
+
+class LeaksUnderNoLinks(FakeTieredRetriever):
+    """Counts Tier 2 records in its scores under the no_links ablation."""
+
+    def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+        base = super().score(req, record)
+        return base + tier2_bonus(self) if base and "no_links" in req.ablations else base
+
+
+class FlatLeaksUnderPrimacy(FakeFlatRetriever):
+    """A flat retriever that counts Tier 2 records when primacy weighting is on."""
+
+    def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+        base = super().score(req, record)
+        return base + tier2_bonus(self) if base and req.time.primacy > 0 else base
+
+
+class ScoresCountOtherEhrs(FakeTieredRetriever):
+    """Scores grow with the number of records of other EHRs."""
+
+    def score(self, req: RetrievalRequest, record: CanonicalRecord) -> float:
+        base = super().score(req, record)
+        others = sum(r.provenance.ehr_id != req.ehr_id for r in self.corpus.records)
+        return base + others if base else 0.0
 
 
 class IgnoresEhrScope(FakeTieredRetriever):
     """Answers for any EHR."""
 
     def plan(self, req: RetrievalRequest, scope: Scope) -> TierPlan:
-        wide = scope.model_copy(update={"ehr_ids": scope.ehr_ids | {req.ehr_id}})
-        return plan_tiers(req, wide)
+        return plan_tiers(req, scope.model_copy(update={"ehr_ids": scope.ehr_ids | {req.ehr_id}}))
+
+
+class RefusesOnlyAnEmptyEhrScope(FakeTieredRetriever):
+    """Refuses a scope with no EHR, but answers one that names other EHRs only."""
+
+    def plan(self, req: RetrievalRequest, scope: Scope) -> TierPlan:
+        if scope.ehr_ids:
+            scope = scope.model_copy(update={"ehr_ids": scope.ehr_ids | {req.ehr_id}})
+        return plan_tiers(req, scope)
 
 
 class FollowsIntoOtherEhrs(FakeTieredRetriever):
@@ -981,15 +1237,31 @@ class IgnoresFilters(FakeTieredRetriever):
     def is_entry_candidate(
         self, req: RetrievalRequest, record: CanonicalRecord, tier: Tier, scope: Scope
     ) -> bool:
-        return super().is_entry_candidate(
-            req.model_copy(update={"filters": ()}), record, tier, scope
-        )
+        unfiltered = req.model_copy(update={"filters": ()})
+        return super().is_entry_candidate(unfiltered, record, tier, scope)
 
 
 class EntersAtThePastBand(FakeTieredRetriever):
     """Takes past records as entry points for the words alone (against ADR-0013)."""
 
     def past_allowed(self, req: RetrievalRequest) -> bool:
+        return True
+
+
+class FlatEntersAtThePastBand(FakeFlatRetriever):
+    """The flat vector baseline taking past records as semantic entry points."""
+
+    def past_allowed(self, req: RetrievalRequest) -> bool:
+        return True
+
+
+class FlatFollowsEdges(FakeFlatRetriever):
+    """A flat baseline that enters at Tier 0 and follows edges after all."""
+
+    def entry_tiers(self, plan: TierPlan) -> tuple[Tier, ...]:
+        return tuple(t for t in plan.searched if t == 0)
+
+    def follows_edges(self, req: RetrievalRequest) -> bool:
         return True
 
 
@@ -1000,26 +1272,45 @@ class IgnoresK(FakeTieredRetriever):
         return super().ordered(items, 1_000)
 
 
-class BorrowedProvenance(FakeTieredRetriever):
-    """Gives every item the provenance of the first record."""
+class FlatIgnoresK(FakeFlatRetriever):
+    """A flat baseline that returns every candidate."""
 
-    def item(
-        self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
-    ) -> Any:
-        built = super().item(record, scope, score, reached_by)
-        return built.model_copy(update={"provenance": self.corpus.records[0].provenance})
+    def ordered(self, items: Any, k: int) -> tuple[ContextItem, ...]:
+        return super().ordered(items, 1_000)
 
 
-class HidesATierInTheScope(FakeTieredRetriever):
-    """Leaves Tier 1 out of the tiers of a record in Tiers 0 and 1, although the scope shows it."""
+def altered_items(**update: Any) -> type[FakeTieredRetriever]:
+    """A retriever whose items have ``update`` applied; the result stays valid."""
 
-    def item(
-        self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
-    ) -> Any:
-        built = super().item(record, scope, score, reached_by)
-        if built.tiers == {0, 1}:
-            return built.model_copy(update={"tiers": frozenset({0})})
-        return built
+    class Altered(FakeTieredRetriever):
+        def item(
+            self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
+        ) -> Any:
+            built = super().item(record, scope, score, reached_by)
+            changes = {k: (v(built) if callable(v) else v) for k, v in update.items()}
+            return ContextItem(**(built.model_dump() | changes))
+
+    Altered.__name__ = "Altered_" + "_".join(update)
+    return Altered
+
+
+BorrowedProvenance = altered_items(provenance=lambda i: standard_corpus().records[0].provenance)
+ChangesText = altered_items(text=lambda i: i.text.upper())
+DropsCodes = altered_items(codes=())
+DropsQuantities = altered_items(quantities=())
+DropsEntryTime = altered_items(entry_time=None)
+DropsRules = altered_items(rules_fired=())
+FlipsBand = altered_items(
+    band=lambda i: None if i.band is None else ("past" if i.band == "current" else "current")
+)
+INVENTED = "f" * 64
+SECOND = standard_corpus().records[1].record_id
+InventsARecord = altered_items(
+    record_id=lambda i: INVENTED if i.record_id == SECOND else i.record_id
+)
+HidesATierInTheScope = altered_items(
+    tiers=lambda i: frozenset({0}) if i.tiers == {0, 1} else i.tiers
+)
 
 
 class InventsEdges(FakeTieredRetriever):
@@ -1028,8 +1319,28 @@ class InventsEdges(FakeTieredRetriever):
     def item(
         self, record: CanonicalRecord, scope: Scope, score: float, reached_by: Any = ()
     ) -> Any:
-        changed = tuple(e.model_copy(update={"weight": 9.0}) for e in reached_by)
+        changed = tuple(Edge(**(e.model_dump() | {"weight": 9.0})) for e in reached_by)
         return super().item(record, scope, score, changed)
+
+
+def altered_result(**update: Any) -> type[FakeTieredRetriever]:
+    """A retriever whose result has ``update`` applied, validated again."""
+
+    class Altered(FakeTieredRetriever):
+        async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+            ctx = await super().retrieve(req, scope)
+            return LayeredContext(**(ctx.model_dump() | update))
+
+    Altered.__name__ = "AlteredResult_" + "_".join(update)
+    return Altered
+
+
+EchoesAnotherEhr = altered_result(ehr_id=EHR_B)
+LabelsAnotherMode = altered_result(mode="flat_vector")
+DropsAblations = altered_result(ablations=frozenset())
+ReportsAnotherIndexVersion = altered_result(
+    index_version=STANDARD_VERSION.model_dump() | {"rules_version": "other-0"}
+)
 
 
 class AnswersEveryMode(FakeTieredRetriever):
@@ -1042,13 +1353,28 @@ class AnswersEveryMode(FakeTieredRetriever):
 class WrongAsOf(FakeTieredRetriever):
     """Ignores the request's reference instant."""
 
-    def as_of(self, req: RetrievalRequest) -> datetime:
-        return self.corpus.index_version.as_of
+    def as_of(self, req: RetrievalRequest, version: IndexVersion) -> datetime:
+        return version.as_of
 
 
-class WithoutMode:
-    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
-        raise NotImplementedError
+class FlatAqlReadsTheClock(FakeFlatAqlRetriever):
+    """Assigns tiers at the time of the call when the request names no instant."""
+
+    def index_version(self, req: RetrievalRequest) -> IndexVersion:
+        version = super().index_version(req)
+        if req.as_of is None:
+            return version.model_copy(update={"as_of": datetime.now(UTC)})
+        return version
+
+    def as_of(self, req: RetrievalRequest, version: IndexVersion) -> datetime:
+        return version.as_of
+
+
+class IgnoresAnUnreadyIndex(FakeTieredRetriever):
+    """Answers over an index that was never ingested, with a made-up version."""
+
+    def index_version(self, req: RetrievalRequest) -> IndexVersion:
+        return self.corpus.index_version or STANDARD_VERSION
 
 
 class FindsNothing(FakeTieredRetriever):
@@ -1058,78 +1384,170 @@ class FindsNothing(FakeTieredRetriever):
         return False
 
 
-Check = Callable[[RetrieverCase], Any]
+class WithoutMode:
+    async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+        raise NotImplementedError
 
-FAILS = (AssertionError, ValidationError)
-"""A check fails by an assertion, or because the broken result cannot even be built."""
-NOT_RAISED = pytest.fail.Exception
-"""What ``pytest.raises`` raises inside a check when the expected error is missing."""
 
-BROKEN: list[tuple[type[FakeTieredRetriever], Check, Any]] = [
-    (NoProvenance, check_example_reaches_every_tier, ValidationError),
-    (IgnoresTier2Scope, check_tier_statuses, FAILS),
-    (IgnoresTier2Scope, check_withheld_tier2_reveals_nothing, FAILS),
-    (Tier2DisguisedAsTier1, check_items_are_true_to_the_data, FAILS),
-    (Tier2DisguisedAsTier1, check_withheld_tier2_reveals_nothing, FAILS),
-    (CallsWithheldNotRequested, check_tier_statuses, FAILS),
-    (CallsWithheldNotRequested, check_withheld_tier2_reveals_nothing, FAILS),
-    (SearchesWhatWasNotRequested, check_tier_statuses, FAILS),
-    (RandomScores, check_deterministic, FAILS),
-    (ScoresCountTier2, check_withheld_tier2_reveals_nothing, FAILS),
-    (IgnoresEhrScope, check_ehr_outside_the_scope_is_refused, NOT_RAISED),
-    (FollowsIntoOtherEhrs, check_items_are_true_to_the_data, FAILS),
-    (IgnoresFilters, check_entry_items_answer_the_request, FAILS),
-    (EntersAtThePastBand, check_entry_items_answer_the_request, FAILS),
-    (IgnoresK, check_each_tier_is_bounded, FAILS),
-    (BorrowedProvenance, check_items_are_true_to_the_data, FAILS),
-    (HidesATierInTheScope, check_items_are_true_to_the_data, FAILS),
-    (InventsEdges, check_items_are_true_to_the_data, FAILS),
-    (AnswersEveryMode, check_other_modes_are_refused, NOT_RAISED),
-    (WrongAsOf, check_result_answers_the_request, FAILS),
-    (FindsNothing, check_example_reaches_every_tier, FAILS),
-    (FindsNothing, check_entry_items_answer_the_request, FAILS),
-    (FindsNothing, check_withheld_tier2_reveals_nothing, FAILS),
+FAILS = (AssertionError, ValidationError, pytest.fail.Exception)
+"""A check fails by an assertion, by a result the model refuses, or by a
+missing ``pytest.raises`` error; the pinned reason says which."""
+
+BROKEN: list[tuple[type[FakeTieredRetriever], Mode, Check, str]] = [
+    (NoProvenance, "tiered", check_example_reaches_every_tier, r"provenance\s+Field required"),
+    (NoProvenanceViaModelCopy, "tiered", check_example_reaches_every_tier, "provenance"),
+    (StrandsAnItemViaModelCopy, "tiered", check_example_reaches_every_tier, "not in the result"),
+    (ClaimsAnotherMode, "tiered", check_is_a_retriever, "the retriever is 'flat_vector'"),
+    (ClaimsAnUnknownMode, "tiered", check_is_a_retriever, "unknown mode 'hybrid'"),
+    (ReturnsADict, "tiered", check_example_reaches_every_tier, "not a LayeredContext"),
+    (ListsInsteadOfTuples, "tiered", check_example_reaches_every_tier, "changes when it is val"),
+    (InventsARecord, "tiered", check_items_are_true_to_the_data, f"{INVENTED} is not stored"),
+    (IgnoresTier2Scope, "tiered", check_tier_statuses, "searched, withheld, not requested"),
+    (IgnoresTier2Scope, "tiered", check_withheld_tier2_reveals_nothing, "withheld_tiers is"),
+    (
+        Tier2DisguisedAsTier1,
+        "tiered",
+        check_items_are_true_to_the_data,
+        r"tiers \[1\], stored \[2\]",
+    ),
+    (Tier2DisguisedAsTier1, "tiered", check_withheld_tier2_reveals_nothing, "depends on Tier 2"),
+    (CallsWithheldNotRequested, "tiered", check_tier_statuses, "searched, withheld, not requested"),
+    (
+        CallsWithheldNotRequested,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        "withheld_tiers is",
+    ),
+    (
+        SearchesWhatWasNotRequested,
+        "tiered",
+        check_tier_statuses,
+        "searched, withheld, not requested",
+    ),
+    (RandomScores, "tiered", check_deterministic, "another call gave another result"),
+    (ScoresCountTier2, "tiered", check_withheld_tier2_reveals_nothing, "depends on Tier 2"),
+    (
+        LeaksUnderTier0OnlyScope,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"scope \[0\],.*depends on Tier 2",
+    ),
+    (LeaksWhenMaxTierBelow2, "tiered", check_withheld_tier2_reveals_nothing, "depends on Tier 2"),
+    (
+        Tier2EatsTheBudget,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"k [12]: .*depends on Tier 2",
+    ),
+    (
+        LeaksUnderNoLinks,
+        "tiered",
+        check_withheld_tier2_reveals_nothing,
+        r"no_links.*depends on Tier 2",
+    ),
+    (
+        FlatLeaksUnderPrimacy,
+        "flat_vector",
+        check_withheld_tier2_reveals_nothing,
+        "depends on Tier 2",
+    ),
+    (ScoresCountOtherEhrs, "tiered", check_other_ehrs_reveal_nothing, "another EHR's data"),
+    (FollowsIntoOtherEhrs, "tiered", check_items_are_true_to_the_data, "outside the scope"),
+    (FollowsIntoOtherEhrs, "tiered", check_other_ehrs_reveal_nothing, "another EHR's data"),
+    (IgnoresEhrScope, "tiered", check_ehr_outside_the_scope_is_refused, "DID NOT RAISE"),
+    (RefusesOnlyAnEmptyEhrScope, "tiered", check_ehr_outside_the_scope_is_refused, "DID NOT RAISE"),
+    (IgnoresFilters, "tiered", check_entry_items_answer_the_request, "does not match"),
+    (EntersAtThePastBand, "tiered", check_entry_items_answer_the_request, "past records are entry"),
+    (
+        FlatEntersAtThePastBand,
+        "flat_vector",
+        check_entry_items_answer_the_request,
+        "past records are entry",
+    ),
+    (FlatFollowsEdges, "flat_vector", check_entry_items_answer_the_request, "a flat mode reached"),
+    (IgnoresK, "tiered", check_each_tier_is_bounded, "more than"),
+    (FlatIgnoresK, "flat_vector", check_each_tier_is_bounded, "more than"),
+    (BorrowedProvenance, "tiered", check_items_are_true_to_the_data, "other provenance"),
+    (ChangesText, "tiered", check_items_are_true_to_the_data, "other text"),
+    (DropsCodes, "tiered", check_items_are_true_to_the_data, "other codes"),
+    (DropsQuantities, "tiered", check_items_are_true_to_the_data, "other quantities"),
+    (DropsEntryTime, "tiered", check_items_are_true_to_the_data, "other entry time"),
+    (DropsRules, "tiered", check_items_are_true_to_the_data, "other rules"),
+    (FlipsBand, "tiered", check_items_are_true_to_the_data, "band"),
+    (
+        HidesATierInTheScope,
+        "tiered",
+        check_items_are_true_to_the_data,
+        r"tiers \[0\], stored \[0, 1\]",
+    ),
+    (InventsEdges, "tiered", check_items_are_true_to_the_data, "edge not stored"),
+    (EchoesAnotherEhr, "tiered", check_result_answers_the_request, "the result is for another EHR"),
+    (LabelsAnotherMode, "tiered", check_result_answers_the_request, "the result says mode"),
+    (DropsAblations, "tiered", check_result_answers_the_request, "the result says ablations"),
+    (ReportsAnotherIndexVersion, "tiered", check_result_answers_the_request, "index version"),
+    (WrongAsOf, "tiered", check_result_answers_the_request, "as_of is"),
+    (FlatAqlReadsTheClock, "flat_aql", check_result_answers_the_request, "index version"),
+    (AnswersEveryMode, "tiered", check_other_modes_are_refused, "DID NOT RAISE"),
+    (IgnoresAnUnreadyIndex, "tiered", check_unready_index_is_refused, "DID NOT RAISE"),
+    (FindsNothing, "tiered", check_example_reaches_every_tier, "gives no item in tier 0"),
+    (FindsNothing, "tiered", check_entry_items_answer_the_request, "gives no entry item"),
+    (FindsNothing, "tiered", check_withheld_tier2_reveals_nothing, "gives no Tier 2 item"),
 ]
 
 
 @pytest.mark.anyio
+# ListsInsteadOfTuples makes Pydantic warn when it dumps the result; that is the point.
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
 @pytest.mark.parametrize(
-    ("kind", "check", "error"),
+    ("kind", "mode", "check", "reason"),
     BROKEN,
-    ids=[f"{kind.__name__}-{check.__name__}" for kind, check, _ in BROKEN],
+    ids=[f"{kind.__name__}-{check.__name__}" for kind, _, check, _ in BROKEN],
 )
 async def test_each_check_catches_a_retriever_that_breaks_it(
-    kind: type[FakeTieredRetriever], check: Check, error: type[BaseException]
+    kind: type[FakeTieredRetriever], mode: Mode, check: Check, reason: str
 ) -> None:
-    case = make_case(kind, "tiered")
-    with pytest.raises(error):
-        await check(case)
+    with pytest.raises(FAILS, match=reason):
+        await check(make_case(kind, mode))
+
+
+def test_every_check_has_a_retriever_that_breaks_it() -> None:
+    assert {check for _, _, check, _ in BROKEN} == set(CHECKS)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
+@pytest.mark.parametrize("kind", [FakeTieredRetriever, FakeFlatRetriever, FakeFlatAqlRetriever])
+async def test_the_honest_fakes_pass_each_check(
+    kind: type[FakeTieredRetriever], check: Check
+) -> None:
+    # The counterpart of the test above: the same check, the honest retriever.
+    await check(make_case(kind, kind.mode))
+
+
+@pytest.mark.anyio
+async def test_the_mode_check_catches_a_retriever_without_a_mode() -> None:
+    async def build(corpus: RetrievalCorpus) -> Any:
+        return WithoutMode()
+
+    case = RetrieverCase(build, standard_corpus(), standard_request(), standard_filtered_request())
+    with pytest.raises(AssertionError, match="not a Retriever"):
+        await check_is_a_retriever(case)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "check",
-    [
-        check_example_reaches_every_tier,
-        check_result_answers_the_request,
-        check_tier_statuses,
-        check_items_are_true_to_the_data,
-        check_entry_items_answer_the_request,
-        check_each_tier_is_bounded,
-        check_deterministic,
-        check_withheld_tier2_reveals_nothing,
-        check_ehr_outside_the_scope_is_refused,
-        check_other_modes_are_refused,
-    ],
+    "check", [check_other_ehrs_reveal_nothing, check_ehr_outside_the_scope_is_refused]
 )
-async def test_the_honest_fake_passes_each_check(check: Check) -> None:
-    # The counterpart of the test above: the same check, the honest retriever.
-    await check(make_case(FakeTieredRetriever, "tiered"))
+async def test_the_ehr_checks_refuse_a_corpus_of_one_ehr(check: Check) -> None:
+    case = make_case(FakeTieredRetriever)
+    alone = replace(case, corpus=case.corpus.only_ehrs(frozenset({EHR_A})))
+    with pytest.raises(AssertionError, match="the corpus has one EHR"):
+        await check(alone)
 
 
-def test_the_mode_check_catches_a_retriever_without_a_mode() -> None:
-    with pytest.raises(AssertionError, match="not a Retriever"):
-        check_is_a_retriever(WithoutMode())  # type: ignore[arg-type]
+def test_a_corpus_never_ingested_has_no_version() -> None:
+    with pytest.raises(AssertionError, match="never ingested"):
+        standard_corpus().never_ingested().version()
 
 
 def test_the_corpus_refuses_an_edge_to_an_unassigned_record() -> None:

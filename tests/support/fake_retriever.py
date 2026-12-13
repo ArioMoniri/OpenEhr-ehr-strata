@@ -24,6 +24,7 @@ from ehr_strata.contracts import (
     ContextItem,
     Edge,
     EdgeType,
+    IndexNotReadyError,
     IndexVersion,
     LayeredContext,
     QuantityPredicate,
@@ -138,9 +139,15 @@ class FakeTieredRetriever:
         """Rank ``items`` and keep the first ``k``."""
         return tuple(sorted(items, key=lambda i: (-i.score, i.record_id))[:k])
 
-    def as_of(self, req: RetrievalRequest) -> datetime:
+    def index_version(self, req: RetrievalRequest) -> IndexVersion:
+        """The index's version; an index that was never ingested is refused."""
+        if self.corpus.index_version is None:
+            raise IndexNotReadyError("the index has never been ingested")
+        return self.corpus.index_version
+
+    def as_of(self, req: RetrievalRequest, version: IndexVersion) -> datetime:
         """The reference instant of the result."""
-        return req.as_of or self.corpus.index_version.as_of
+        return req.as_of or version.as_of
 
     # --- the Protocol ------------------------------------------------------
 
@@ -149,6 +156,7 @@ class FakeTieredRetriever:
         if req.mode != self.mode:
             raise ValueError(f"this retriever implements mode {self.mode!r}, not {req.mode!r}")
         plan = self.plan(req, scope)
+        version = self.index_version(req)
         lists: dict[Tier, tuple[ContextItem, ...]] = {0: (), 1: (), 2: ()}
         placed: set[str] = set()
         for tier in self.entry_tiers(plan):
@@ -166,14 +174,15 @@ class FakeTieredRetriever:
         return LayeredContext(
             ehr_id=req.ehr_id,
             mode=req.mode,
-            as_of=self.as_of(req),
+            as_of=self.as_of(req, version),
             tier0=lists[0],
             tier1=lists[1],
             tier2=lists[2],
             searched_tiers=plan.searched,
             withheld_tiers=plan.withheld,
             not_requested_tiers=plan.not_requested,
-            index_version=self.corpus.index_version,
+            ablations=req.ablations,
+            index_version=version,
         )
 
     def expand(
@@ -225,6 +234,38 @@ class FakeFlatRetriever(FakeTieredRetriever):
         return False
 
 
+class FakeFlatAqlRetriever(FakeFlatRetriever):
+    """The flat retriever as ``flat_aql`` behaves: no index, its own assignment instant.
+
+    It is configured with the instant it assigns tiers at when the request
+    gives none; the harness sets it to the index's ``as_of``, and it never
+    reads the clock. As a fake it takes the corpus's assignments as they
+    are. It does no semantic search, so the past band may be an entry point.
+    """
+
+    mode: RetrievalMode = "flat_aql"
+
+    def __init__(self, corpus: RetrievalCorpus, *, rules_version: str, as_of: datetime) -> None:
+        """Serve ``corpus``, assigning tiers with ``rules_version`` at ``as_of`` by default."""
+        super().__init__(corpus)
+        self.rules_version = rules_version
+        self.assignment_instant = as_of
+
+    def past_allowed(self, req: RetrievalRequest) -> bool:
+        """No semantic search: the past band is an entry point like any other."""
+        return True
+
+    def index_version(self, req: RetrievalRequest) -> IndexVersion:
+        """The rule file and instant tiers are assigned with; no index is read."""
+        return IndexVersion(
+            rules_version=self.rules_version,
+            as_of=req.as_of or self.assignment_instant,
+            embedding_model_id=None,
+            fts_config=None,
+            ingestion_watermark=None,
+        )
+
+
 # --- the standard corpus ---------------------------------------------------------
 
 
@@ -247,7 +288,7 @@ def _both(src: CanonicalRecord, dst: CanonicalRecord, code: str) -> list[Edge]:
 
 
 def standard_corpus() -> RetrievalCorpus:
-    """Return ten records of two EHRs in every tier and band, with edges between them.
+    """Return thirteen records of two EHRs in every tier and band, with edges between them.
 
     EHR A is the patient, EHR B a relative. Question words "chest pain" match
     records 1, 2, 3 (Tier 0, past band), 4 (Tiers 0 and 1), 5 (Tier 1), 7
@@ -255,6 +296,12 @@ def standard_corpus() -> RetrievalCorpus:
     Edges: shared code x1 between 1 and 5 and between 1 and 7, shared code
     x3 between 4 and 6, ``condition_to_family_history`` from 5 to 7 and
     ``patient_to_relative`` from 7 to 8 (EHR B, Tier 2).
+
+    Two traps for leaks: record 11 (Tier 1) is linked only to the Tier 2
+    record 7 (shared code x4), and record 13 (Tier 1, EHR A) only to record
+    12 (Tier 1, EHR B, shared code x5), which is linked to record 1 (x1). A
+    retriever that follows edges through Tier 2, or through an EHR outside
+    the scope, reaches them where it must not.
     """
     x1, x2, x3 = coded("x1"), coded("x2"), coded("x3")
     layout: list[tuple[int, set[Tier], Band | None, str, dict[str, object]]] = [
@@ -296,6 +343,9 @@ def standard_corpus() -> RetrievalCorpus:
         (8, {2}, None, "relative: variant result recorded", {"ehr_id": EHR_B}),
         (9, set(), None, "chest pain, unassigned entry", {"codes": [x1]}),
         (10, {0}, None, "chest pain in another record", {"ehr_id": EHR_B, "codes": [x1]}),
+        (11, {1}, None, "beta blocker, long-term", {"codes": [coded("x4")]}),
+        (12, {1}, None, "relative: clinic letter", {"ehr_id": EHR_B, "codes": [x1]}),
+        (13, {1}, None, "statin, long-term", {"codes": [coded("x5")]}),
     ]
     records: dict[int, CanonicalRecord] = {}
     assignments = {}
@@ -312,6 +362,9 @@ def standard_corpus() -> RetrievalCorpus:
         *_both(r[4], r[6], "x3"),
         _edge(r[5], r[7], "condition_to_family_history", condition="local:x1"),
         _edge(r[7], r[8], "patient_to_relative", relationship="local:sibling"),
+        *_both(r[7], r[11], "x4"),
+        *_both(r[1], r[12], "x1"),
+        *_both(r[12], r[13], "x5"),
     ]
     return RetrievalCorpus(
         records=tuple(records.values()),
@@ -322,6 +375,7 @@ def standard_corpus() -> RetrievalCorpus:
             rules_version="test-0",
             as_of=AS_OF,
             embedding_model_id="fake-model",
+            fts_config="simple",
             ingestion_watermark=WATERMARK,
         ),
     )
@@ -346,6 +400,7 @@ def standard_filtered_request(mode: RetrievalMode = "tiered") -> RetrievalReques
 __all__ = [
     "EHR_A",
     "EHR_B",
+    "FakeFlatAqlRetriever",
     "FakeFlatRetriever",
     "FakeTieredRetriever",
     "standard_corpus",
