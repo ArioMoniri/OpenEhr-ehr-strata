@@ -78,3 +78,13 @@ Keep a Changelog; the project has not made a release yet.
   (validation), ADR-0008 (query, overlap, keyset paging, reconciliation), SPEC
   sections 4 and 7 and `docs/TEST_STRATEGY.md` are amended with what the
   client's tests found (#4).
+- Integration workflow (`.github/workflows/integration.yml`, check
+  `Integration tests`): on every pull request and push to `main` it starts
+  the stack with `make up`, runs `make test-int`, prints the container state
+  and logs on failure and uploads them as the artefact `compose-logs-<n>`
+  (7 days), and always runs `make down`. No secret, read-only token, actions
+  pinned by commit; `actions/upload-artifact` v7.0.2 is new. The runner is
+  switched to Docker's containerd image store
+  (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
+  pulls every image by digest from Docker Hub, three attempts, then from
+  `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).

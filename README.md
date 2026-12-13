@@ -68,6 +68,57 @@ than skips, when the stack is not running.
 The stack runs EHRbase without authentication and with placeholder passwords.
 It is for local development with synthetic data only.
 
+## Continuous integration
+
+Two workflows run on every pull request and on every push to `main`. Both use
+a read-only token, no secret, and actions pinned by commit.
+
+| Workflow | Checks | What they run |
+|---|---|---|
+| `.github/workflows/ci.yml` | `Lint`, `Type check`, `Unit tests (Python 3.12)`, `Unit tests (Python 3.13)`, `Unit tests (Python 3.14)`, `Licence check` | `make lint`, `make typecheck`, `make test`, `make licences` |
+| `.github/workflows/integration.yml` | `Integration tests` | `make up`, `make test-int`, `make down` |
+
+The integration job starts the stack from `compose.yaml` exactly as
+`make up` does locally and waits for the health checks. Tests marked
+`source_data`, and tests that need a downloaded model, are not part of it.
+When the job fails, the state of the containers and their logs are in the job
+log, and the logs are attached to the run as the artefact `compose-logs-<n>`
+for 7 days.
+
+The seven check names above are the ones branch protection on `main` requires.
+A job that is renamed has to be renamed there as well.
+
+### Pulling the images without an account
+
+Docker Hub limits anonymous pulls per IP address. `scripts/pull_images.py`
+fetches the images of `compose.yaml` without an account: Docker Hub first,
+three attempts with pauses of 5 and 15 seconds, then the same digest from
+`mirror.gcr.io`, Google's pull-through cache of Docker Hub. Every image is
+pinned by digest and the mirror is asked for the digest, so Docker verifies
+the content whichever registry serves it. The integration job runs the script
+before `make up`.
+
+The fallback needs Docker's containerd image store. In the classic image store
+(storage driver `overlay2`, which the hosted runner's Docker Engine 28 uses)
+an image pulled from the mirror and tagged with its Docker Hub name does not
+resolve as `name:tag@digest`; the script then stops with an error instead of
+letting `make up` go back to Docker Hub. `docker info` shows `driver-type
+io.containerd.snapshotter.v1` when the containerd image store is in use. The
+integration job switches the runner to it with
+`scripts/use_containerd_image_store.py`, which turns on the
+`containerd-snapshotter` feature in `/etc/docker/daemon.json` and keeps every
+other setting.
+
+On a machine that is rate limited and uses the containerd image store:
+
+```bash
+uv run --frozen python scripts/pull_images.py --mirror-first
+make up
+```
+
+The decisions, the pins and the measurements are in
+[ADR-0018](docs/adr/0018-ci-integration-job.md).
+
 ## Licence
 
 Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
