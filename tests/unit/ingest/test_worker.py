@@ -15,10 +15,12 @@ tests (every free text starts with ``SYNTHETIC``; its sources are listed in
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import dataclasses
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -28,10 +30,10 @@ import pytest
 
 import ehr_strata.ingest.worker as worker_module
 from ehr_strata.canonical import flatten
-from ehr_strata.contracts import Embedder
+from ehr_strata.contracts import Embedder, TierAssignment
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.ingest.worker import CycleReport, IngestStateError, run_cycle
-from ehr_strata.tiers import RuleSet, assign, load_rules
+from ehr_strata.tiers import Override, OverrideSet, RuleSet, assign, load_rules
 from support.ingest_fakes import FakeCdr, RecordingStore
 
 pytestmark = pytest.mark.anyio
@@ -44,6 +46,38 @@ AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
 OVERLAP = timedelta(minutes=5)
 ACTION = "openEHR-EHR-ACTION.medication.v1"
 FAMILY = "openEHR-EHR-EVALUATION.family_history.v2"
+ADMIN = "openEHR-EHR-ADMIN_ENTRY.translation_requirements.v1"
+STORED_UID = "c0000000-0000-4000-8000-000000000016::local.ehrbase.org::1"
+
+
+class CountingEmbedder:
+    """Counts embed calls and texts, and embeds with the wrapped embedder."""
+
+    def __init__(self, inner: Embedder) -> None:
+        self.model_id = inner.model_id
+        self.dim = inner.dim
+        self._inner = inner
+        self.calls = 0
+        self.texts = 0
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        self.calls += 1
+        self.texts += len(texts)
+        return self._inner.embed(texts)
+
+
+class FailingEmbedder(CountingEmbedder):
+    """Raises ``OSError`` for every batch (``always``) or for a text with ``marker``."""
+
+    def __init__(self, inner: Embedder, *, always: bool = False, marker: str = "") -> None:
+        super().__init__(inner)
+        self._always = always
+        self._marker = marker
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if self._always or any(self._marker and self._marker in t for t in texts):
+            raise OSError("model unavailable")
+        return super().embed(texts)
 
 
 def encounter() -> dict[str, Any]:
@@ -382,9 +416,11 @@ async def test_a_composition_that_cannot_be_fetched_is_logged_and_retried(
     }
 
 
-async def test_a_failed_update_keeps_the_previous_records(
+async def test_a_failed_fetch_of_a_new_version_withdraws_the_composition(
     cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
 ) -> None:
+    # Fail closed (rule 6): the content of the new version is unknown, so
+    # nothing of the old one may stay readable.
     first = cdr.commit(EHR, encounter(), T0)
     await cycle(cdr, store, rules, embedder)
     second = cdr.update(first, without(encounter(), ACTION), T0 + timedelta(minutes=1))
@@ -392,22 +428,274 @@ async def test_a_failed_update_keeps_the_previous_records(
 
     report = await cycle(cdr, store, rules, embedder)
 
+    assert [(f.composition_uid, f.reason) for f in report.failed] == [(second, "ServerError")]
+    assert store.records_of(EHR) == {}
+    assert report.records_removed == 9
+    assert report.watermark_after == T0 + timedelta(minutes=1)
+
+    again = await cycle(cdr, store, rules, embedder)
+    assert [f.composition_uid for f in again.failed] == [second]
+    assert again.writes == 0
+    assert store.records_of(EHR) == {}
+
+    cdr.failing.clear()
+    await cycle(cdr, store, rules, embedder)
+    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {second}
+
+
+async def test_a_new_version_that_moves_an_entry_to_tier_2_and_fails_leaves_nothing_readable(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    assert store.without_tier2_records(EHR)
+    about_relative = copy.deepcopy(encounter())
+    for entry in about_relative["content"]:
+        if entry["archetype_node_id"] == ACTION:
+            entry["subject"] = {"_type": "PARTY_RELATED", "name": "SYNTHETIC relative"}
+    cdr.update(first, about_relative, T0 + timedelta(minutes=1))
+
+    report = await cycle(cdr, store, rules, FailingEmbedder(embedder, always=True))
+
+    assert len(report.failed) == 1
+    assert report.failed[0].reason == "OSError"
+    assert store.records_of(EHR) == {}
+    assert store.without_tier2_records(EHR) == {}
+
+    await cycle(cdr, store, rules, embedder)
+    (action,) = [
+        s for s in store.records_of(EHR).values() if s.record.provenance.archetype_node_id == ACTION
+    ]
+    assert action.tiers == frozenset({2})
+
+
+async def test_a_new_composition_partly_written_and_refused_is_withdrawn_and_retried(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    bad = cdr.commit(EHR, encounter(), T0)
+    good = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    # The store refuses the last record of the composition: the others were written.
+    last = list(expected_tiers(bad, encounter(), rules))[-1]
+    store.refused.add(last)
+
+    for _ in range(2):
+        report = await cycle(cdr, store, rules, embedder)
+        # A store ValueError does not stop the cycle.
+        assert {
+            s.record.provenance.composition_uid for s in store.records_of(OTHER_EHR).values()
+        } == {good}
+        # Reported, withdrawn and kept for retry, every cycle until it succeeds.
+        assert [(f.composition_uid, f.reason) for f in report.failed] == [(bad, "ValueError")]
+        assert store.records_of(EHR) == {}
+        assert report.watermark_after == T0
+
+    store.refused.clear()
+    done = await cycle(cdr, store, rules, embedder)
+    assert done.failed == ()
+    assert len(store.records_of(EHR)) == 9
+    rebuilt = new_store(embedder)
+    await cycle(cdr, rebuilt, rules, embedder)
+    assert await rebuilt.fingerprint() == await store.fingerprint()
+
+
+async def test_a_failed_refresh_outside_the_window_moves_the_watermark_back_to_retry_it(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    second = cdr.update(first, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    store.set_watermark(T0 + timedelta(days=30))
+    cdr.failing.add(second)
+
+    report = await cycle(cdr, store, rules, embedder)
+
     assert [f.composition_uid for f in report.failed] == [second]
-    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {first}
+    assert store.records_of(EHR) == {}
+    assert report.watermark_after == T0 + timedelta(minutes=1)
+    cdr.failing.clear()
+    await cycle(cdr, store, rules, embedder)
+    assert len(store.records_of(EHR)) == 8
+
+
+async def test_two_failures_hold_the_watermark_at_the_earlier(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    later = cdr.commit(EHR, encounter(), T0 + timedelta(seconds=5))
+    earlier = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=2))
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=9))
+    cdr.failing.update({later, earlier})
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert {f.composition_uid for f in report.failed} == {later, earlier}
+    assert report.watermark_after == T0 + timedelta(seconds=2)
+
+
+async def test_the_watermark_never_moves_back_without_a_failure(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    # Inside the overlap, so the change read still returns the composition.
+    store.set_watermark(T0 + timedelta(minutes=1))
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert report.changes_read == 1
+    assert report.watermark_after == T0 + timedelta(minutes=1)
+    assert report.writes == 0
+
+
+async def test_a_record_without_text_is_reported_and_not_indexed(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uid = cdr.commit(EHR, encounter(), T0)
+    real = worker_module.serialise
+
+    def blank_action(record: Any) -> str:
+        return "" if record.provenance.archetype_node_id == ACTION else real(record)
+
+    monkeypatch.setattr(worker_module, "serialise", blank_action)
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert len(store.records_of(EHR)) == 8
+    (problem,) = report.partial
+    assert (problem.composition_uid, problem.reason, problem.problems) == (
+        uid,
+        "serialiser",
+        ("empty_text",),
+    )
+    assert problem.skipped_entries == 1
+    assert report.watermark_after == T0
+
+
+async def test_a_composition_deleted_between_the_listing_and_the_fetch_is_removed(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    second = cdr.update(first, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    fresh = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(minutes=1))
+    cdr.vanishing.update({second, fresh})
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert store.records_of(EHR) == {}
+    assert store.records_of(OTHER_EHR) == {}
+    assert report.compositions_deleted == 1
+    assert report.failed == ()
+
+
+async def test_an_idle_cycle_embeds_nothing(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(EHR, encounter(), T0)
+    counting = CountingEmbedder(embedder)
+    await cycle(cdr, store, rules, counting)
+    assert counting.texts == 9
+
+    counting.calls = counting.texts = 0
+    await cycle(cdr, store, rules, counting)
+    assert (counting.calls, counting.texts) == (0, 0)
+
+
+async def test_only_what_differs_is_embedded(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    counting = CountingEmbedder(embedder)
+    cdr.update(first, renamed(encounter(), FAMILY, "SYNTHETIC renamed"), T0 + timedelta(minutes=1))
+
+    await cycle(cdr, store, rules, counting)
+
+    # Every record carries the new version UID, so each one is written, but
+    # only the renamed entry has a new text to embed.
+    assert counting.texts == 1
+
+
+async def test_an_override_that_changes_only_the_band_is_written(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    uid = cdr.commit(EHR, encounter(), T0)
+    (admin,) = [
+        r
+        for r in flatten(
+            {**encounter(), "uid": {"_type": "OBJECT_VERSION_ID", "value": uid}},
+            ehr_id=EHR,
+            time_committed=T0,
+        ).records
+        if r.provenance.archetype_node_id == ADMIN
+    ]
+
+    def pinned(band: str) -> OverrideSet:
+        return OverrideSet(
+            (
+                Override(
+                    override_id="synthetic-1",
+                    versioned_object_id=UUID(uid.split("::")[0]),
+                    entry_path=admin.provenance.entry_path,
+                    tiers=frozenset({0}),
+                    band=band,
+                    author="synthetic-clinician",
+                    time=T0,
+                    reason="SYNTHETIC test of a band change",
+                ),
+            )
+        )
+
+    await cycle(cdr, store, rules, embedder, overrides=pinned("current"))
+    report = await cycle(cdr, store, rules, embedder, overrides=pinned("past"))
+
+    assert report.records_written == 1
+    assert store.records_of(EHR)[admin.record_id].hits[0].band == "past"
+
+
+def test_a_stored_record_is_unchanged_only_with_the_same_band_rules_and_hidden_trace() -> None:
+    record = flatten(
+        {**encounter(), "uid": {"_type": "OBJECT_VERSION_ID", "value": STORED_UID}},
+        ehr_id=EHR,
+        time_committed=T0,
+    ).records[0]
+    first_rule, second_rule = (rule.id for rule in load_rules().rules[:2])
+    # Not an assignment the rules make; it is the case where the store hides
+    # the rule trace below Tier 2.
+    asg = TierAssignment(
+        record_id=record.record_id,
+        tiers=frozenset({0, 2}),
+        band="current",
+        rules_fired=(first_rule,),
+        rules_version="0.2",
+        as_of=AS_OF,
+        override=None,
+    )
+    store = RecordingStore(4, "test")
+    asyncio.run(store.upsert(record, asg, "text", [1.0, 0.0, 0.0, 0.0]))
+    (stored,) = store.records_of(EHR).values()
+    # Below Tier 2 the store keeps no rule names; that is still "unchanged".
+    assert stored.hits[0].rules_fired == ()
+    entry = worker_module._Entry(record, asg, "text")
+    assert worker_module._unchanged(stored, entry)
+    other_band = worker_module._Entry(record, asg.model_copy(update={"band": "past"}), "text")
+    assert not worker_module._unchanged(stored, other_band)
+    other_rules = worker_module._Entry(
+        record, asg.model_copy(update={"rules_fired": (second_rule,)}), "text"
+    )
+    assert not worker_module._unchanged(stored, other_rules)
+    assert not worker_module._unchanged(stored, worker_module._Entry(record, asg, "other text"))
+    later = worker_module._Entry(record, asg.model_copy(update={"as_of": T0}), "text")
+    assert not worker_module._unchanged(stored, later)
 
 
 async def test_an_embedder_that_fails_fails_the_composition_only(
     cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
 ) -> None:
-    class Failing:
-        model_id = embedder.model_id
-        dim = embedder.dim
-
-        def embed(self, texts: Any) -> list[list[float]]:
-            raise OSError("model unavailable")
-
     uid = cdr.commit(EHR, encounter(), T0)
-    report = await cycle(cdr, store, rules, Failing())
+    report = await cycle(cdr, store, rules, FailingEmbedder(embedder, always=True))
 
     assert [(f.composition_uid, f.reason) for f in report.failed] == [(uid, "OSError")]
     assert store.records_of(EHR) == {}

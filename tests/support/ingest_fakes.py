@@ -78,6 +78,8 @@ class FakeCdr:
     fetched: list[str] = field(default_factory=list)
     failing: set[str] = field(default_factory=set)
     """Version UIDs whose fetch answers 500."""
+    vanishing: set[str] = field(default_factory=set)
+    """Version UIDs whose fetch answers 204, as if deleted after the live listing."""
 
     def _latest(self, object_id: UUID) -> _Version:
         return max((v for v in self.versions if v.object_id == object_id), key=lambda v: v.number)
@@ -126,6 +128,8 @@ class FakeCdr:
         """Answer the change query (it has ``$from``) or the live listing (it has none)."""
         params = dict(parameters or {})
         self.queries.append((q, params, fetch))
+        # A reader whose keyset does not advance would page forever.
+        assert len(self.queries) < 1000, "too many AQL queries: does the keyset advance?"
         assert offset is None, "the worker pages by keyset, never by offset"
         live = self._live()
         if "from" in params:
@@ -163,6 +167,10 @@ class FakeCdr:
         """Return the version ``uid``; a deletion raises as the real client does."""
         uid = str(uid)
         self.fetched.append(uid)
+        if uid in self.vanishing:
+            raise CompositionDeletedError(
+                "GET -> 204: the composition has been deleted", status=204
+            )
         if uid in self.failing:
             raise ServerError(
                 "GET /rest/openehr/v1/ehr/{ehr_id}/composition/{uid} -> 500 Internal Server Error",
@@ -187,7 +195,9 @@ class RecordingStore(MemoryIndexStore):
     ``writes`` counts every call that changes something: ``upsert``,
     ``delete_composition``, ``replace_edges`` and ``update_meta``.
     ``fail_upsert_after`` makes the n-th upsert from now (1-based) raise
-    ``RuntimeError``, to stand for a crash between two writes.
+    ``RuntimeError``, to stand for a crash between two writes. ``refused``
+    holds record IDs whose upsert with tiers is refused with ``ValueError``,
+    as the real store refuses a vector it cannot store.
     """
 
     def __init__(self, dim: int, model_id: str) -> None:
@@ -203,6 +213,7 @@ class RecordingStore(MemoryIndexStore):
         )
         self.writes = 0
         self.fail_upsert_after: int | None = None
+        self.refused: set[str] = set()
 
     async def upsert(
         self, rec: CanonicalRecord, asg: TierAssignment, text: str, vector: Sequence[float]
@@ -212,6 +223,8 @@ class RecordingStore(MemoryIndexStore):
             if self.fail_upsert_after == 0:
                 self.fail_upsert_after = None
                 raise RuntimeError("simulated crash")
+        if rec.record_id in self.refused and asg.tiers:
+            raise ValueError("vector refused")
         self.writes += 1
         await super().upsert(rec, asg, text, vector)
 
@@ -271,4 +284,13 @@ class RecordingStore(MemoryIndexStore):
                     found[record_id] = StoredRecord(
                         record=row.record, text=row.text, vector=row.vector, hits=hits
                     )
+        return found
+
+    def without_tier2_records(self, ehr_id: UUID) -> dict[str, StoredRecord]:
+        """What a reader without the Tier 2 scope sees of one EHR."""
+        found = {}
+        for record_id, stored in self.records_of(ehr_id).items():
+            hits = {tier: hit for tier, hit in stored.hits.items() if tier != 2}
+            if hits:
+                found[record_id] = replace(stored, hits=hits)
         return found

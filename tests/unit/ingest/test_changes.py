@@ -8,7 +8,9 @@ queries against EHRbase 2.40.0.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -25,6 +27,7 @@ from ehr_strata.ingest.changes import (
     read_live_versions,
     window_start,
 )
+from ehr_strata.openehr import AqlColumn, AqlResult, ProtocolError
 from support.ingest_fakes import FakeCdr
 
 pytestmark = pytest.mark.anyio
@@ -142,3 +145,54 @@ async def test_the_live_listing_is_paged_by_uid_and_keyed_by_versioned_object_id
     assert live[updated.split("::")[0]].committed == T0 + timedelta(seconds=2)
     assert [q for q, _, _ in cdr.queries] == [LIVE_QUERY] + [LIVE_QUERY_AFTER] * 2
     assert all(row.change_type is None for row in live.values())
+
+
+class _CannedAql:
+    """Answers every query with the same rows: a server, or a reader, gone wrong."""
+
+    def __init__(self, rows: list[tuple[Any, ...]], columns: tuple[str, ...]) -> None:
+        self.rows = rows
+        self.columns = columns
+        self.calls = 0
+
+    async def query(
+        self,
+        q: str,
+        parameters: Mapping[str, Any] | None = None,
+        *,
+        offset: int | None = None,
+        fetch: int | None = None,
+    ) -> AqlResult:
+        self.calls += 1
+        assert self.calls < 50, "the reader did not stop"
+        return AqlResult(
+            columns=tuple(AqlColumn(name=name) for name in self.columns),
+            rows=tuple(self.rows[:fetch]),
+        )
+
+
+COMMITTED = {"_type": "DV_DATE_TIME", "value": "2026-11-30T12:00:00.5Z"}
+UID = "c0000000-0000-4000-8000-000000000016::local.ehrbase.org::1"
+CHANGE_COLUMNS = ("ehr_id", "uid", "committed", "change_type")
+
+
+async def test_a_row_whose_uid_is_not_a_version_uid_is_refused() -> None:
+    cdr = _CannedAql(
+        [(str(EHR), "c0000000-0000-4000-8000-000000000016", COMMITTED, "249")], CHANGE_COLUMNS
+    )
+    with pytest.raises(ProtocolError):
+        await read_changes(cdr, EPOCH)
+    with pytest.raises(ProtocolError):
+        await read_live_versions(
+            _CannedAql([(str(EHR), "not a uid", COMMITTED)], ("ehr_id", "uid", "committed"))
+        )
+
+
+async def test_a_page_that_does_not_advance_the_keyset_is_refused_not_repeated() -> None:
+    # A full page that comes back again would otherwise be read forever.
+    rows = [(str(EHR), UID, COMMITTED, "249")] * 2
+    with pytest.raises(ProtocolError, match="advance"):
+        await read_changes(_CannedAql(rows, CHANGE_COLUMNS), EPOCH, page_size=2)
+    live_rows = [(str(EHR), UID, COMMITTED)] * 2
+    with pytest.raises(ProtocolError, match="advance"):
+        await read_live_versions(_CannedAql(live_rows, ("ehr_id", "uid", "committed")), page_size=2)

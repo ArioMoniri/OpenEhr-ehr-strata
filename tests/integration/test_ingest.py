@@ -37,7 +37,7 @@ import logging
 import secrets
 import urllib.parse
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -275,6 +275,21 @@ def contribution(compositions: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+class FailingEmbedder:
+    """Embeds with ``inner``, but raises ``OSError`` for a batch with a text holding ``marker``."""
+
+    def __init__(self, inner: Embedder, marker: str) -> None:
+        self.model_id = inner.model_id
+        self.dim = inner.dim
+        self._inner = inner
+        self._marker = marker
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        if any(self._marker in text for text in texts):
+            raise OSError("model unavailable")
+        return self._inner.embed(texts)
+
+
 # --- helpers ------------------------------------------------------------------------------
 
 
@@ -438,39 +453,59 @@ async def test_the_change_query_reads_every_version_of_a_contribution_once(
 async def test_a_long_contribution_that_becomes_visible_behind_the_watermark_is_not_lost(
     client: OpenEhrClient,
     example: dict[str, Any],
-    ehr: Ehr,
-    store: PostgresIndexStore,
+    make_index: Callable[[], Awaitable[IndexDatabase]],
     rules: RuleSet,
     embedder: Embedder,
 ) -> None:
     # EHRbase stamps a commit with the time its request started (ADR-0008).
-    await start_here(store)
-    other = await client.create_ehr()
-    many = [composition(example, [("Bulk", marker(f"b{n}"))]) for n in range(400)]
-    bulk = asyncio.create_task(client.create_contribution(ehr.ehr_id, contribution(many)))
-    # Not a wait for a service: it orders the two requests, so that the bulk
-    # request starts first. The bulk commit takes about 3 s on the stack.
-    await asyncio.sleep(0.3)
-    single = await client.create_composition(
-        other.ehr_id, composition(example, [("Single", marker("s"))])
+    # While a contribution of 400 compositions is being written, single
+    # compositions are committed and a cycle runs after each. The scenario is
+    # a cycle that moved the watermark past the contribution's commit time
+    # while none of it was visible. Which cycle that is depends on timing, so
+    # every cycle is recorded and the attempt is repeated, a bounded number of
+    # times, until the scenario happened; no sleep orders the requests.
+    for _ in range(3):
+        index = await make_index()
+        store = await index.open()
+        try:
+            await start_here(store)
+            bulk_ehr, single_ehr = await client.create_ehr(), await client.create_ehr()
+            many = [composition(example, [("Bulk", marker(f"b{n}"))]) for n in range(400)]
+            bulk = asyncio.create_task(
+                client.create_contribution(bulk_ehr.ehr_id, contribution(many))
+            )
+            observed: list[tuple[datetime | None, int]] = []
+            for n in range(200):
+                if bulk.done():
+                    break
+                await client.create_composition(
+                    single_ehr.ehr_id, composition(example, [("Single", marker(f"s{n}"))])
+                )
+                report = await cycle(client, store, rules, embedder)
+                observed.append(
+                    (report.watermark_after, len(await records_of(store, bulk_ehr.ehr_id)))
+                )
+            finished = await bulk
+            (first, *_) = await client.get_revision_history(
+                bulk_ehr.ehr_id, finished.version_uids[0].split("::")[0]
+            )
+            happened = any(
+                watermark is not None and watermark > first.time_committed and seen == 0
+                for watermark, seen in observed
+            )
+            if not happened:
+                continue
+
+            await cycle(client, store, rules, embedder)
+
+            assert len(await records_of(store, bulk_ehr.ehr_id)) == 400
+            return
+        finally:
+            await store.close()
+    pytest.fail(
+        "in three attempts no cycle passed the commit time of the running contribution "
+        "while it was invisible; the scenario of ADR-0008 could not be set up"
     )
-    first = await cycle(client, store, rules, embedder)
-    finished = await bulk
-
-    assert names(await records_of(store, other.ehr_id)) == {"Single": frozenset({0})}
-    seen_early = len(await records_of(store, ehr.ehr_id))
-    history = await client.get_revision_history(ehr.ehr_id, finished.version_uids[0].split("::")[0])
-    single_history = await client.get_revision_history(other.ehr_id, single.versioned_object_id)
-    # The scenario: the bulk commit time is before the watermark the first
-    # cycle reached, and its rows were not visible to that cycle.
-    assert history[0].time_committed < single_history[0].time_committed
-    assert first.watermark_after is not None
-    assert first.watermark_after > history[0].time_committed
-    assert seen_early == 0, "precondition: the contribution ended before the first cycle read"
-
-    await cycle(client, store, rules, embedder)
-
-    assert len(await records_of(store, ehr.ehr_id)) == 400
 
 
 # --- Criterion 3 --------------------------------------------------------------------------
@@ -547,6 +582,94 @@ async def test_a_composition_that_cannot_be_flattened_is_logged_and_does_not_sto
         assert any(uid in m and "inconsistent_entry_archetype" in m for m in warnings)
     for record in caplog.records:
         assert "SYNTHETIC" not in record.getMessage()
+
+
+async def test_a_composition_that_fails_part_way_is_withdrawn_retried_and_then_complete(
+    client: OpenEhrClient,
+    example: dict[str, Any],
+    ehr: Ehr,
+    make_index: Callable[[], Awaitable[IndexDatabase]],
+    store: PostgresIndexStore,
+    rules: RuleSet,
+    embedder: Embedder,
+) -> None:
+    # The index starts empty and reads the whole server, so that it can be
+    # compared with a rebuild at the end.
+    poison = marker("poison")
+    built = composition(example, [("One", marker("1")), ("Two", poison), ("Three", marker("3"))])
+    created = await client.create_composition(ehr.ehr_id, built)
+    (committed, *_) = await client.get_revision_history(ehr.ehr_id, created.versioned_object_id)
+    failing = FailingEmbedder(embedder, poison)
+
+    for _ in range(2):
+        report = await cycle(client, store, rules, failing)
+        # Reported every cycle, nothing of it indexed, and the watermark held
+        # at its commit time so that it is read again.
+        assert [f.composition_uid for f in report.failed] == [created.uid]
+        assert report.failed[0].reason == "OSError"
+        assert await records_of(store, ehr.ehr_id) == {}
+        assert report.watermark_after == committed.time_committed
+
+    done = await cycle(client, store, rules, embedder)
+
+    assert done.failed == ()
+    assert names(await records_of(store, ehr.ehr_id)) == {
+        "One": frozenset({0}),
+        "Two": frozenset({0}),
+        "Three": frozenset({0}),
+    }
+    rebuilt_index = await make_index()
+    rebuilt = await rebuilt_index.open()
+    try:
+        await cycle(client, rebuilt, rules, embedder)
+        assert await rebuilt.fingerprint() == await store.fingerprint()
+    finally:
+        await rebuilt.close()
+
+
+async def test_a_failed_new_version_withdraws_every_record_of_the_composition(
+    client: OpenEhrClient,
+    example: dict[str, Any],
+    ehr: Ehr,
+    index: IndexDatabase,
+    store: PostgresIndexStore,
+    rules: RuleSet,
+    embedder: Embedder,
+) -> None:
+    # Fail closed (rule 6): version 2 makes an entry about a relative, which
+    # puts it in Tier 2, and version 2 fails. No reader may still see the
+    # version 1 copy in Tier 0.
+    await start_here(store)
+    first = await client.create_composition(
+        ehr.ehr_id, composition(example, [("Self", marker("s")), ("Mother", marker("m1"))])
+    )
+    await cycle(client, store, rules, embedder)
+    reader = await index.open(index.reader_dsn)
+    try:
+        before = {s.record.record_id: s async for s in reader.iter_records(ehr_id=ehr.ehr_id)}
+        assert set(names(before)) == {"Self", "Mother"}
+
+        poison = marker("poison")
+        changed = composition(example, [("Self", marker("s")), ("Mother", poison)])
+        relative(changed["content"][1])
+        second = await client.update_composition(ehr.ehr_id, first.uid, changed)
+        report = await cycle(client, store, rules, FailingEmbedder(embedder, poison))
+
+        assert [(f.composition_uid, f.reason) for f in report.failed] == [(second.uid, "OSError")]
+        assert [s async for s in reader.iter_records(ehr_id=ehr.ehr_id)] == []
+        for record_id in before:
+            assert await reader.get_record(record_id) is None
+        assert await records_of(store, ehr.ehr_id) == {}
+
+        await cycle(client, store, rules, embedder)
+
+        stored = await records_of(store, ehr.ehr_id)
+        assert names(stored) == {"Self": frozenset({0}), "Mother": frozenset({2})}
+        assert {s.record.provenance.composition_uid for s in stored.values()} == {second.uid}
+        visible = {s.record.name async for s in reader.iter_records(ehr_id=ehr.ehr_id)}
+        assert visible == {"Self"}
+    finally:
+        await reader.close()
 
 
 # --- Rule 1: rebuild ----------------------------------------------------------------------
