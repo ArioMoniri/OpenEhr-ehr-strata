@@ -32,3 +32,6 @@ cohorts/out/
 .idea/
 .vscode/
 .DS_Store
+
+# Service logs collected by the integration workflow on failure
+/compose-logs/
