@@ -1,4 +1,4 @@
-# ADR-0021: Retrieval contract: scope as an argument, three tier statuses, provenance and paths in every result, one rule for every mode
+# ADR-0022: Retrieval contract: scope as an argument, three tier statuses, provenance and paths in every result, one rule for every mode
 
 ## Problem
 SPEC section 7 gives `TimeWeighting`, `RetrievalRequest`, `ContextItem`,

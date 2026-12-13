@@ -377,14 +377,14 @@ class StructuredFilter(BaseModel, frozen=True):
     time_to: datetime | None = None                # exclusive
     def matches(self, record: CanonicalRecord) -> bool: ...   # reference meaning
 
-RetrievalMode = Literal["tiered", "flat_aql", "flat_vector"]   # ADR-0021
+RetrievalMode = Literal["tiered", "flat_aql", "flat_vector"]   # ADR-0022
 
 class TimeWeighting(BaseModel, frozen=True):
     recency: float = 1.0          # weight of exponential decay towards as_of; >= 0
     primacy: float = 0.0          # weight favouring the earliest events; >= 0
     half_life_days: float = 30.0  # > 0
 
-class Scope(BaseModel, frozen=True):              # ADR-0021; set from the token, never the body
+class Scope(BaseModel, frozen=True):              # ADR-0022; set from the token, never the body
     tiers: frozenset[Tier]        # a tier outside it is withheld
     ehr_ids: frozenset[UUID]      # the requested EHR, and that of every item, must be in it
 
@@ -403,7 +403,7 @@ class RetrievalRequest(BaseModel, frozen=True):
 class ContextItem(BaseModel, frozen=True):         # every field required
     record_id: str
     tiers: frozenset[Tier]        # the record's tiers within the scope; never empty
-    band: Band | None             # ADR-0021; set if and only if 0 is in tiers
+    band: Band | None             # ADR-0022; set if and only if 0 is in tiers
     text: str
     codes: tuple[Coded, ...]
     quantities: tuple[Quantity, ...]
@@ -413,7 +413,7 @@ class ContextItem(BaseModel, frozen=True):         # every field required
     rules_fired: tuple[str, ...]
     provenance: Provenance        # never optional
 
-class IndexVersion(BaseModel, frozen=True):        # ADR-0021
+class IndexVersion(BaseModel, frozen=True):        # ADR-0022
     rules_version: str
     as_of: datetime               # the instant the memberships were computed for
     embedding_model_id: str | None                # None only for flat_aql
@@ -426,19 +426,19 @@ class LayeredContext(BaseModel, frozen=True):
     tier0: tuple[ContextItem, ...]                 # each: score descending, then record_id
     tier1: tuple[ContextItem, ...]
     tier2: tuple[ContextItem, ...]
-    searched_tiers: tuple[Tier, ...]               # ADR-0021: searched; empty list = nothing found
+    searched_tiers: tuple[Tier, ...]               # ADR-0022: searched; empty list = nothing found
     withheld_tiers: tuple[Tier, ...]   # tiers the caller's scope did not allow
-    not_requested_tiers: tuple[Tier, ...]          # ADR-0021: allowed, but left out by the request
+    not_requested_tiers: tuple[Tier, ...]          # ADR-0022: allowed, but left out by the request
     index_version: IndexVersion
     def ranked(self) -> tuple[ContextItem, ...]: ...   # all items by score, then record_id
 
 def plan_tiers(req: RetrievalRequest, scope: Scope) -> TierPlan: ...   # the statuses; pure
 
 class Retriever(Protocol):
-    mode: RetrievalMode           # ADR-0021: one mode each; a request of another raises ValueError
+    mode: RetrievalMode           # ADR-0022: one mode each; a request of another raises ValueError
     async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext: ...
 
-# ADR-0021: the three status tuples partition {0, 1, 2}; a tier outside the
+# ADR-0022: the three status tuples partition {0, 1, 2}; a tier outside the
 # scope is withheld whatever the request says; above max_tier, or Tier 2
 # under no_tier2, not requested. A withheld tier reports nothing, not even a
 # count, and without the Tier 2 scope the result is what it would be with

@@ -1,0 +1,523 @@
+{
+ "_type": "COMPOSITION",
+ "archetype_node_id": "openEHR-EHR-COMPOSITION.minimal.v1",
+ "name": {
+  "_type": "DV_TEXT",
+  "value": "SYNTHETIC composition"
+ },
+ "uid": {
+  "_type": "OBJECT_VERSION_ID",
+  "value": "c0000000-0000-4000-8000-000000000018::local.ehrbase.org::1"
+ },
+ "archetype_details": {
+  "archetype_id": {
+   "value": "openEHR-EHR-COMPOSITION.minimal.v1"
+  },
+  "template_id": {
+   "value": "minimal_observation.en.v1"
+  },
+  "rm_version": "1.0.4"
+ },
+ "language": {
+  "_type": "CODE_PHRASE",
+  "terminology_id": {
+   "_type": "TERMINOLOGY_ID",
+   "value": "ISO_639-1"
+  },
+  "code_string": "en"
+ },
+ "territory": {
+  "_type": "CODE_PHRASE",
+  "terminology_id": {
+   "_type": "TERMINOLOGY_ID",
+   "value": "ISO_3166-1"
+  },
+  "code_string": "DE"
+ },
+ "category": {
+  "_type": "DV_CODED_TEXT",
+  "value": "episodic",
+  "defining_code": {
+   "_type": "CODE_PHRASE",
+   "terminology_id": {
+    "_type": "TERMINOLOGY_ID",
+    "value": "openehr"
+   },
+   "code_string": "451"
+  }
+ },
+ "composer": {
+  "_type": "PARTY_IDENTIFIED",
+  "name": "SYNTHETIC composer"
+ },
+ "content": [
+  {
+   "_type": "OBSERVATION",
+   "archetype_node_id": "openEHR-EHR-OBSERVATION.minimal.v1",
+   "name": {
+    "_type": "DV_TEXT",
+    "value": "Minimal"
+   },
+   "archetype_details": {
+    "archetype_id": {
+     "value": "openEHR-EHR-OBSERVATION.minimal.v1"
+    },
+    "rm_version": "1.0.4"
+   },
+   "language": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+     "_type": "TERMINOLOGY_ID",
+     "value": "ISO_639-1"
+    },
+    "code_string": "en"
+   },
+   "encoding": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+     "_type": "TERMINOLOGY_ID",
+     "value": "IANA_character-sets"
+    },
+    "code_string": "UTF-8"
+   },
+   "subject": {
+    "_type": "PARTY_SELF"
+   },
+   "data": {
+    "_type": "HISTORY",
+    "archetype_node_id": "at0001",
+    "name": {
+     "_type": "DV_TEXT",
+     "value": "History"
+    },
+    "origin": {
+     "_type": "DV_DATE_TIME",
+     "value": "2026-11-30T10:00:00"
+    },
+    "events": [
+     {
+      "_type": "POINT_EVENT",
+      "archetype_node_id": "at0002",
+      "name": {
+       "_type": "DV_TEXT",
+       "value": "Any event"
+      },
+      "time": {
+       "_type": "DV_DATE_TIME",
+       "value": "2026-11-30T10:00:00"
+      },
+      "data": {
+       "_type": "ITEM_TREE",
+       "archetype_node_id": "at0003",
+       "name": {
+        "_type": "DV_TEXT",
+        "value": "Arbol"
+       },
+       "items": [
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC text"
+         },
+         "value": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC free text"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC coded"
+         },
+         "value": {
+          "_type": "DV_CODED_TEXT",
+          "value": "SYNTHETIC placeholder 1",
+          "defining_code": {
+           "_type": "CODE_PHRASE",
+           "terminology_id": {
+            "_type": "TERMINOLOGY_ID",
+            "value": "local"
+           },
+           "code_string": "synthetic-1"
+          },
+          "mappings": [
+           {
+            "_type": "TERM_MAPPING",
+            "match": "=",
+            "target": {
+             "_type": "CODE_PHRASE",
+             "terminology_id": {
+              "_type": "TERMINOLOGY_ID",
+              "value": "local"
+             },
+             "code_string": "synthetic-mapped-1"
+            }
+           }
+          ]
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC quantity"
+         },
+         "value": {
+          "_type": "DV_QUANTITY",
+          "magnitude": 37.25,
+          "units": "Cel",
+          "precision": 2,
+          "normal_range": {
+           "_type": "DV_INTERVAL",
+           "lower": {
+            "_type": "DV_QUANTITY",
+            "magnitude": 36.0,
+            "units": "Cel"
+           },
+           "upper": {
+            "_type": "DV_QUANTITY",
+            "magnitude": 37.5,
+            "units": "Cel"
+           },
+           "lower_unbounded": false,
+           "upper_unbounded": false
+          }
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC count"
+         },
+         "value": {
+          "_type": "DV_COUNT",
+          "magnitude": 3
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC percent"
+         },
+         "value": {
+          "_type": "DV_PROPORTION",
+          "numerator": 97.0,
+          "denominator": 100.0,
+          "type": 2
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC ratio"
+         },
+         "value": {
+          "_type": "DV_PROPORTION",
+          "numerator": 1.0,
+          "denominator": 3.0,
+          "type": 0
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC ordinal"
+         },
+         "value": {
+          "_type": "DV_ORDINAL",
+          "value": 2,
+          "symbol": {
+           "_type": "DV_CODED_TEXT",
+           "value": "SYNTHETIC placeholder 2",
+           "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {
+             "_type": "TERMINOLOGY_ID",
+             "value": "local"
+            },
+            "code_string": "synthetic-2"
+           }
+          }
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC scale"
+         },
+         "value": {
+          "_type": "DV_SCALE",
+          "value": 1.5,
+          "symbol": {
+           "_type": "DV_CODED_TEXT",
+           "value": "SYNTHETIC placeholder 3",
+           "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {
+             "_type": "TERMINOLOGY_ID",
+             "value": "local"
+            },
+            "code_string": "synthetic-3"
+           }
+          }
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC duration"
+         },
+         "value": {
+          "_type": "DV_DURATION",
+          "value": "P1M2DT3H"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC date time"
+         },
+         "value": {
+          "_type": "DV_DATE_TIME",
+          "value": "2026-11-30T10:11:12.123456789+02:00"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC date"
+         },
+         "value": {
+          "_type": "DV_DATE",
+          "value": "2026-11"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC time"
+         },
+         "value": {
+          "_type": "DV_TIME",
+          "value": "10:11"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC boolean"
+         },
+         "value": {
+          "_type": "DV_BOOLEAN",
+          "value": false
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC identifier"
+         },
+         "value": {
+          "_type": "DV_IDENTIFIER",
+          "id": "SYNTHETIC-ID-1",
+          "issuer": "SYNTHETIC issuer",
+          "type": "SYNTHETIC"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC interval"
+         },
+         "value": {
+          "_type": "DV_INTERVAL",
+          "lower": {
+           "_type": "DV_QUANTITY",
+           "magnitude": 1,
+           "units": "mg"
+          },
+          "upper": {
+           "_type": "DV_QUANTITY",
+           "magnitude": 2.5,
+           "units": "mg"
+          },
+          "lower_unbounded": false,
+          "upper_unbounded": false,
+          "lower_included": true,
+          "upper_included": false
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC uri"
+         },
+         "value": {
+          "_type": "DV_URI",
+          "value": "https://example.org/synthetic"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC ehr uri"
+         },
+         "value": {
+          "_type": "DV_EHR_URI",
+          "value": "ehr://11111111-1111-4111-8111-111111111111/c0000000-0000-4000-8000-000000000099::local.ehrbase.org::1"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC parsable"
+         },
+         "value": {
+          "_type": "DV_PARSABLE",
+          "value": "SYNTHETIC parsable",
+          "formalism": "text/plain"
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC paragraph"
+         },
+         "value": {
+          "_type": "DV_PARAGRAPH",
+          "items": [
+           {
+            "_type": "DV_TEXT",
+            "value": "SYNTHETIC line one"
+           },
+           {
+            "_type": "DV_TEXT",
+            "value": "SYNTHETIC line two"
+           }
+          ]
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC multimedia"
+         },
+         "value": {
+          "_type": "DV_MULTIMEDIA",
+          "media_type": {
+           "_type": "CODE_PHRASE",
+           "terminology_id": {
+            "_type": "TERMINOLOGY_ID",
+            "value": "IANA_media-types"
+           },
+           "code_string": "text/plain"
+          },
+          "uri": {
+           "_type": "DV_URI",
+           "value": "https://example.org/synthetic.txt"
+          },
+          "size": 1
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC state"
+         },
+         "value": {
+          "_type": "DV_STATE",
+          "value": {
+           "_type": "DV_CODED_TEXT",
+           "value": "SYNTHETIC placeholder 4",
+           "defining_code": {
+            "_type": "CODE_PHRASE",
+            "terminology_id": {
+             "_type": "TERMINOLOGY_ID",
+             "value": "local"
+            },
+            "code_string": "synthetic-4"
+           }
+          },
+          "is_terminal": false
+         }
+        },
+        {
+         "_type": "ELEMENT",
+         "archetype_node_id": "at0004",
+         "name": {
+          "_type": "DV_TEXT",
+          "value": "SYNTHETIC unknown type"
+         },
+         "value": {
+          "_type": "DV_NO_SUCH_TYPE",
+          "value": "SYNTHETIC"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "context": {
+  "_type": "EVENT_CONTEXT",
+  "start_time": {
+   "_type": "DV_DATE_TIME",
+   "value": "2026-11-30T10:00:00"
+  },
+  "setting": {
+   "_type": "DV_CODED_TEXT",
+   "value": "other care",
+   "defining_code": {
+    "_type": "CODE_PHRASE",
+    "terminology_id": {
+     "_type": "TERMINOLOGY_ID",
+     "value": "openehr"
+    },
+    "code_string": "238"
+   }
+  }
+ }
+}

@@ -3,7 +3,7 @@
 ``TimeWeighting``, ``RetrievalRequest``, ``ContextItem``, ``LayeredContext``
 and ``Retriever`` are the contract of ``docs/SPEC.md`` section 7. The spec
 names ``Scope`` and ``IndexVersion`` without defining them; they are defined
-here. What the spec leaves open is decided in ADR-0021;
+here. What the spec leaves open is decided in ADR-0022;
 ``tests/contract/test_retrieval_contract.py`` pins the shape, and
 ``tests/support/retriever_suite.py`` is the conformance suite every
 retriever passes, whatever its mode.
@@ -483,7 +483,7 @@ class LayeredContext(BaseModel, frozen=True, extra="forbid"):
 class Retriever(Protocol):
     """Answers a ``RetrievalRequest`` within a caller's ``Scope``. One per mode.
 
-    What every retriever guarantees, beyond the types (ADR-0021), whatever
+    What every retriever guarantees, beyond the types (ADR-0022), whatever
     its mode:
 
     * it answers only requests of its own ``mode`` and raises ``ValueError``

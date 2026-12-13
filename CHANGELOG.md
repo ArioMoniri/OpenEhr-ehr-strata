@@ -168,7 +168,7 @@ Keep a Changelog; the project has not made a release yet.
   tier as searched, withheld or not requested, with no count for a withheld
   tier. The conformance suite `tests/support/retriever_suite.py`, run against
   a tiered and a flat fake, checks every retriever of issues 35 to 37.
-  Decisions are in ADR-0021; SPEC section 7 updated (#32).
+  Decisions are in ADR-0022; SPEC section 7 updated (#32).
 - `strata` command line with `strata templates upload` (standard-library
   `argparse`, no new dependency): uploads every OPT in
   `third_party/ckm/templates/` to EHRbase, idempotently; a template already
@@ -196,3 +196,22 @@ Keep a Changelog; the project has not made a release yet.
   `main()`. ADR-0018 records the limit, `docker/setup-docker-action` as a
   rejected candidate, and what the artefact of a forced failure contained
   (#74).
+- Flattener (`ehr_strata.canonical.flatten`): one `CanonicalRecord` per ENTRY
+  of a canonical JSON composition, whatever the SECTION nesting, read
+  generically by RM class and by the `_type` of each data value, never by
+  archetype or template. Entry paths are AQL paths with name predicates where
+  node ids repeat and a `#<n>` ordinal where siblings also share a name
+  (EHRbase 2.40.0 has no positional predicate); `record_id` is the lower-case
+  hex sha256 of the versioned object ID and the entry path. Qualifier keys
+  and the onset of a problem/diagnosis are read from places listed in
+  `src/ehr_strata/canonical/extraction.yaml`, validated when loaded. Dates
+  without offset and partial dates are completed as ADR-0015 proposed, the
+  original kept as a text item. Whatever cannot be read is returned as a
+  diagnostic and never raises; a property test feeds it random and damaged
+  JSON. An integration test resolves every entry path by AQL on EHRbase and
+  checks `record_id` from version 1 to 2. What decides Tier 2 fails closed:
+  contained archetypes come from a scan of the whole entry that does not
+  depend on the walk, and an entry whose subject or own archetype cannot be
+  read gives no record; a property test runs damaged hereditary entries
+  through the shipped tier rules. Decisions in ADR-0021, usage in
+  `docs/flattener.md` (#16).

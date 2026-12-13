@@ -1,4 +1,4 @@
-"""Behaviour every ``Retriever`` must show, whatever its mode (ADR-0021).
+"""Behaviour every ``Retriever`` must show, whatever its mode (ADR-0022).
 
 Subclass :class:`RetrieverSuite` in a test module and provide one fixture,
 ``case``, a :class:`RetrieverCase`::
@@ -32,7 +32,7 @@ the two fakes in ``support.fake_retriever`` (one tiered, one flat, so that
 the suite favours neither) and show that each check catches a retriever
 that breaks it.
 
-What the suite cannot check is listed in ADR-0021; the mode issues (#35 to
+What the suite cannot check is listed in ADR-0022; the mode issues (#35 to
 #37) test it themselves.
 """
 

@@ -1,4 +1,4 @@
-"""Contract tests for retrieval (issue 32, SPEC section 7, ADR-0021).
+"""Contract tests for retrieval (issue 32, SPEC section 7, ADR-0022).
 
 Criterion 1: the models of SPEC section 7 (``TimeWeighting``,
 ``RetrievalRequest``, ``ContextItem``, ``LayeredContext``, the ``Retriever``

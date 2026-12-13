@@ -1,0 +1,62 @@
+# What the flattener reads from particular archetypes (ADR-0021).
+#
+# This file is data: the flattener walks every composition generically and
+# has no archetype ID or at-code in its code. Only the two things below depend
+# on an archetype, and both are listed here.
+#
+# qualifiers: CanonicalRecord.qualifiers, read by the tier rules
+#   (rules/tier_model.yaml, ADR-0016). An entry gets the key when it contains
+#   an ELEMENT at `path` below a node of archetype `archetype` (the entry
+#   itself or a CLUSTER anywhere in it). `path` is relative to that archetype
+#   root and is written with node ids only. `value` says what is kept:
+#     code  the at-code of a DV_CODED_TEXT in terminology "local", as written
+#           in the archetype, without the terminology ("at0094");
+#     text  the value of a DV_DATE_TIME, DV_DATE or DV_TEXT as written.
+#   Anything else at the path (a DV_TEXT where a code is wanted, another
+#   terminology, an empty string) gives no key: a key is never present with
+#   an empty value.
+#
+# entry_time: where the clinically meaningful time of an entry is when the
+#   reference model does not say (SPEC section 6: "evaluation onset"). Only
+#   the entry's own archetype is matched; the ELEMENT must hold a DV_DATE_TIME
+#   or DV_DATE.
+#
+# Every archetype ID, path and at-code below was read from the ADL files of the
+# openEHR CKM mirror at commit 1801d13 (2026-12-10):
+#   local/archetypes/cluster/openEHR-EHR-CLUSTER.problem_qualifier.v2.adl
+#     (revision 2.1.1): items at0077 Course label, at0003 Active/Inactive?,
+#     at0001 Episodicity, at0004 Diagnostic status, each directly under the
+#     CLUSTER root at0000.
+#   local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.problem_diagnosis.v1.adl
+#     (revision 1.7.4): data ITEM_TREE at0001, items at0030 Date/time of
+#     resolution and at0077 Date/time of onset, both DV_DATE_TIME.
+# Exact IDs only: a specialisation or another version of either archetype is
+# not matched until it is added here.
+
+format: 1
+
+qualifiers:
+  - key: course_label
+    archetype: openEHR-EHR-CLUSTER.problem_qualifier.v2
+    path: /items[at0077]
+    value: code
+  - key: active
+    archetype: openEHR-EHR-CLUSTER.problem_qualifier.v2
+    path: /items[at0003]
+    value: code
+  - key: episodicity
+    archetype: openEHR-EHR-CLUSTER.problem_qualifier.v2
+    path: /items[at0001]
+    value: code
+  - key: diagnostic_status
+    archetype: openEHR-EHR-CLUSTER.problem_qualifier.v2
+    path: /items[at0004]
+    value: code
+  - key: resolution_date
+    archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+    path: /data[at0001]/items[at0030]
+    value: text
+
+entry_time:
+  - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
+    path: /data[at0001]/items[at0077]
