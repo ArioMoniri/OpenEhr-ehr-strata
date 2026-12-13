@@ -427,7 +427,7 @@ cycle:
 
 After the change the folder and the code are groups over the bound and give
 no edge; the rows left are `same_composition`'s, two per composition. An idle
-cycle afterwards takes 0.3 s and writes nothing.
+cycle afterwards takes at most 0.4 s and writes nothing.
 
 **What only a rebuild repairs.** None of these gaps widens a tier: each
 leaves edges missing or stale, and every edge row is still stored in the
