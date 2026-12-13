@@ -142,14 +142,19 @@ EdgeHook = Callable[[frozenset[UUID], frozenset[str]], Awaitable[object]]
 Called once per cycle, after every record write and before the watermark is
 written, with :attr:`CycleReport.linked_ehrs` and the versioned object IDs of
 the compositions that are no longer live, whose records it must leave out.
-Those compositions are removed after the hook returns: a deletion can give
-edges (a group that shrinks under the bound of ADR-0020), and a deleted
-composition is not in the next change window, so were it removed before a
-crash in the hook, nothing would bring the edges in step; removed after, it
-is still in the index, the next cycle finds it again and hands its EHR over.
-If the hook raises, the cycle stops there and the watermark is not written,
-as for any failure of the store, so the next cycle reads the same window
-again. ``LinkBuilder.update`` of ``ehr_strata.links.builder`` is the hook
+Those compositions are removed after the hook has run, whether it returned or
+raised. After: a deletion can give edges (a group that shrinks under the
+bound of ADR-0020), and a deleted composition is not in the next change
+window, so the hook must see its EHR before it goes; if the process is
+killed in between, the composition is still in the index, and the next
+cycle finds it again and hands its EHR over. Whether the hook returned or
+raised: a deletion narrows the index and never waits for the edges. If the
+hook raises, the removals are still made, the hook's error is raised (as the
+context of a removal's error, if one fails too) and the watermark is not
+written, so the next cycle reads the same window again. The deleted EHR's
+edges may then be missing (never wider) until it is handed over again; the
+link builder keeps the EHRs of a failed update and recomputes them in its
+next one. ``LinkBuilder.update`` of ``ehr_strata.links.builder`` is the hook
 (ADR-0008, amendment for #31)."""
 
 
@@ -748,8 +753,13 @@ async def run_cycle(
             s.record.provenance.ehr_id for stored in cycle.gone.values() for s in stored.values()
         }
         linked = frozenset({row.ehr_id for row in changes} | tally.touched | leaving)
-        await edges(linked, frozenset(cycle.gone))
-        await cycle.flush_deletes()
+        try:
+            await edges(linked, frozenset(cycle.gone))
+        finally:
+            # A deletion narrows the index: it never waits for the edges to
+            # succeed. If the hook raised, its error stands (or is the context
+            # of a failed removal) and the watermark is not written.
+            await cycle.flush_deletes()
 
     watermark = meta.ingestion_watermark
     if changes:

@@ -580,6 +580,7 @@ class LinkBuilder:
         self._no_tags = ItemTagSource(None)
         self._directory = directory
         self._tags = tags
+        self._pending: frozenset[UUID] = frozenset()
         names = [s.name for s in (*self._sources, self._relative, self._no_tags)]
         if len(set(names)) != len(names):
             raise ValueError(f"two link sources share a name: {sorted(names)}")
@@ -679,13 +680,30 @@ class LinkBuilder:
                 left out: those the worker removes after the edges, because
                 they are no longer live (``EdgeHook``).
 
+        The EHRs of an update that raised are recomputed by the next update
+        of the same builder, with those it is given: the worker removes
+        deleted compositions even when the hook raises, and no later change
+        window would hand their EHRs over again.
+
         Raises:
             TierAccessError: if the store may not read Tier 2.
             OpenEhrError: if tags are to be read and cannot be. Nothing more
                 is written then; the worker does not write its watermark.
+            LinkSourceError: if a source breaks its contract.
         """
+        requested = frozenset(ehrs) | self._pending
+        try:
+            report = await self._update(store, requested, frozenset(excluded))
+        except BaseException:
+            self._pending = requested
+            raise
+        self._pending = frozenset()
+        return report
+
+    async def _update(
+        self, store: EdgeStore, ehrs: frozenset[UUID], gone: frozenset[str]
+    ) -> LinkReport:
         tally = _Tally()
-        gone = frozenset(excluded)
 
         def kept(stored: StoredRecord) -> bool:
             return stored.record.provenance.composition_uid.split("::", 1)[0] not in gone
