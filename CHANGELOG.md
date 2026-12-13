@@ -258,6 +258,24 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- Ingestion worker and change detection in `ehr_strata.ingest`:
+  `read_changes` runs the ADR-0008 query over `VERSION` from `watermark -
+  overlap` with keyset paging, `read_live_versions` lists live compositions
+  for deletions, and `run_cycle` fetches, flattens, assigns, embeds and
+  upserts changed compositions, removes deleted ones and records of entries
+  that are gone, writes only what differs, and advances the watermark last.
+  Only records whose text changed are embedded. A composition that fails at
+  any step is withdrawn from every tier (fail closed), unless its stored
+  records are known to be complete at the live version with current tiers,
+  logged with its UID and a reason code, and retried every cycle until it is
+  processed completely; one the flattener reads only in part is stored as far
+  as it can be read. Before any write behind the watermark, the watermark is
+  first moved back in `meta`, so a crash never leaves a composition withdrawn
+  and outside the next window. Within a composition, writes that narrow a
+  record's tiers come first (or the composition is withdrawn first when there
+  are several), so a crash never leaves an old copy in a tier the new version
+  excludes. The ADR-0008 amendment records the design and what only a rebuild
+  brings back (#23).
 - `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target, absolute
   or relative and with its path percent-decoded once, resolves to a given
   entry of the same EHR) and `SharedCodeSource` (`shared_code`
