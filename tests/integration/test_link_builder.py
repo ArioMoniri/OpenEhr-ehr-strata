@@ -417,8 +417,16 @@ async def test_a_connection_lost_inside_replace_edges_is_rolled_back_and_repaire
         )
         await client.update_composition(ehr_p, committed.compositions["P-c1"], moved)
         await index.admin.execute(KILL_ONCE)
-        with pytest.raises((asyncpg.PostgresError, ConnectionError, OSError)):
+        with pytest.raises(asyncpg.InterfaceError) as caught:
             await cycle(client, store, builder, rules, embedder, overrides)
+        # asyncpg reports the closed connection when the transaction exits;
+        # the lost connection itself is the exception behind it.
+        chain: list[BaseException] = []
+        error: BaseException | None = caught.value
+        while error is not None:
+            chain.append(error)
+            error = error.__cause__ or error.__context__
+        assert any(isinstance(e, asyncpg.ConnectionDoesNotExistError) for e in chain), chain
         await store.close()
         store = await index.open()
         assert (await index.admin.fetchval("SELECT last_value FROM public.strata_test_kill")) == 1
