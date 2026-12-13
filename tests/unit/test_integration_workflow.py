@@ -25,6 +25,11 @@ WORKFLOW = Path(".github") / "workflows" / "integration.yml"
 CI_WORKFLOW = Path(".github") / "workflows" / "ci.yml"
 
 PULL = "uv run --frozen python scripts/pull_images.py"
+IMAGE_STORE = (
+    "sudo python3 scripts/use_containerd_image_store.py /etc/docker/daemon.json"
+    " && sudo systemctl restart docker"
+)
+IMAGE_STORE_CHECK = "docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter"
 LOG_FOLDER = "compose-logs"
 
 # The names branch protection is configured with (README, "Continuous
@@ -142,13 +147,28 @@ def test_stack_is_started_by_the_make_target_that_waits_for_health(
         assert "--file" not in str(step.get("run", ""))
 
 
+def test_runner_uses_the_containerd_image_store_before_pulling(
+    steps: list[dict[str, Any]],
+) -> None:
+    # The hosted runner's Docker Engine uses the classic image store, in which
+    # a mirror image tagged with the Docker Hub name does not resolve as
+    # name:tag@digest, so `make up` would pull from Docker Hub again. The
+    # containerd image store resolves it (ADR-0018).
+    order = [_index(steps, command) for command in (IMAGE_STORE, IMAGE_STORE_CHECK, PULL)]
+    assert order == sorted(order), "switch the store, check it, then pull"
+    for command in (IMAGE_STORE, IMAGE_STORE_CHECK):
+        step = steps[_index(steps, command)]
+        assert "if" not in step, f"{command!r} is conditional"
+        assert "continue-on-error" not in step
+
+
 def test_job_does_not_use_service_containers(job: dict[str, Any]) -> None:
     assert "services" not in job
     assert "container" not in job
 
 
 def test_the_test_steps_cannot_be_switched_off(steps: list[dict[str, Any]]) -> None:
-    for command in ("make setup", PULL, "make up", "make test-int"):
+    for command in ("make setup", IMAGE_STORE, IMAGE_STORE_CHECK, PULL, "make up", "make test-int"):
         step = steps[_index(steps, command)]
         assert "if" not in step, f"{command!r} is conditional"
         assert "continue-on-error" not in step
