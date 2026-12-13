@@ -21,7 +21,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ehr_strata.contracts import Embedder
-from ehr_strata.embed.hashing import HashingEmbedder
+from ehr_strata.embed.hashing import HashingEmbedder, normalise
 
 TEXTS = [
     "serum potassium 5.9 mmol/L",
@@ -220,3 +220,10 @@ def test_every_vector_is_a_finite_unit_vector(texts: list[str], dim: int) -> Non
 def test_batch_equals_one_by_one(texts: list[str]) -> None:
     embedder = HashingEmbedder()
     assert embedder.embed(texts) == [embedder.embed([text])[0] for text in texts]
+
+
+def test_the_folded_text_is_composed_again() -> None:
+    # Case folding decomposes U+01F0 into "j" and U+030C. The last step of
+    # the frozen algorithm composes them again, so the token stays one word.
+    assert normalise("ǰx") == "ǰx"
+    assert normalise("İ́") == "í"
