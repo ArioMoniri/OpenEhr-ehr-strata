@@ -1,0 +1,509 @@
+"""The ingestion worker (issue 23, ADR-0008), on the in-memory ``FakeCdr`` and store.
+
+Criterion 1: after a composition is created, updated or deleted, one cycle
+makes the index reflect it. Criterion 3: a second cycle with no CDR change
+writes nothing. Criterion 4: a composition that fails to flatten is logged
+with its UID and does not stop the cycle. Also: rebuild equals incremental
+ingestion, a crash between two writes loses nothing, and the watermark does
+not pass a composition that failed. The same behaviour against EHRbase and
+PostgreSQL is in ``tests/integration/test_ingest.py``.
+
+The composition is the synthetic ``encounter.json`` fixture of the flattener
+tests (every free text starts with ``SYNTHETIC``; its sources are listed in
+``tests/unit/canonical/test_flatten.py``).
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import ehr_strata.ingest.worker as worker_module
+import pytest
+from ehr_strata.ingest.worker import CycleReport, IngestStateError, run_cycle
+
+from ehr_strata.canonical import flatten
+from ehr_strata.contracts import Embedder
+from ehr_strata.embed import HashingEmbedder
+from ehr_strata.tiers import RuleSet, assign, load_rules
+from support.ingest_fakes import FakeCdr, RecordingStore
+
+pytestmark = pytest.mark.anyio
+
+FIXTURE = Path(__file__).parents[1] / "canonical" / "fixtures" / "encounter.json"
+EHR = UUID("11111111-1111-4111-8111-111111111111")
+OTHER_EHR = UUID("22222222-2222-4222-8222-222222222222")
+T0 = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
+OVERLAP = timedelta(minutes=5)
+ACTION = "openEHR-EHR-ACTION.medication.v1"
+FAMILY = "openEHR-EHR-EVALUATION.family_history.v2"
+
+
+def encounter() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return data
+
+
+def without(composition: dict[str, Any], archetype_id: str) -> dict[str, Any]:
+    changed = copy.deepcopy(composition)
+    changed["content"] = [e for e in changed["content"] if e["archetype_node_id"] != archetype_id]
+    return changed
+
+
+def renamed(composition: dict[str, Any], archetype_id: str, name: str) -> dict[str, Any]:
+    changed = copy.deepcopy(composition)
+    for entry in changed["content"]:
+        if entry["archetype_node_id"] == archetype_id:
+            entry["name"]["value"] = name
+    return changed
+
+
+@pytest.fixture
+def rules() -> RuleSet:
+    return load_rules()
+
+
+@pytest.fixture
+def embedder() -> Embedder:
+    return HashingEmbedder(dim=16)
+
+
+def new_store(embedder: Embedder) -> RecordingStore:
+    return RecordingStore(embedder.dim, embedder.model_id)
+
+
+@pytest.fixture
+def store(embedder: Embedder) -> RecordingStore:
+    return new_store(embedder)
+
+
+@pytest.fixture
+def cdr() -> FakeCdr:
+    return FakeCdr()
+
+
+async def cycle(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder, **kwargs: Any
+) -> CycleReport:
+    return await run_cycle(
+        cdr, store, rules=rules, embedder=embedder, as_of=AS_OF, overlap=OVERLAP, **kwargs
+    )
+
+
+def expected_tiers(uid: str, body: dict[str, Any], rules: RuleSet) -> dict[str, frozenset[int]]:
+    """What the flattener and the rules make of ``body``, assigned records only."""
+    stored = copy.deepcopy(body)
+    stored["uid"] = {"_type": "OBJECT_VERSION_ID", "value": uid}
+    result = flatten(stored, ehr_id=EHR, time_committed=T0)
+    found = {}
+    for record in result.records:
+        tiers = assign(record, rules, AS_OF).tiers
+        if tiers:
+            found[record.record_id] = tiers
+    return found
+
+
+# --- Criterion 1: create, update, delete --------------------------------------------------
+
+
+async def test_a_new_composition_is_indexed_after_one_cycle(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    uid = cdr.commit(EHR, encounter(), T0)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    stored = store.records_of(EHR)
+    assert {rid: s.tiers for rid, s in stored.items()} == expected_tiers(uid, encounter(), rules)
+    assert len(stored) == 9
+    for record in stored.values():
+        # Every stored record keeps the composition UID and the path within it.
+        assert record.record.provenance.composition_uid == uid
+        assert record.record.provenance.entry_path.startswith("/content[")
+        assert record.record.provenance.time_committed == T0
+        assert record.text
+    # Tier 2 records are in Tier 2 only.
+    family = [s for s in stored.values() if s.record.provenance.archetype_node_id == FAMILY]
+    assert [s.tiers for s in family] == [frozenset({2})]
+    assert report.watermark_after == T0
+    assert report.records_written == 9
+    assert report.touched_ehrs == frozenset({EHR})
+    assert report.failed == () and report.partial == ()
+    meta = await store.meta()
+    assert (meta.ingestion_watermark, meta.as_of, meta.rules_version) == (T0, AS_OF, rules.version)
+
+
+async def test_an_updated_composition_replaces_its_records_after_one_cycle(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    before = store.records_of(EHR)
+    (action_id,) = [
+        rid for rid, s in before.items() if s.record.provenance.archetype_node_id == ACTION
+    ]
+
+    changed = renamed(without(encounter(), ACTION), FAMILY, "SYNTHETIC family history v2")
+    second = cdr.update(first, changed, T0 + timedelta(minutes=10))
+    report = await cycle(cdr, store, rules, embedder)
+
+    after = store.records_of(EHR)
+    assert action_id not in after
+    assert set(after) == set(before) - {action_id}
+    assert {s.record.provenance.composition_uid for s in after.values()} == {second}
+    (family,) = [s for s in after.values() if s.record.provenance.archetype_node_id == FAMILY]
+    assert family.record.name == "SYNTHETIC family history v2"
+    assert family.tiers == frozenset({2})
+    assert report.records_removed == 1
+    assert report.watermark_after == T0 + timedelta(minutes=10)
+
+
+async def test_a_deleted_composition_is_removed_after_one_cycle(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    kept = cdr.commit(EHR, encounter(), T0)
+    gone = cdr.commit(OTHER_EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    assert store.records_of(OTHER_EHR)
+
+    cdr.delete(gone, T0 + timedelta(hours=2))
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert store.records_of(OTHER_EHR) == {}
+    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {kept}
+    assert report.compositions_deleted == 1
+    assert report.records_removed == 9
+    assert report.touched_ehrs == frozenset({OTHER_EHR})
+
+
+async def test_a_deletion_long_after_the_watermark_is_still_found(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    # AQL shows no deletion; the live listing finds it whatever the window.
+    gone = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    store.set_watermark(T0 + timedelta(days=30))
+    cdr.delete(gone, T0 + timedelta(days=1))
+
+    await cycle(cdr, store, rules, embedder)
+
+    assert store.records_of(EHR) == {}
+
+
+async def test_an_indexed_composition_whose_version_changed_outside_the_window_is_refreshed(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    second = cdr.update(first, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    store.set_watermark(T0 + timedelta(days=30))
+
+    await cycle(cdr, store, rules, embedder)
+
+    stored = store.records_of(EHR)
+    assert len(stored) == 8
+    assert {s.record.provenance.composition_uid for s in stored.values()} == {second}
+
+
+# --- Criterion 3: idempotence -------------------------------------------------------------
+
+
+async def test_a_second_cycle_without_change_writes_nothing(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(EHR, encounter(), T0)
+    cdr.commit(OTHER_EHR, without(encounter(), FAMILY), T0 + timedelta(seconds=1))
+    await cycle(cdr, store, rules, embedder)
+    fingerprint = await store.fingerprint()
+    meta = await store.meta()
+    writes = store.writes
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert store.writes == writes
+    assert report.writes == 0
+    assert report.records_written == report.records_removed == 0
+    assert report.touched_ehrs == frozenset()
+    assert await store.fingerprint() == fingerprint
+    assert await store.meta() == meta
+    # The overlap is read again, and found unchanged.
+    assert report.changes_read == 2
+
+
+async def test_a_cycle_on_an_empty_cdr_writes_only_the_reference_instant(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    report = await cycle(cdr, store, rules, embedder)
+    assert report.watermark_after is None
+    meta = await store.meta()
+    assert (meta.as_of, meta.rules_version, meta.ingestion_watermark) == (
+        AS_OF,
+        rules.version,
+        None,
+    )
+
+    again = await cycle(cdr, store, rules, embedder)
+    assert again.writes == 0
+
+
+# --- Criterion 4: a composition that fails ------------------------------------------------
+
+
+async def test_a_composition_with_entries_that_cannot_be_flattened_is_logged_and_kept_partial(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    damaged = encounter()
+    # A subject that may be a relative: the flattener skips the entry (fail closed).
+    for entry in damaged["content"]:
+        if entry["archetype_node_id"] == ACTION:
+            del entry["subject"]
+    broken = cdr.commit(EHR, damaged, T0)
+    unreadable = encounter()
+    del unreadable["category"]
+    hopeless = cdr.commit(EHR, unreadable, T0 + timedelta(seconds=1))
+    good = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=2))
+
+    with caplog.at_level(logging.INFO, logger="ehr_strata.ingest"):
+        report = await cycle(cdr, store, rules, embedder)
+
+    # The cycle went on: the other compositions are indexed.
+    assert {s.record.provenance.composition_uid for s in store.records_of(OTHER_EHR).values()} == {
+        good
+    }
+    # What is stored for the damaged one: exactly the entries the flattener could read.
+    stored = store.records_of(EHR)
+    assert {s.record.provenance.composition_uid for s in stored.values()} == {broken}
+    assert ACTION not in {s.record.provenance.archetype_node_id for s in stored.values()}
+    assert len(stored) == 8
+    partial = {p.composition_uid: p for p in report.partial}
+    assert set(partial) == {broken, hopeless}
+    assert partial[broken].skipped_entries == 1
+    assert "unknown_subject" in partial[broken].problems
+    assert partial[hopeless].skipped_entries == 9
+    assert "unknown_composition_category" in partial[hopeless].problems
+    assert report.failed == ()
+    # Diagnostics are deterministic: retrying would give the same, so the
+    # watermark moves on and the warning names the UID and the problem codes.
+    assert report.watermark_after == T0 + timedelta(seconds=2)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(broken in m and "unknown_subject" in m for m in warnings)
+    assert any(hopeless in m and "unknown_composition_category" in m for m in warnings)
+
+
+async def test_an_entry_that_is_skipped_in_a_new_version_loses_its_old_record(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    damaged = encounter()
+    for entry in damaged["content"]:
+        if entry["archetype_node_id"] == ACTION:
+            entry["subject"] = {"_type": "SOMETHING_ELSE"}
+    cdr.update(first, damaged, T0 + timedelta(minutes=1))
+
+    await cycle(cdr, store, rules, embedder)
+
+    archetypes = {s.record.provenance.archetype_node_id for s in store.records_of(EHR).values()}
+    assert ACTION not in archetypes
+
+
+async def test_a_composition_whose_flattening_raises_is_logged_and_retried(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    good_before = cdr.commit(OTHER_EHR, encounter(), T0)
+    bad = cdr.commit(EHR, encounter(), T0 + timedelta(seconds=1))
+    good_after = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=2))
+    real_flatten = worker_module.flatten
+
+    def flaky(composition: Any, **kwargs: Any) -> Any:
+        if composition["uid"]["value"] == bad:
+            raise RuntimeError("SYNTHETIC-secret-value must never be logged")
+        return real_flatten(composition, **kwargs)
+
+    monkeypatch.setattr(worker_module, "flatten", flaky)
+    with caplog.at_level(logging.INFO, logger="ehr_strata.ingest"):
+        report = await cycle(cdr, store, rules, embedder)
+
+    uids = {s.record.provenance.composition_uid for s in store.records_of(OTHER_EHR).values()}
+    assert uids == {good_before, good_after}
+    assert store.records_of(EHR) == {}
+    (failure,) = report.failed
+    assert failure.composition_uid == bad
+    assert failure.reason == "RuntimeError"
+    # The watermark does not pass the failed composition, so it is read again.
+    assert report.watermark_after == T0 + timedelta(seconds=1)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(bad in m and "RuntimeError" in m for m in messages)
+    assert not any("SYNTHETIC" in m for m in messages)
+
+    monkeypatch.setattr(worker_module, "flatten", real_flatten)
+    retried = await cycle(cdr, store, rules, embedder)
+
+    assert retried.failed == ()
+    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {bad}
+    assert retried.watermark_after == T0 + timedelta(seconds=2)
+
+
+async def test_a_composition_that_cannot_be_fetched_is_logged_and_retried(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    bad = cdr.commit(EHR, encounter(), T0)
+    good = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    cdr.failing.add(bad)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert [f.composition_uid for f in report.failed] == [bad]
+    assert report.failed[0].reason == "ServerError"
+    assert store.records_of(OTHER_EHR)
+    assert report.watermark_after == T0
+
+    cdr.failing.clear()
+    await cycle(cdr, store, rules, embedder)
+    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {bad}
+    assert {s.record.provenance.composition_uid for s in store.records_of(OTHER_EHR).values()} == {
+        good
+    }
+
+
+async def test_a_failed_update_keeps_the_previous_records(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    first = cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+    second = cdr.update(first, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    cdr.failing.add(second)
+
+    report = await cycle(cdr, store, rules, embedder)
+
+    assert [f.composition_uid for f in report.failed] == [second]
+    assert {s.record.provenance.composition_uid for s in store.records_of(EHR).values()} == {first}
+
+
+async def test_an_embedder_that_fails_fails_the_composition_only(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    class Failing:
+        model_id = embedder.model_id
+        dim = embedder.dim
+
+        def embed(self, texts: Any) -> list[list[float]]:
+            raise OSError("model unavailable")
+
+    uid = cdr.commit(EHR, encounter(), T0)
+    report = await cycle(cdr, store, rules, Failing())
+
+    assert [(f.composition_uid, f.reason) for f in report.failed] == [(uid, "OSError")]
+    assert store.records_of(EHR) == {}
+
+
+# --- Rebuild, crash, reference instant ----------------------------------------------------
+
+
+async def test_a_rebuild_gives_the_fingerprint_of_incremental_ingestion(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    a = cdr.commit(EHR, encounter(), T0)
+    b = cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    await cycle(cdr, store, rules, embedder)
+    cdr.update(a, without(encounter(), ACTION), T0 + timedelta(minutes=1))
+    await cycle(cdr, store, rules, embedder)
+    cdr.delete(b, T0 + timedelta(minutes=2))
+    cdr.commit(OTHER_EHR, without(encounter(), FAMILY), T0 + timedelta(minutes=3))
+    await cycle(cdr, store, rules, embedder)
+
+    rebuilt = new_store(embedder)
+    await cycle(cdr, rebuilt, rules, embedder)
+
+    assert await rebuilt.fingerprint() == await store.fingerprint()
+    assert (await rebuilt.meta()).ingestion_watermark == (await store.meta()).ingestion_watermark
+
+
+async def test_a_crash_between_two_writes_loses_nothing(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(EHR, encounter(), T0)
+    cdr.commit(OTHER_EHR, encounter(), T0 + timedelta(seconds=1))
+    store.fail_upsert_after = 12
+
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        await cycle(cdr, store, rules, embedder)
+    # The watermark is written only after every write of the cycle.
+    assert (await store.meta()).ingestion_watermark is None
+
+    await cycle(cdr, store, rules, embedder)
+    rebuilt = new_store(embedder)
+    await cycle(cdr, rebuilt, rules, embedder)
+    assert await store.fingerprint() == await rebuilt.fingerprint()
+
+
+async def test_the_reference_instant_and_the_rules_are_those_the_index_was_built_with(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    cdr.commit(EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder)
+
+    with pytest.raises(IngestStateError, match="as_of"):
+        await run_cycle(cdr, store, rules=rules, embedder=embedder, as_of=AS_OF + timedelta(days=1))
+    other_rules = dataclasses.replace(load_rules(), version="9.9")
+    with pytest.raises(IngestStateError, match="rules"):
+        await run_cycle(cdr, store, rules=other_rules, embedder=embedder, as_of=AS_OF)
+    with pytest.raises(IngestStateError, match="model"):
+        await run_cycle(cdr, store, rules=rules, embedder=HashingEmbedder(dim=8), as_of=AS_OF)
+    with pytest.raises(ValueError):
+        await run_cycle(cdr, store, rules=rules, embedder=embedder, as_of=datetime(2026, 12, 1))
+
+
+async def test_folder_paths_are_asked_for_once_per_ehr_and_reach_the_records(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    uid = cdr.commit(EHR, encounter(), T0)
+    cdr.commit(EHR, without(encounter(), FAMILY), T0 + timedelta(seconds=1))
+    asked: list[UUID] = []
+
+    async def folder_paths(ehr_id: UUID) -> dict[UUID, tuple[str, ...]]:
+        asked.append(ehr_id)
+        return {UUID(uid.split("::")[0]): ("/episodes/SYNTHETIC-1",)}
+
+    await cycle(cdr, store, rules, embedder, folder_paths=folder_paths)
+
+    assert asked == [EHR]
+    for stored in store.records_of(EHR).values():
+        expected = (
+            ("/episodes/SYNTHETIC-1",) if stored.record.provenance.composition_uid == uid else ()
+        )
+        assert stored.record.folder_paths == expected
+
+
+async def test_nothing_from_the_content_is_logged(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    damaged = encounter()
+    del damaged["content"][3]["subject"]
+    cdr.commit(EHR, damaged, T0)
+    with caplog.at_level(logging.DEBUG, logger="ehr_strata"):
+        await cycle(cdr, store, rules, embedder)
+    assert caplog.records
+    for record in caplog.records:
+        assert "SYNTHETIC" not in record.getMessage()
+        assert str(EHR) not in record.getMessage()
