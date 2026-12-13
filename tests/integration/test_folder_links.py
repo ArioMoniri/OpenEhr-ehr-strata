@@ -65,9 +65,9 @@ def _folder(
     return folder
 
 
-def _holds(folder: dict[str, Any], composition: CompositionVersion) -> bool:
+def _holds(folder: dict[str, Any], object_id: UUID) -> bool:
     ids = {str(item["id"]["value"]).split("::")[0] for item in folder.get("items", [])}
-    return str(composition.versioned_object_id) in ids
+    return str(object_id) in ids
 
 
 def _pairs(edges: Sequence[Edge]) -> set[tuple[str, str, str]]:
@@ -101,20 +101,21 @@ async def test_compositions_in_the_same_episode_folder_get_same_folder_edges(
     assert directory.body is not None
     paths = folder_paths_by_composition(directory.body)
 
+    # CompositionVersion holds a dict and is not hashable: key by versioned object ID.
     expected_paths = {
-        a: ("episodes/ep-1", "misc"),
-        b: ("episodes/ep-1",),
-        c: ("episodes/ep-2", "misc"),
-        d: ("episodes/ep-2/notes",),
+        a.versioned_object_id: ("episodes/ep-1", "misc"),
+        b.versioned_object_id: ("episodes/ep-1",),
+        c.versioned_object_id: ("episodes/ep-2", "misc"),
+        d.versioned_object_id: ("episodes/ep-2/notes",),
     }
-    assert paths == {stored.versioned_object_id: p for stored, p in expected_paths.items()}
+    assert paths == expected_paths
     # The paths are the directory API's own: EHRbase resolves each one to a
     # folder that holds the composition.
-    for stored, folder_paths in expected_paths.items():
+    for object_id, folder_paths in expected_paths.items():
         for path in folder_paths:
             sub_folder = await client.get_directory(ehr.ehr_id, path=path)
             assert sub_folder.body is not None
-            assert _holds(sub_folder.body, stored), path
+            assert _holds(sub_folder.body, object_id), path
 
     tiers: dict[UUID, set[Tier]] = {
         a.versioned_object_id: {0},
