@@ -38,14 +38,25 @@ is read as an ELEMENT.
 ### Diagnostics, not exceptions
 `FlattenResult` has the records and a tuple of `Diagnostic(path, problem)`,
 with `problem` from a fixed vocabulary (`ehr_strata.canonical.Problem`). A
-diagnostic carries no value from the composition, so it can be logged; the
-flattener itself logs nothing. Anything it cannot read is skipped and
+diagnostic carries no data value: nothing from an ELEMENT's value (text,
+codes, numbers, units, times, identifiers), a subject or a link. Its path is
+built from the structure of the composition and so can contain what the
+input put there: node ids (only those matching the safe node id pattern),
+node names in predicates, and attribute names, that is any JSON key of a
+node the flattener walked, which in damaged or hostile input can be any
+string. The problem can always be logged; the path only where the log may
+hold what the CDR holds. The flattener itself logs nothing. Anything it cannot read is skipped and
 reported with its path: a node of an unknown RM class or in a place the RM
 does not allow (a GENERIC_ENTRY, an ENTRY inside an ENTRY), a node that is not
 an object or has no usable node id, a data value of an unknown type or without
-what it needs, an unreadable time, a missing subject, a link without target,
-nesting deeper than 64 levels. Every ENTRY found gives either a record or an
-`entry_skipped` diagnostic (invariant I5). The function does not raise on
+what it needs, an unreadable time, a subject that cannot be read, a link without target,
+nesting deeper than 64 levels. Every JSON object in the content whose
+`_type` names an ENTRY class gives either a record or an `entry_skipped`
+diagnostic (invariant I5), including ENTRYs in a part of the content that is
+not read (an unknown node, a SECTION too deep, with items that are not a
+list or without a usable node id), which an iterative scan finds and
+reports; an entry inside an entry is not one of them. A content node whose
+`_type` was lost is not an ENTRY and gives `unknown_structure` only. The function does not raise on
 any JSON-shaped input; a naive `time_committed` is a caller error and raises
 `ValueError`. A property test feeds it random JSON and damaged fixtures and
 checks that it never raises and that every record it returns validates
@@ -67,6 +78,14 @@ attribute names and node ids:
   The part before `#` is the AQL path; `split_entry_path` separates them. A
   path always ends in `]` before the suffix, so the suffix cannot be confused
   with a name.
+- **An unnamed node among siblings with its node id** gets no usable step: a
+  bare `[node_id]` would match all of them. It is reported as
+  `unnamed_repeated_node`. An ENTRY is skipped (`entry_skipped`), and a
+  SECTION with the ENTRYs in it; a node inside an entry is not read, though
+  archetype IDs in it still count (below). An ordinal was considered and
+  rejected: the bare path matches the named siblings too, so the n-th row
+  would not be the entry. EHRbase requires a name, so only damaged input has
+  this.
 - **Quoting.** In a name, `\` is written `\\` and `'` is written `\'`.
 - Paths of values inside an entry (`Coded.path`, `Quantity.path`) are written
   the same way, relative to the entry and ending in the attribute of the data
@@ -86,6 +105,11 @@ relies on it:
 | `'a\b'` (single backslash) | read as an escape; no match, one row with `null` |
 | `content[1]`, `content[0]`, `content[<archetype ID>][1]` | 400, the AQL grammar has no position |
 | `content[<archetype ID> and uid/value='...']` | 400 "Not implemented: Path predicate" |
+
+That the rows for one path come back in document order without `ORDER BY`
+is observed on EHRbase 2.40.0, not specified: the round-trip test checks it
+with five interleaved siblings of one name and two of another, and it must be
+re-checked on every EHRbase upgrade, since the ordinals rely on it.
 
 So there is no AQL predicate that separates two siblings with the same node id
 and the same name, which real templates produce (two blood pressure readings
@@ -133,7 +157,7 @@ attributes that hold data values (event `time`, `math_function`, `width`,
 | DV_QUANTITY | `Quantity(magnitude, units)`, the element's coded name as `code` | precision, accuracy, magnitude status, normal status, normal and other reference ranges |
 | DV_COUNT | `Quantity(magnitude, units="")` | normal range |
 | DV_PROPORTION, percent (type 2, denominator 100) | `Quantity(numerator, units="%")` | precision |
-| DV_PROPORTION, other kinds | text item `"<numerator>/<denominator>"` | the numbers as numbers: a ratio is not divided |
+| DV_PROPORTION, other kinds (ratio 0, unitary 1, fraction 3, integer fraction 4) | text item `"<numerator>/<denominator>"` | the numbers as numbers: a ratio is not divided. A unitary proportion (denominator 1) is a number in all but form; a later decision could keep it as a `Quantity` |
 | DV_ORDINAL, DV_SCALE | `Coded` from `symbol`, and `Quantity(value, units="", code=symbol)` | normal range |
 | DV_CODED_TEXT | `Coded(terminology, code, display=value)`; each `mappings` target a further `Coded` with `display=None` | match, purpose |
 | DV_TEXT | text item `(element name, value)`; mappings as above | formatting, hyperlink, language |
@@ -213,14 +237,39 @@ in the map.
 When one entry has two different values for a key (two qualifier clusters),
 the first in document order is kept and `conflicting_qualifier` is reported.
 
-### Contained archetypes
-A node strictly below the entry is an archetype root if its
-`archetype_node_id` is not an at-code or id-code, or if it has
-`archetype_details.archetype_id`. Both IDs are written when both are present,
-as found. ADR-0015 proposed `archetype_details` alone; the union is used
-because a composition built by hand or by a FLAT conversion may carry only
-one of the two, and leaving a cluster out is the one way this field fails
-open for Tier 2. EHRbase was seen to keep `archetype_details` on entries; for
+### Contained archetypes, and failing closed for Tier 2
+Rule 6 depends on three things the flattener reads: the entry's archetype
+(family history), the archetypes inside it (a genomic variant cluster), and
+the subject (a relative). Damaged input must never turn a hereditary entry
+into a Tier 0 or Tier 1 record, so each of the three fails closed.
+
+- **Contained archetypes** are collected by a scan of the whole entry that
+  does not depend on the structure the walk understands. It visits every
+  JSON value below the entry, iteratively and without a depth limit, except
+  under `subject`, `links` and `feeder_audit`, and takes every
+  `archetype_node_id` that is not an at-code or id-code and every
+  `archetype_details/archetype_id/value`. A cluster the walk skips (an
+  unknown or non-string `_type`, no node id, under a wrapper of unknown type,
+  deeper than 64 levels, an unnamed repeated sibling) still counts. An ID
+  with white space around it is trimmed and reported as
+  `untrimmed_archetype_id`. The scan visits at most 100 000 values
+  (`MAX_ENTRY_NODES`); an entry beyond that is skipped (`too_large`). Both
+  IDs of a node are written when both are present. ADR-0015 proposed
+  `archetype_details` alone; the union is used because a composition built
+  by hand or by a FLAT conversion may carry only one of the two. What the
+  scan cannot see is a cluster whose every archetype marker is gone, which
+  is indistinguishable from an unarchetyped one; and an ID in other letter
+  case, which is a different string to the rules.
+- **The entry's archetype**: an entry whose `archetype_node_id` is a node
+  code, or differs from `archetype_details/archetype_id/value` when that
+  attribute is present, is skipped (`inconsistent_entry_archetype`).
+- **The subject**: see below.
+
+A property test damages hereditary fixtures at random (keys deleted, renamed
+or given junk values, strings padded, nodes wrapped in unknown nodes or
+nested past the depth limit) and checks, through the shipped tier rules,
+that every record is Tier 2 only while a hereditary marker survives, and
+that an entry without a record is reported as `entry_skipped`. EHRbase was seen to keep `archetype_details` on entries; for
 clusters it could not be checked here, because the only template on the
 server has no slot (a cluster there is refused, 422 "not in template").
 
@@ -228,11 +277,14 @@ server has no slot (a cluster there is refused, 422 "not in template").
 - `subject_is_relative` is true when `subject._type` is `PARTY_RELATED`;
   `relationship` is its `relationship` as a `Coded` (path
   `/subject/relationship`). PARTY_SELF and PARTY_IDENTIFIED are not
-  relatives. A missing or unknown subject is reported and read as not a
-  relative: the RM requires a subject and EHRbase refuses an entry without
-  one (422 "Attribute subject of class OBSERVATION does not match existence
-  1..1", seen on 2026-12-13), so this is a damaged document, but it is a
-  fail-open case for Tier 2, stated here. A PARTY_RELATED subject needs a
+  relatives. A subject that is missing, not an object, or without a `_type`
+  among those three (`party_related` in lower case included) may be a
+  relative, so the entry gives no record: `unknown_subject`, then
+  `entry_skipped`. The RM requires a subject and EHRbase refuses an entry
+  without one (422 "Attribute subject of class OBSERVATION does not match
+  existence 1..1", seen on 2026-12-13), so only a damaged document has this.
+  A PARTY_RELATED subject without a readable `relationship` is still a
+  relative. A PARTY_RELATED subject needs a
   name or an identifier to be accepted by EHRbase; the round-trip test stores
   one and reads it back.
 - `links`: the entry's LINKs, then the composition's. A link without target
@@ -285,7 +337,7 @@ server has no slot (a cluster there is refused, 422 "not in template").
   `COMPOSITION.encounter.v1`, `COMPOSITION.health_summary.v1`).
 - openEHR `specifications-RM`, commit `86bdc8c` (2026-11-06),
   `docs/UML/classes/org.openehr.rm.data_types.proportion_kind.adoc`:
-  pk_ratio 0, pk_unitary 1, pk_percent 2, pk_fraction 3; and
+  pk_ratio 0, pk_unitary 1, pk_percent 2, pk_fraction 3, pk_integer_fraction 4; and
   `...dv_proportion.adoc`: `type = pk_percent implies denominator = 100`.
 - openEHR `specifications-TERM`, commit `fa5f6e7` (2026-11-01),
   `computable/XML/en/openehr_terminology.xml`: composition category 431, 433,

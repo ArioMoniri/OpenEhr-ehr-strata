@@ -34,8 +34,10 @@ for diagnostic in result.diagnostics:
   converted or parsed from text.
 - `qualifiers`: the keys the tier rules read, from the places listed in
   `src/ehr_strata/canonical/extraction.yaml`.
-- `contained_archetypes`: the archetype IDs of every archetyped node inside
-  the entry.
+- `contained_archetypes`: every archetype ID written inside the entry, found by
+  a scan of the whole entry (outside `subject`, `links` and `feeder_audit`)
+  that does not depend on the structure the walk reads, so that a subtree the
+  walk skips still counts for Tier 2.
 - `entry_time`: the earliest event time of an observation, the time of an
   action, the onset of a problem/diagnosis (from the extraction map), else the
   composition's start time. A time without UTC offset takes the offset of the
@@ -44,13 +46,23 @@ for diagnostic in result.diagnostics:
 - `subject_is_relative` and `relationship` from a PARTY_RELATED subject;
   `links` from the entry and the composition.
 
+What decides Tier 2 fails closed: an entry whose subject is not PARTY_SELF,
+PARTY_IDENTIFIED or PARTY_RELATED, or whose archetype is unclear (a node code,
+or a node id that differs from `archetype_details`), gives no record.
+
 ## Diagnostics
 
 Whatever cannot be read is skipped and reported as a `Diagnostic(path,
 problem)`; `flatten` does not raise on any JSON input. The problems are listed
-in `ehr_strata.canonical.diagnostics.Problem`. Every ENTRY found gives either a
-record or an `entry_skipped` diagnostic. A diagnostic holds no value from the
-composition; its path can hold node names, which are data.
+in `ehr_strata.canonical.diagnostics.Problem`. Every object in the content
+whose `_type` names an ENTRY class gives either a record or an `entry_skipped`
+diagnostic, also when it sits in a part of the content that is not read.
+
+A diagnostic holds no data value: nothing from an ELEMENT's value, a subject
+or a link. Its path is built from the composition's structure, though, and
+can hold node ids, node names and attribute names, that is any JSON key of a
+node that was walked, which in damaged input can be any string. Log the
+problem; log the path only where the log may hold what the CDR holds.
 
 ## Changing what is read from an archetype
 

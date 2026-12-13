@@ -17,13 +17,14 @@ from ehr_strata.canonical.extraction import (
     extraction_map_from_document,
     load_extraction_map,
 )
-from ehr_strata.canonical.flatten import MAX_DEPTH, FlattenResult, flatten
+from ehr_strata.canonical.flatten import MAX_DEPTH, MAX_ENTRY_NODES, FlattenResult, flatten
 from ehr_strata.canonical.paths import record_id_for, split_entry_path, versioned_object_id
 from ehr_strata.canonical.times import ParsedTime, parse_date_time
 
 __all__ = [
     "EMPTY",
     "MAX_DEPTH",
+    "MAX_ENTRY_NODES",
     "Diagnostic",
     "EntryTimeSource",
     "ExtractionMap",

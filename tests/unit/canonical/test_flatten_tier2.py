@@ -363,8 +363,14 @@ def test_an_unnamed_node_among_siblings_with_its_node_id_is_not_read() -> None:
     result = run(composition_of(entry))
     (record,) = result.records
     assert "unnamed_repeated_node" in problems(result)
-    assert record.quantities == reference.quantities
-    assert record.codes == reference.codes
+
+    # The named sibling now carries a name predicate; its values are the same.
+    def values(r: CanonicalRecord) -> list[Any]:
+        return [(q.name, q.magnitude, q.units) for q in r.quantities] + [
+            (c.terminology, c.code) for c in r.codes
+        ]
+
+    assert values(record) == values(reference)
     assert tiers(record) == {2}
 
 
@@ -500,3 +506,11 @@ def test_a_damaged_hereditary_entry_is_tier_2_only_or_skipped(composition: Any) 
     skipped = problems(result).count("entry_skipped")
     assert len(result.records) + skipped <= _count_entries(composition["content"])
     assert all(isinstance(d, Diagnostic) for d in result.diagnostics)
+
+
+def test_the_scan_of_a_refused_part_of_the_content_is_bounded() -> None:
+    wrapper = _wrapped(family_history_entry())
+    wrapper["SYNTHETIC filler"] = [0] * MAX_ENTRY_NODES
+    result = run(composition_of(wrapper))
+    assert result.records == ()
+    assert "too_large" in problems(result)

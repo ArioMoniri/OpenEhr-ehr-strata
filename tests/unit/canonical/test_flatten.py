@@ -237,6 +237,7 @@ def test_an_invented_archetype_id_is_flattened_like_any_other() -> None:
     # flattener has no list of archetypes.
     made_up = "openEHR-EHR-OBSERVATION.synthetic_never_seen.v9"
     composition["content"][0]["archetype_node_id"] = made_up
+    composition["content"][0]["archetype_details"]["archetype_id"]["value"] = made_up
     (record,) = run(composition).records
     assert record.provenance.archetype_node_id == made_up
     assert record.provenance.entry_path == f"/content[{made_up}]"

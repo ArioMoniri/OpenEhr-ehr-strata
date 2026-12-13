@@ -13,7 +13,12 @@ values by the ``_type`` written in the JSON, never by the template. What
 depends on an archetype (qualifier keys, the entry time of an evaluation) is
 data in ``extraction.yaml``. Whatever cannot be read is skipped and reported
 in :attr:`FlattenResult.diagnostics`; the function does not raise on any
-JSON-shaped input. Decisions are in ADR-0021.
+JSON-shaped input.
+
+What decides Tier 2 fails closed (CLAUDE.md rule 6): the archetype IDs inside
+an entry are collected by a scan of the whole entry that does not depend on
+the structure the walk understands, and an entry whose own archetype or
+subject cannot be read gives no record. Decisions are in ADR-0021.
 """
 
 from __future__ import annotations
@@ -130,6 +135,20 @@ MAX_DEPTH: Final = 64
 subtree is skipped and reported as ``too_deep``; real compositions are far
 shallower, and the limit keeps a hostile document from exhausting the stack."""
 
+MAX_ENTRY_NODES: Final = 100_000
+"""How many JSON values the scans of one entry, or of one refused part of the
+content, visit. The scans are iterative and have no depth limit; this bounds
+their time. An entry beyond it is skipped (``too_large``)."""
+
+# Attributes the archetype scan of an entry leaves out: the subject is a party,
+# links point elsewhere, and the feeder audit describes where the data came
+# from, not what the entry holds.
+_SCAN_EXCLUDED: Final = frozenset({"subject", "links", "feeder_audit"})
+
+# Step of a node that shares its node id with a sibling but has no name: no
+# AQL predicate can tell it from them (ADR-0021). Steps always start with "/".
+_UNNAMED: Final = ""
+
 
 @dataclass(frozen=True, slots=True)
 class FlattenResult:
@@ -138,7 +157,8 @@ class FlattenResult:
     records: tuple[CanonicalRecord, ...]
     """One per ENTRY that could be read, in document order."""
     diagnostics: tuple[Diagnostic, ...]
-    """In document order. Every ENTRY without a record has an ``entry_skipped``."""
+    """Those of the content first, then those of each entry in document order.
+    Every ENTRY in the content without a record has an ``entry_skipped``."""
 
 
 @dataclass(slots=True)
@@ -170,7 +190,6 @@ class _EntryState:
     collected: Collected
     extraction: ExtractionMap
     entry_archetype: str
-    contained: set[str] = field(default_factory=set)
     qualifiers: dict[str, str] = field(default_factory=dict)
     entry_time_texts: list[str] = field(default_factory=list)
 
@@ -221,7 +240,7 @@ def _sibling_steps(attribute: str, items: Sequence[object]) -> list[str | None]:
     """Return the path step of each item of a list attribute, ``None`` for unusable items.
 
     The name predicate is added when the node id occurs more than once among
-    the siblings (ADR-0021).
+    the siblings (ADR-0021). Such an item without a name gets ``_UNNAMED``.
     """
     ids = [
         item.get("archetype_node_id")
@@ -237,6 +256,9 @@ def _sibling_steps(attribute: str, items: Sequence[object]) -> list[str | None]:
             continue
         assert isinstance(item, Mapping)
         name = _name(item) if counts[node_id] > 1 else None
+        if counts[node_id] > 1 and name is None:
+            steps.append(_UNNAMED)
+            continue
         steps.append(step(attribute, cast(str, node_id), name))
     return steps
 
@@ -327,14 +349,21 @@ def _find_entries(
         return []
     if not isinstance(items, list):
         report.append(Diagnostic(path=where, problem="malformed_structure"))
+        _report_lost_entries(items, where, report)
         return []
     if depth > MAX_DEPTH:
         report.append(Diagnostic(path=where, problem="too_deep"))
+        _report_lost_entries(items, where, report)
         return []
     found: list[_Found] = []
     for item, item_step in zip(items, _sibling_steps(attribute, items), strict=True):
+        if item_step == _UNNAMED:
+            report.append(Diagnostic(path=where, problem="unnamed_repeated_node"))
+            _report_lost_entries(item, where, report)
+            continue
         if item_step is None or not isinstance(item, Mapping):
             report.append(Diagnostic(path=where, problem="malformed_structure"))
+            _report_lost_entries(item, where, report)
             continue
         path = parent + item_step
         rm_type = _type_of(item)
@@ -344,7 +373,31 @@ def _find_entries(
             found.extend(_find_entries(item.get("items"), "items", path, depth + 1, report))
         else:
             report.append(Diagnostic(path=path, problem="unknown_structure"))
+            _report_lost_entries(item, path, report)
     return found
+
+
+def _report_lost_entries(value: object, path: str, report: list[Diagnostic]) -> None:
+    """Report ``entry_skipped`` at ``path`` for every ENTRY in a part of the content not read.
+
+    An ENTRY is a JSON object whose ``_type`` names an ENTRY class, at any
+    depth. The scan is iterative and visits at most :data:`MAX_ENTRY_NODES`
+    values; beyond that it reports ``too_large`` and stops.
+    """
+    stack = [value]
+    visited = 0
+    while stack:
+        current = stack.pop()
+        visited += 1
+        if visited > MAX_ENTRY_NODES:
+            report.append(Diagnostic(path=path, problem="too_large"))
+            return
+        if isinstance(current, Mapping):
+            if _type_of(current) in ENTRY_TYPES:
+                report.append(Diagnostic(path=path, problem="entry_skipped"))
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
 
 
 def _final_paths(found: list[_Found]) -> list[str]:
@@ -455,6 +508,9 @@ def _walk(
                 else None
             ]
         for child, child_step in zip(items, steps, strict=True):
+            if child_step == _UNNAMED:
+                state.collected.report(f"{path}/{attribute}", "unnamed_repeated_node")
+                continue
             _child(state, attribute, child, child_step, path, root, node_path, depth)
 
 
@@ -493,7 +549,6 @@ def _child(
         return
     archetypes = _archetype_ids(child)
     if archetypes:
-        state.contained.update(archetypes)
         child_root = node_id if not is_node_code(cast(str, node_id)) else min(archetypes)
         child_node_path = ""
     else:
@@ -549,16 +604,91 @@ def _rm_time(
 
 def _subject(
     node: Mapping[str, Any], entry_path: str, report: list[Diagnostic]
-) -> tuple[bool, Coded | None]:
+) -> tuple[bool, Coded | None] | None:
+    """Return whether the subject is a relative and the relationship, or ``None``.
+
+    ``None`` (reported as ``unknown_subject``) for a subject that is not an
+    object with ``_type`` PARTY_SELF, PARTY_IDENTIFIED or PARTY_RELATED: such
+    a subject may be a relative, so no record is built (fail closed, rule 6).
+    """
     subject = node.get("subject")
     rm_type = _type_of(subject) if isinstance(subject, Mapping) else None
     if rm_type not in _PARTY_TYPES:
         report.append(Diagnostic(path=f"{entry_path}/subject", problem="unknown_subject"))
-        return False, None
+        return None
     if rm_type != "PARTY_RELATED":
         return False, None
     assert isinstance(subject, Mapping)
     return True, coded(subject.get("relationship"), "/subject/relationship")
+
+
+def _entry_archetype(node: Mapping[str, Any], entry_path: str, report: list[Diagnostic]) -> bool:
+    """Whether the entry names its archetype clearly; reported as ``inconsistent_entry_archetype``.
+
+    The node id must be an archetype ID, not a node code, and equal the
+    archetype ID in ``archetype_details`` if the entry has that attribute.
+    """
+    node_id = cast(str, node["archetype_node_id"])
+    clear = not is_node_code(node_id)
+    if clear and node.get("archetype_details") is not None:
+        clear = _value_at(node, "archetype_details", "archetype_id", "value") == node_id
+    if not clear:
+        report.append(Diagnostic(path=entry_path, problem="inconsistent_entry_archetype"))
+    return clear
+
+
+def _contained_archetypes(
+    node: Mapping[str, Any], entry_path: str, report: list[Diagnostic]
+) -> set[str] | None:
+    """Return the archetype IDs written anywhere inside an entry, or ``None`` if it is too large.
+
+    The scan does not depend on the RM structure the walk follows: it visits
+    every JSON value below the entry except under ``subject``, ``links`` and
+    ``feeder_audit``, and takes every ``archetype_node_id`` that is not a node
+    code and every ``archetype_details/archetype_id/value``. So a subtree the
+    walk skips (unknown type, no node id, too deep) still counts (rule 6). An
+    ID with surrounding white space is trimmed and reported as
+    ``untrimmed_archetype_id``. The entry's own archetype is not included.
+    """
+    found: set[str] = set()
+    stack: list[tuple[object, str]] = [
+        (value, f"/{key}") for key, value in node.items() if key not in _SCAN_EXCLUDED
+    ]
+    stack.reverse()
+    visited = 0
+    while stack:
+        value, path = stack.pop()
+        visited += 1
+        if visited > MAX_ENTRY_NODES:
+            report.append(Diagnostic(path=entry_path, problem="too_large"))
+            return None
+        if isinstance(value, list):
+            stack.extend((item, path) for item in reversed(value))
+            continue
+        if not isinstance(value, Mapping):
+            continue
+        markers = (
+            ("/archetype_node_id", value.get("archetype_node_id")),
+            (
+                "/archetype_details/archetype_id/value",
+                _value_at(value, "archetype_details", "archetype_id", "value"),
+            ),
+        )
+        for where, marker in markers:
+            if not isinstance(marker, str):
+                continue
+            trimmed = marker.strip()
+            if trimmed != marker:
+                report.append(
+                    Diagnostic(path=entry_path + path + where, problem="untrimmed_archetype_id")
+                )
+            if trimmed and not is_node_code(trimmed):
+                found.add(trimmed)
+        children = [
+            (child, f"{path}/{key}") for key, child in value.items() if key not in _SCAN_EXCLUDED
+        ]
+        stack.extend(reversed(children))
+    return found
 
 
 # --- one record --------------------------------------------------------------------
@@ -577,6 +707,17 @@ def _record(
 ) -> CanonicalRecord | None:
     node = entry.node
     archetype = cast(str, node["archetype_node_id"])
+    # What decides Tier 2 is read first, and an entry where it cannot be read
+    # gives no record (rule 6, ADR-0021).
+    if not _entry_archetype(node, entry_path, report):
+        return None
+    subject = _subject(node, entry_path, report)
+    if subject is None:
+        return None
+    subject_is_relative, relationship = subject
+    contained = _contained_archetypes(node, entry_path, report)
+    if contained is None:
+        return None
     state = _EntryState(
         collected=Collected(entry_path=entry_path),
         extraction=extraction,
@@ -584,7 +725,6 @@ def _record(
     )
     _walk(state, node, "", archetype, "", 0)
     report.extend(state.collected.diagnostics)
-    subject_is_relative, relationship = _subject(node, entry_path, report)
     links = _links(node.get("links"), f"{entry_path}/links", report) + facts.links
 
     text_items = list(state.collected.text_items)
@@ -630,7 +770,7 @@ def _record(
             quantities=tuple(state.collected.quantities),
             text_items=tuple(text_items),
             qualifiers=state.qualifiers,
-            contained_archetypes=tuple(state.contained),
+            contained_archetypes=tuple(sorted(contained)),
             links=links,
             folder_paths=folder_paths,
         )

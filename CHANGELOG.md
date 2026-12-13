@@ -199,5 +199,9 @@ Keep a Changelog; the project has not made a release yet.
   original kept as a text item. Whatever cannot be read is returned as a
   diagnostic and never raises; a property test feeds it random and damaged
   JSON. An integration test resolves every entry path by AQL on EHRbase and
-  checks `record_id` from version 1 to 2. Decisions in ADR-0021, usage in
+  checks `record_id` from version 1 to 2. What decides Tier 2 fails closed:
+  contained archetypes come from a scan of the whole entry that does not
+  depend on the walk, and an entry whose subject or own archetype cannot be
+  read gives no record; a property test runs damaged hereditary entries
+  through the shipped tier rules. Decisions in ADR-0021, usage in
   `docs/flattener.md` (#16).
