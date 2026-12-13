@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -87,6 +88,17 @@ def uri(
     return f"{head}/compositions/{where}{record.provenance.entry_path if path is None else path}"
 
 
+def encoded(path: str) -> str:
+    """Return ``path`` percent-encoded as RFC 3986 asks, keeping the ``/``."""
+    return quote(path, safe="/")
+
+
+def relative(record: CanonicalRecord, path: str | None = None) -> str:
+    """Return a relative EHR URI (Architecture Overview 11.3.1.4) of ``record``'s entry."""
+    where = record.provenance.entry_path if path is None else path
+    return f"ehr:compositions/{record.provenance.composition_uid}{where}"
+
+
 def link(target: str, *, meaning: str = MEANING, type: str = TYPE) -> RmLink:
     return RmLink(meaning=meaning, type=type, target=target)
 
@@ -131,8 +143,9 @@ class TestRmLinkSourceConforms(LinkSourceSuite):
         back to the problem. Decoys: links to the entry itself, to a record in
         EHR B, to the problem through EHR B's ID, to an unassigned record, to a
         record that is not given, to the whole problem list, with a blank
-        meaning and with a malformed target. EHR B has two linked Tier 1
-        entries."""
+        meaning and with a malformed target. In EHR B a Tier 1 entry links to
+        another by a percent-encoded path, to a Tier 2 entry by a relative URI,
+        and, also relative, to EHR A's problem, which gives no edge."""
         problem = entry(2, PROBLEM)
         family_target = entry(3, FAMILY)
         other_ehr = entry(4, DIAGNOSIS, ehr_id=EHR_B)
@@ -156,7 +169,17 @@ class TestRmLinkSourceConforms(LinkSourceSuite):
             ],
         )
         b_target = entry(7, MEDICATION, ehr_id=EHR_B)
-        b_source = entry(8, DIAGNOSIS, ehr_id=EHR_B, links=[link(uri(b_target))])
+        b_problem = entry(9, PROBLEM, ehr_id=EHR_B)
+        b_source = entry(
+            8,
+            DIAGNOSIS,
+            ehr_id=EHR_B,
+            links=[
+                link(uri(b_target, encoded(MEDICATION))),
+                link(relative(b_problem)),
+                link(relative(problem)),
+            ],
+        )
         return example_of(
             [
                 (diagnosis, {0}),
@@ -165,6 +188,7 @@ class TestRmLinkSourceConforms(LinkSourceSuite):
                 (other_ehr, {1}),
                 (unassigned, set()),
                 (b_target, {1}),
+                (b_problem, {2}),
                 (b_source, {1}),
             ]
         )
@@ -509,3 +533,178 @@ def test_a_weight_that_is_not_finite_is_refused(weight: float) -> None:
 def test_a_blank_name_is_refused() -> None:
     with pytest.raises(ValueError, match="name"):
         RmLinkSource(name=" ")
+
+
+# --- percent-encoded paths (review of #89) ----------------------------------------
+
+
+def test_a_percent_encoded_path_is_decoded_once_and_resolves() -> None:
+    """EHRbase refuses ``[``, ``]`` and spaces in an absolute DV_EHR_URI, so a
+    target written for machine use is percent-encoded (RFC 3986)."""
+    problem = entry(2, PROBLEM)
+    target = uri(problem, encoded(PROBLEM))
+    assert "%5B" in target
+
+    (edge,) = linked(problem, target)
+
+    assert edge.dst_record_id == problem.record_id
+    assert edge.evidence["target"] == target
+
+
+def test_an_encoded_path_inside_the_entry_resolves_to_the_entry() -> None:
+    problem = entry(2, PROBLEM)
+    path = encoded(f"{PROBLEM}/data[at0001]/events[at0002 and name/value='any event']")
+    assert len(linked(problem, uri(problem, path))) == 1
+
+
+def test_lower_case_and_partial_escapes_are_decoded() -> None:
+    problem = entry(2, PROBLEM)
+    partial = PROBLEM.replace("[", "%5b").replace("]", "%5D")
+    assert len(linked(problem, uri(problem, partial))) == 1
+
+
+def test_an_encoded_name_with_a_slash_quote_or_non_ascii_letter_resolves() -> None:
+    path = "/content[openEHR-EHR-EVALUATION.problem_diagnosis.v1,'SYNTHETIC \\'\u00fc/x']"
+    problem = entry(2, path)
+    target = uri(problem, quote(path, safe="/").replace("/x", "%2Fx"))
+    assert len(linked(problem, target)) == 1
+
+
+def test_a_double_encoded_path_is_not_decoded_twice() -> None:
+    problem = entry(2, PROBLEM)
+    twice = quote(encoded(PROBLEM), safe="/")
+    assert "%255B" in twice
+    assert linked(problem, uri(problem, twice)) == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{PROBLEM}%",
+        f"{PROBLEM}%2",
+        PROBLEM.replace("[", "%5G", 1),
+        PROBLEM.replace("[", "%ZZ", 1),
+        f"{PROBLEM}/%FF",
+        f"{PROBLEM}/%C3",
+    ],
+)
+def test_a_malformed_escape_gives_no_edge_and_is_logged(
+    path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    problem = entry(2, PROBLEM)
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        assert linked(problem, uri(problem, path)) == []
+    (logged,) = [r for r in caplog.records if r.name == LOGGER]
+    assert logged.levelno == logging.WARNING
+
+
+def test_an_encoded_leading_slash_is_not_a_path() -> None:
+    """The path starts at the first literal ``/`` after the locator."""
+    problem = entry(2, PROBLEM)
+    assert linked(problem, uri(problem, quote(PROBLEM, safe=""))) == []
+
+
+# --- relative URIs (Architecture Overview 11.3.1.4) ---------------------------------
+
+
+def test_a_relative_target_resolves_in_the_carriers_ehr() -> None:
+    problem = entry(2, PROBLEM)
+    target = relative(problem)
+    (edge,) = linked(problem, target)
+    assert edge.dst_record_id == problem.record_id
+    assert edge.evidence["target"] == target
+
+
+def test_a_relative_target_follows_the_locator_path_and_decoding_rules() -> None:
+    problem = entry(2, PROBLEM, version=2)
+    oid = object_id(problem)
+    for target in [
+        f"ehr:compositions/{oid}{PROBLEM}",
+        f"ehr:compositions/{oid.upper()}::other.example::1{PROBLEM}",
+        relative(problem, encoded(PROBLEM)),
+        relative(problem, f"{PROBLEM}/data[at0001]"),
+    ]:
+        assert len(linked(problem, target)) == 1, target
+
+
+def test_a_relative_target_in_another_ehr_gives_no_edge() -> None:
+    other = entry(2, PROBLEM, ehr_id=EHR_B)
+    assert linked(other, relative(other)) == []
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "ehr:directory",
+        "ehr:compositions/",
+        "ehr:compositions/not-a-uuid/content[x]",
+        "ehr:/compositions/c0000000-0000-4000-8000-000000000002/content[x]",
+        "ehr:compositions//c0000000-0000-4000-8000-000000000002/content[x]",
+        "ehr:ehr/compositions/c0000000-0000-4000-8000-000000000002/content[x]",
+    ],
+)
+def test_a_malformed_relative_target_gives_no_edge(target: str) -> None:
+    problem = entry(2, PROBLEM)
+    assert linked(problem, target) == []
+
+
+@pytest.mark.parametrize("scheme", ["EHR:", "Ehr:", "eHr:"])
+def test_only_the_lower_case_scheme_is_read(scheme: str) -> None:
+    """A choice recorded in ADR-0020: the scheme is not folded to lower case."""
+    problem = entry(2, PROBLEM)
+    assert linked(problem, scheme + uri(problem).removeprefix("ehr:")) == []
+    assert linked(problem, scheme + relative(problem).removeprefix("ehr:")) == []
+
+
+# --- mutants that survived the first review -------------------------------------
+
+
+@pytest.mark.parametrize("path", ["", "/"])
+def test_a_whole_composition_target_is_logged_as_such_at_warning(
+    path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    problem = entry(2, PROBLEM)
+    for target in (uri(problem, path), relative(problem, path)):
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger=LOGGER):
+            assert linked(problem, target) == []
+        (logged,) = [r for r in caplog.records if r.name == LOGGER]
+        assert logged.levelno == logging.WARNING
+        assert "whole composition" in logged.getMessage()
+
+
+def test_a_newline_in_a_path_is_part_of_the_path() -> None:
+    """A name may hold a newline; raw or encoded, the path is compared as it is."""
+    path = "/content[openEHR-EHR-EVALUATION.problem_diagnosis.v1,'SYNTHETIC a\nb']"
+    problem = entry(2, path)
+    assert "\n" in path
+    assert len(linked(problem, relative(problem))) == 1
+    assert len(linked(problem, uri(problem, encoded(path)))) == 1
+    assert linked(entry(2, PROBLEM), uri(entry(2, PROBLEM), f"{PROBLEM}\n")) == []
+
+
+def test_the_weight_does_not_depend_on_how_many_links_the_carrier_has() -> None:
+    problem, medication = entry(2, PROBLEM), entry(3, MEDICATION)
+    few = entry(1, DIAGNOSIS, links=[link(uri(problem))])
+    many = entry(
+        1,
+        DIAGNOSIS,
+        links=[
+            link(uri(problem)),
+            link(uri(medication)),
+            link(uri(problem), meaning="SYNTHETIC other"),
+            link("not a uri"),
+        ],
+    )
+    source = RmLinkSource(weight=0.75)
+
+    def to_problem(carrier: CanonicalRecord) -> set[Edge]:
+        example = example_of([(carrier, {0}), (problem, {1}), (medication, {1})])
+        return {
+            e
+            for e in propose(source, example)
+            if e.dst_record_id == problem.record_id and e.evidence["meaning"] == MEANING
+        }
+
+    assert to_problem(few) == to_problem(many)
+    assert {e.weight for e in to_problem(many)} == {0.75}

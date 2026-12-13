@@ -324,3 +324,39 @@ def test_a_weight_that_is_not_finite_is_refused(weight: float) -> None:
 def test_a_blank_name_is_refused() -> None:
     with pytest.raises(ValueError, match="name"):
         SharedCodeSource(name=" ")
+
+
+# --- review of #89 --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("terminology", [" SNOMED-CT", "SNOMED-CT ", "\tSNOMED-CT", "SNOMED-CT\n"])
+def test_a_terminology_with_surrounding_white_space_does_not_match(terminology: str) -> None:
+    acute, chronic = entry(1, [DIABETES]), entry(2, [coded("44054006", terminology)])
+    assert propose(SharedCodeSource(), example_of([(acute, {0}), (chronic, {1})])) == []
+
+
+def test_a_bare_string_of_common_codes_is_refused() -> None:
+    with pytest.raises(TypeError, match="common_codes"):
+        SharedCodeSource(common_codes="SNOMED-CT")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("listed", ["ab", ("SNOMED-CT", 44054006), ("a", "b", "c"), [b"a", "b"]])
+def test_a_common_code_that_is_not_a_pair_of_strings_is_refused(listed: object) -> None:
+    with pytest.raises(TypeError, match="common"):
+        SharedCodeSource(common_codes=[listed])  # type: ignore[list-item]
+
+
+def test_a_bare_string_of_ignored_terminologies_is_refused() -> None:
+    with pytest.raises(TypeError, match="ignored_terminologies"):
+        SharedCodeSource(ignored_terminologies="local")
+
+
+def test_an_ignored_terminology_that_is_not_a_string_is_refused() -> None:
+    with pytest.raises(TypeError, match="ignored"):
+        SharedCodeSource(ignored_terminologies=[1])  # type: ignore[list-item]
+
+
+def test_a_common_code_may_be_a_two_item_list_as_yaml_gives_it() -> None:
+    acute, chronic = entry(1, [COMMON]), entry(2, [COMMON])
+    source = SharedCodeSource(common_codes=[["test-terminology", "x-common"]])  # type: ignore[list-item]
+    assert propose(source, example_of([(acute, {0}), (chronic, {1})])) == []
