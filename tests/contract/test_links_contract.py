@@ -25,14 +25,20 @@ from ehr_strata import contracts
 from ehr_strata.contracts import CanonicalRecord, Edge, EdgeType, LinkSource, TierAssignment
 from ehr_strata.contracts import index as index_contract
 from ehr_strata.contracts import links as links_contract
-from ehr_strata.contracts.links import SYMMETRIC_EDGE_TYPES
+from ehr_strata.contracts.links import (
+    DIRECTED_EDGE_TYPES,
+    HEREDITARY_EDGE_TYPES,
+    SYMMETRIC_EDGE_TYPES,
+)
 from support.fake_link_source import FakeSharedCodeSource, shared_code_example
+from support.index_examples import make_assignment
 from support.link_source_suite import (
     LinkExample,
     LinkSourceSuite,
     check_deterministic,
     check_edges_keep_the_contract,
     check_example_yields_edges,
+    check_hereditary_edges_reach_tier2,
     check_inputs_unchanged,
     check_is_a_link_source,
     check_no_records_no_edges,
@@ -94,6 +100,45 @@ def test_symmetric_edge_types_are_pinned() -> None:
         == SYMMETRIC_EDGE_TYPES
     )
     assert set(get_args(EdgeType)) >= SYMMETRIC_EDGE_TYPES
+
+
+def test_directed_and_hereditary_edge_types_are_pinned() -> None:
+    assert (
+        frozenset(
+            {
+                "rm_link",
+                "condition_to_family_history",
+                "condition_to_variant",
+                "drug_to_variant",
+                "patient_to_relative",
+            }
+        )
+        == DIRECTED_EDGE_TYPES
+    )
+    assert (
+        frozenset(
+            {
+                "condition_to_family_history",
+                "condition_to_variant",
+                "drug_to_variant",
+                "patient_to_relative",
+            }
+        )
+        == HEREDITARY_EDGE_TYPES
+    )
+
+
+def test_every_edge_type_is_either_symmetric_or_directed() -> None:
+    # A new edge type fails here until someone decides which it is.
+    assert not SYMMETRIC_EDGE_TYPES & DIRECTED_EDGE_TYPES
+    assert frozenset(get_args(EdgeType)) == SYMMETRIC_EDGE_TYPES | DIRECTED_EDGE_TYPES
+    assert HEREDITARY_EDGE_TYPES <= DIRECTED_EDGE_TYPES
+
+
+def test_the_constants_are_exported_from_the_contracts_package() -> None:
+    for name in ("SYMMETRIC_EDGE_TYPES", "DIRECTED_EDGE_TYPES", "HEREDITARY_EDGE_TYPES"):
+        assert name in contracts.__all__
+        assert getattr(contracts, name) is getattr(links_contract, name)
 
 
 def test_link_source_has_exactly_a_name_and_propose() -> None:
@@ -190,12 +235,21 @@ def test_the_fake_proposes_what_its_example_says() -> None:
         (2, 4, "local:x1"),
         (2, 7, "local:x1"),
         (3, 4, "local:x1"),
+        (3, 6, "local:x2"),
         (3, 7, "local:x1"),
+        (3, 7, "local:x2"),
         (4, 7, "local:x1"),
         (6, 7, "local:x2"),
     }
     assert pairs == one_way | {(b, a, code) for a, b, code in one_way}
     assert example.in_tier2() == {ids[3]}
+    # Records 3 and 7 share two codes: two edges each way, told apart by evidence.
+    both = [
+        e
+        for e in FakeSharedCodeSource().propose(example.records, example.assignments)
+        if {e.src_record_id, e.dst_record_id} == {ids[2], ids[6]}
+    ]
+    assert len(both) == 4
 
 
 # --- every check catches a source that breaks it ------------------------------------
@@ -297,66 +351,334 @@ def nothing(_e: object, _r: object, _a: object) -> list[Edge]:
     return []
 
 
-# (source, check, part of the message the check must fail with)
-BROKEN: list[Any] = [
-    pytest.param(Altered(change_each(), name="  "), check_is_a_link_source, "name is blank"),
-    pytest.param(Altered(nothing), check_example_yields_edges, "yields no edge"),
-    pytest.param(
-        Altered(change_each(source="other")), check_edges_keep_the_contract, "names source"
+class PositionalZip:
+    """Pairs ``records[i]`` with the i-th assignment in mapping order, not by key."""
+
+    name = "fake_shared_code"
+
+    def propose(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[Edge]:
+        paired = {
+            r.record_id: a.model_copy(update={"record_id": r.record_id})
+            for r, a in zip(records, assignments.values(), strict=True)
+        }
+        yield from FakeSharedCodeSource().propose(records, paired)
+
+
+class Tier2CountWeight:
+    """Weight is 1 + the number of Tier 2 records given: Tier 2 leaks into every edge."""
+
+    name = "fake_shared_code"
+
+    def propose(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[Edge]:
+        in_tier2 = sum(2 in assignments[r.record_id].tiers for r in records)
+        for edge in FakeSharedCodeSource().propose(records, assignments):
+            yield edge.model_copy(update={"weight": 1.0 + in_tier2})
+
+
+class NoPropose:
+    name = "fake_shared_code"
+
+
+class NumberName:
+    name = 3
+
+    def propose(self, records: object, assignments: object) -> list[Edge]:
+        return []
+
+
+def as_dicts(edges: list[Edge], _r: object, _a: object) -> list[Any]:
+    return [e.model_dump() for e in edges]
+
+
+def reverse_weighs_more(edges: list[Edge], _r: object, _a: object) -> list[Edge]:
+    return [
+        e.model_copy(update={"weight": 2.0}) if e.src_record_id > e.dst_record_id else e
+        for e in edges
+    ]
+
+
+def drops_an_assignment(
+    edges: list[Edge], _r: object, assignments: Mapping[str, TierAssignment]
+) -> list[Edge]:
+    if isinstance(assignments, dict):
+        assignments.pop(next(iter(assignments)))
+    return edges
+
+
+def reorders_the_mapping(
+    edges: list[Edge], _r: object, assignments: Mapping[str, TierAssignment]
+) -> list[Edge]:
+    if isinstance(assignments, dict):
+        first = next(iter(assignments))
+        assignments[first] = assignments.pop(first)
+    return edges
+
+
+def from_unassigned(
+    edges: list[Edge], _r: object, assignments: Mapping[str, TierAssignment]
+) -> list[Edge]:
+    return [
+        e
+        for e in edges
+        if not assignments[e.src_record_id].tiers and assignments[e.dst_record_id].tiers
+    ]
+
+
+def to_unassigned(
+    edges: list[Edge], _r: object, assignments: Mapping[str, TierAssignment]
+) -> list[Edge]:
+    return [
+        e
+        for e in edges
+        if assignments[e.src_record_id].tiers and not assignments[e.dst_record_id].tiers
+    ]
+
+
+def as_type(edge_type: str) -> Transform:
+    # A directed type, one way, between records that may all be outside Tier 2.
+    return lambda edges, _r, _a: [
+        e.model_copy(update={"edge_type": edge_type})
+        for e in edges
+        if e.src_record_id < e.dst_record_id
+    ]
+
+
+def without_tier2() -> LinkExample:
+    example = shared_code_example()
+    return example.without(example.in_tier2())
+
+
+def only_edges_into_tier2() -> LinkExample:
+    # Records 1 (Tier 0) and 4 (Tier 2): every shared_code edge has an end in Tier 2.
+    example = shared_code_example()
+    keep = {example.records[0].record_id, example.records[3].record_id}
+    return example.without({r.record_id for r in example.records} - keep)
+
+
+def without_unassigned() -> LinkExample:
+    # Only the suite's own unassigned copies are left to catch a source that links them.
+    example = shared_code_example()
+    return example.without({k for k, a in example.assignments.items() if not a.tiers})
+
+
+# (id, source, check, part of the message the check must fail with, example)
+BROKEN: list[tuple[str, Any, Callable[..., None], str, Callable[[], LinkExample]]] = [
+    (
+        "blank name",
+        Altered(change_each(), name="  "),
+        check_is_a_link_source,
+        "name is blank",
+        shared_code_example,
     ),
-    pytest.param(Altered(first_edge_dangling), check_edges_keep_the_contract, "not a record"),
-    pytest.param(Altered(first_edge_to_itself), check_edges_keep_the_contract, "to itself"),
-    pytest.param(
+    ("no propose", NoPropose(), check_is_a_link_source, "not a LinkSource", shared_code_example),
+    ("name not a str", NumberName(), check_is_a_link_source, "not a str", shared_code_example),
+    (
+        "vacuous example",
+        Altered(nothing),
+        check_example_yields_edges,
+        "yields no edge",
+        shared_code_example,
+    ),
+    (
+        "not an Edge",
+        Altered(as_dicts),
+        check_edges_keep_the_contract,
+        "not an Edge",
+        shared_code_example,
+    ),
+    (
+        "wrong source",
+        Altered(change_each(source="other")),
+        check_edges_keep_the_contract,
+        "names source",
+        shared_code_example,
+    ),
+    (
+        "end not given",
+        Altered(first_edge_dangling),
+        check_edges_keep_the_contract,
+        "not a record",
+        shared_code_example,
+    ),
+    (
+        "self edge",
+        Altered(first_edge_to_itself),
+        check_edges_keep_the_contract,
+        "to itself",
+        shared_code_example,
+    ),
+    (
+        "blank evidence value",
         Altered(change_each(evidence={"code": " "})),
         check_edges_keep_the_contract,
         "blank evidence",
+        shared_code_example,
     ),
-    pytest.param(
+    (
+        "blank evidence key",
         Altered(change_each(evidence={"": "local:x1"})),
         check_edges_keep_the_contract,
         "blank evidence",
+        shared_code_example,
     ),
-    pytest.param(Altered(twice), check_edges_keep_the_contract, "more than once"),
-    pytest.param(Altered(one_way), check_edges_keep_the_contract, "without its reverse"),
-    pytest.param(Altered(always_one), check_no_records_no_edges, "from no records"),
-    pytest.param(Altered(counted()), check_deterministic, "another call"),
-    pytest.param(Altered(by_position), check_order_independent, "in order"),
-    pytest.param(Altered(mutating), check_inputs_unchanged, "records were changed"),
-    pytest.param(Unchecked(), check_unassigned_records_get_no_edge, "unassigned record"),
-    pytest.param(Altered(by_code_count), check_tier2_does_not_reach_other_edges, "Tier 2"),
+    (
+        "same edge twice",
+        Altered(twice),
+        check_edges_keep_the_contract,
+        "more than once",
+        shared_code_example,
+    ),
+    (
+        "one direction",
+        Altered(one_way),
+        check_edges_keep_the_contract,
+        "without its reverse",
+        shared_code_example,
+    ),
+    (
+        "reverse with another weight",
+        Altered(reverse_weighs_more),
+        check_edges_keep_the_contract,
+        "without its reverse",
+        shared_code_example,
+    ),
+    *(
+        (
+            f"{t} outside tier 2",
+            Altered(as_type(t)),
+            check_hereditary_edges_reach_tier2,
+            "no end in Tier 2",
+            shared_code_example,
+        )
+        for t in sorted(HEREDITARY_EDGE_TYPES)
+    ),
+    (
+        "edge from nothing",
+        Altered(always_one),
+        check_no_records_no_edges,
+        "from no records",
+        shared_code_example,
+    ),
+    (
+        "changes between calls",
+        Altered(counted()),
+        check_deterministic,
+        "another call",
+        shared_code_example,
+    ),
+    (
+        "order dependent",
+        Altered(by_position),
+        check_order_independent,
+        "in order",
+        shared_code_example,
+    ),
+    (
+        "mapping order dependent",
+        PositionalZip(),
+        check_order_independent,
+        "mapping",
+        shared_code_example,
+    ),
+    (
+        "changes its records",
+        Altered(mutating),
+        check_inputs_unchanged,
+        "records were changed",
+        shared_code_example,
+    ),
+    (
+        "changes its assignments",
+        Altered(drops_an_assignment),
+        check_inputs_unchanged,
+        "assignments were changed",
+        shared_code_example,
+    ),
+    (
+        "reorders its assignments",
+        Altered(reorders_the_mapping),
+        check_inputs_unchanged,
+        "mapping was reordered",
+        shared_code_example,
+    ),
+    (
+        "unassigned",
+        Unchecked(),
+        check_unassigned_records_get_no_edge,
+        "unassigned record",
+        shared_code_example,
+    ),
+    (
+        "from unassigned copies",
+        Altered(from_unassigned, inner=Unchecked()),
+        check_unassigned_records_get_no_edge,
+        "from unassigned record",
+        without_unassigned,
+    ),
+    (
+        "to unassigned copies",
+        Altered(to_unassigned, inner=Unchecked()),
+        check_unassigned_records_get_no_edge,
+        "to unassigned record",
+        without_unassigned,
+    ),
+    (
+        "tier 2 in the weight",
+        Altered(by_code_count),
+        check_tier2_does_not_reach_other_edges,
+        "Tier 2",
+        shared_code_example,
+    ),
+    (
+        "tier 2 count, example without tier 2",
+        Tier2CountWeight(),
+        check_tier2_does_not_reach_other_edges,
+        "no Tier 2 record",
+        without_tier2,
+    ),
+    (
+        "example with no edge outside tier 2",
+        FakeSharedCodeSource(),
+        check_tier2_does_not_reach_other_edges,
+        "no edge with no end in Tier 2",
+        only_edges_into_tier2,
+    ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("source", "check", "message"),
-    BROKEN,
-    ids=[
-        "blank name",
-        "vacuous example",
-        "wrong source",
-        "end not given",
-        "self edge",
-        "blank evidence value",
-        "blank evidence key",
-        "same edge twice",
-        "one direction",
-        "edge from nothing",
-        "changes between calls",
-        "order dependent",
-        "changes its input",
-        "unassigned",
-        "tier 2 in the weight",
-    ],
+    ("source", "check", "message", "example"),
+    [pytest.param(*case[1:], id=case[0]) for case in BROKEN],
 )
 def test_each_check_catches_a_source_that_breaks_it(
-    source: LinkSource, check: Callable[..., None], message: str
+    source: LinkSource,
+    check: Callable[..., None],
+    message: str,
+    example: Callable[[], LinkExample],
 ) -> None:
     takes_example = len(inspect.signature(check).parameters) == 2
     with pytest.raises(AssertionError, match=message):
         if takes_example:
-            check(source, shared_code_example())
+            check(source, example())
         else:
             check(source)
+
+
+def test_the_tier2_check_passes_a_hereditary_source_with_no_edge_outside_tier2() -> None:
+    # A hereditary source has no edge without a Tier 2 end; that is not a vacuous example.
+    def hereditary(edges: list[Edge], _r: object, a: Mapping[str, TierAssignment]) -> list[Edge]:
+        return [
+            e.model_copy(update={"edge_type": "condition_to_family_history"})
+            for e in edges
+            if 2 in a[e.dst_record_id].tiers
+        ]
+
+    check_tier2_does_not_reach_other_edges(Altered(hereditary), only_edges_into_tier2())
+    check_hereditary_edges_reach_tier2(Altered(hereditary), only_edges_into_tier2())
 
 
 def test_an_example_that_breaks_the_preconditions_is_refused() -> None:
@@ -369,3 +691,6 @@ def test_an_example_that_breaks_the_preconditions_is_refused() -> None:
     wrong = {first.record_id: example.assignments[example.records[1].record_id]}
     with pytest.raises(ValueError, match="is for"):
         LinkExample((first,), wrong)
+    in_two = {first.record_id: make_assignment(first, {1, 2})}
+    with pytest.raises(ValueError, match="Tier 2 only"):
+        LinkExample((first,), in_two)

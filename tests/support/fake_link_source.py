@@ -50,13 +50,14 @@ def shared_code_example() -> LinkExample:
 
     Records 1 (Tier 0), 2 and 3 (Tier 1) and 4 (Tier 2, EHR B) carry code
     ``x1``; record 5 carries it too but is unassigned. Record 6 (Tier 0) has
-    only ``x2``; record 7 (Tiers 0 and 1) carries both.
+    only ``x2``; records 3 and 7 (Tiers 0 and 1) carry both, so they are
+    linked twice in each direction, once per code.
     """
     x1, x2 = coded("x1"), coded("x2")
     layout: list[tuple[int, set[Tier], list[Coded]]] = [
         (1, {0}, [x1]),
         (2, {1}, [x1]),
-        (3, {1}, [x1]),
+        (3, {1}, [x1, x2]),
         (4, {2}, [x1]),
         (5, set(), [x1]),
         (6, {0}, [x2]),
