@@ -32,6 +32,8 @@ import pytest
 # Development-only default, the same one compose.yaml falls back to.
 _DEV_INDEX_DB_PASSWORD = "local-dev-only"
 _POLL_INTERVAL_SECONDS = 0.5
+# EHRbase answers /rest/status in XML unless JSON is asked for.
+_JSON = {"Accept": "application/json"}
 
 
 @dataclass(frozen=True)
@@ -61,7 +63,9 @@ def _ehrbase_error(base_url: str) -> str | None:
     """Return why EHRbase is not ready, or ``None`` when its status endpoint answers 200."""
     try:
         # trust_env=False: a local stack is never reached through a proxy.
-        response = httpx2.get(f"{base_url}/rest/status", timeout=5.0, trust_env=False)
+        response = httpx2.get(
+            f"{base_url}/rest/status", headers=_JSON, timeout=5.0, trust_env=False
+        )
     except httpx2.HTTPError as exc:
         return f"{type(exc).__name__}: {exc}"
     if response.status_code != 200:
@@ -131,7 +135,9 @@ def stack() -> Stack:
 @pytest.fixture
 def ehrbase(stack: Stack) -> Iterator[httpx2.Client]:
     """Return an HTTP client rooted at EHRbase's ``/ehrbase`` context path."""
-    with httpx2.Client(base_url=stack.ehrbase_url, timeout=30.0, trust_env=False) as client:
+    with httpx2.Client(
+        base_url=stack.ehrbase_url, headers=_JSON, timeout=30.0, trust_env=False
+    ) as client:
         yield client
 
 

@@ -150,7 +150,8 @@ def test_item_tag_endpoints_are_enabled(ehrbase: httpx2.Client) -> None:
     created = ehrbase.post("/rest/openehr/v1/ehr", headers={"Prefer": "return=representation"})
     assert created.status_code == 201, created.text
     ehr_id = created.json()["ehr_id"]["value"]
-    status_uid = created.json()["ehr_status"]["uid"]["value"]
+    # In the EHR resource, ehr_status is an OBJECT_REF to the status version.
+    status_uid = created.json()["ehr_status"]["id"]["value"]
 
     # With the experimental endpoints off (the EHRbase default) this path is not mapped: 404.
     response = ehrbase.get(f"/rest/experimental/tags/ehr/{ehr_id}/ehr_status/{status_uid}/item_tag")
