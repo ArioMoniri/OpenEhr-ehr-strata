@@ -15,6 +15,7 @@ Nothing here is patient data; records come from ``support.index_examples``.
 
 from __future__ import annotations
 
+import logging
 import math
 import uuid
 from collections.abc import Iterable, Sequence
@@ -308,3 +309,56 @@ def test_folder_paths_ignore_references_that_are_not_compositions() -> None:
 
 def test_folder_paths_of_an_empty_directory_are_empty() -> None:
     assert folder_paths_by_composition(_folder("root")) == {}
+
+
+def test_a_folder_whose_name_holds_a_slash_is_left_out_with_its_sub_folders(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A name with ``/`` would give a path that another folder also has.
+
+    EHRbase 2.40.0 accepts a root folder named ``episodes/e2`` beside
+    ``episodes`` > ``e2``; both would be ``episodes/e2``, and compositions in
+    unrelated folders would look filed together. Such a folder, and every
+    folder below it, gets no path; that is logged without the name.
+    """
+    filed_in_episode, filed_in_slash, below_slash = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    directory = _folder(
+        "root",
+        folders=[
+            _folder("episodes", folders=[_folder("e2", items=[_ref(filed_in_episode)])]),
+            _folder(
+                "episodes/e2",
+                items=[_ref(filed_in_slash)],
+                folders=[_folder("notes", items=[_ref(below_slash)])],
+            ),
+        ],
+    )
+
+    with caplog.at_level(logging.DEBUG, logger="ehr_strata.links.folder"):
+        paths = folder_paths_by_composition(directory)
+
+    assert paths == {filed_in_episode: ("episodes/e2",)}
+    logged = [r for r in caplog.records if r.name == "ehr_strata.links.folder"]
+    assert len(logged) == 1
+    assert logged[0].levelno == logging.WARNING
+    assert "episodes/e2" not in logged[0].getMessage()
+    assert "/" in logged[0].getMessage()
+
+
+def test_compositions_in_a_folder_with_a_slash_and_in_the_episode_it_mimics_are_not_linked() -> (
+    None
+):
+    one, two = uuid.uuid4(), uuid.uuid4()
+    directory = _folder(
+        "root",
+        folders=[
+            _folder("episodes", folders=[_folder("e2", items=[_ref(one)])]),
+            _folder("episodes/e2", items=[_ref(two)]),
+        ],
+    )
+    paths = folder_paths_by_composition(directory)
+    a = filed(1, *paths.get(one, ()))
+    b = filed(2, *paths.get(two, ()))
+    example = example_of([(a, {0}), (b, {1})])
+
+    assert propose(SameFolderSource(episode_parent="episodes"), example) == []

@@ -205,18 +205,58 @@ def test_a_target_path_that_names_no_entry_applies_to_none() -> None:
 
 
 def test_a_prefix_of_a_path_segment_is_not_the_entry() -> None:
-    """``/content[x.v1]`` does not cover ``/content[x.v10]``."""
-    entry_path = "/content[openEHR-EHR-EVALUATION.problem_diagnosis.v1]"
-    problem, other = entry(1, entry_path), entry(2)
-    records, assignments = example_of([(problem, {0}), (other, {1})])
-    source = ItemTagSource(
+    """A target path is in an entry only when the entry path is followed by ``/``.
+
+    The flattener writes a repeated entry with an ordinal, ``<path>#2``
+    (#16), so the path of the first entry is a string prefix of the
+    second's. A tag on a node of the second entry is not on the first, and a
+    tag on a node of the first is not on the second.
+    """
+    first_path = "/content[openEHR-EHR-SECTION.adhoc.v1]/items[openEHR-EHR-OBSERVATION.lab.v1]"
+    second_path = f"{first_path}#2"
+    assert second_path.startswith(first_path)
+    first, second, other = entry(1, first_path), entry(1, second_path), entry(2)
+    records, assignments = example_of([(first, {0}), (second, {1}), (other, {1})])
+
+    on_second = ItemTagSource(
         {
-            object_id(1): [tag("k", "v", target_path=entry_path.replace(".v1]", ".v10]"))],
+            object_id(1): [tag("k", "v", target_path=f"{second_path}/data[at0001]")],
+            object_id(2): [tag("k", "v")],
+        }
+    )
+    on_first = ItemTagSource(
+        {
+            object_id(1): [tag("k", "v", target_path=f"{first_path}/data[at0001]")],
             object_id(2): [tag("k", "v")],
         }
     )
 
+    assert pairs(on_second.propose(records, assignments)) == both_ways(second, other)
+    assert pairs(on_first.propose(records, assignments)) == both_ways(first, other)
+
+
+def test_a_blank_tag_key_gives_no_edge() -> None:
+    """``ItemTag`` refuses an empty key but not one of spaces; such a tag is ignored."""
+    a, b = entry(1), entry(2)
+    records, assignments = example_of([(a, {0}), (b, {1})])
+    blank = [tag("   ", "v")]
+    source = ItemTagSource({object_id(1): blank, object_id(2): blank})
+
     assert list(source.propose(records, assignments)) == []
+
+
+def test_a_whitespace_only_tag_value_counts_as_no_value() -> None:
+    a, b = entry(1), entry(2)
+    records, assignments = example_of([(a, {0}), (b, {1})])
+    source = ItemTagSource({object_id(1): [tag("seen", "  ")], object_id(2): [tag("seen")]})
+
+    edges = list(source.propose(records, assignments))
+
+    assert pairs(edges) == both_ways(a, b)
+    for edge in edges:
+        assert dict(edge.evidence) == {"tag_key": "seen"}
+        for key, value in edge.evidence.items():
+            assert key.strip() and value.strip()
 
 
 def test_entries_of_one_tagged_composition_are_linked_to_each_other() -> None:

@@ -188,3 +188,37 @@ async def test_moving_a_composition_to_another_episode_moves_its_edges(
     await client.update_directory(ehr.ehr_id, created.uid, directory([a], [b, c]))
 
     assert await edges() == {(rb, rc, "episodes/ep-2"), (rc, rb, "episodes/ep-2")}
+
+
+async def test_a_folder_name_with_a_slash_does_not_join_an_episode(
+    client: OpenEhrClient, ehr: Ehr
+) -> None:
+    """EHRbase accepts a root folder named ``episodes/e2`` beside ``episodes`` > ``e2``.
+
+    Its compositions must not look filed in the episode ``episodes/e2``.
+    """
+    in_episode, in_slash_folder = [
+        await commit_synthetic(client, ehr.ehr_id, f"slash-{n}") for n in "ab"
+    ]
+    root = _folder(
+        "root",
+        folders=[
+            _folder("episodes", folders=[_folder("e2", items=[in_episode])]),
+            _folder("episodes/e2", items=[in_slash_folder]),
+        ],
+    )
+    await client.create_directory(ehr.ehr_id, root)
+
+    read = await client.get_directory(ehr.ehr_id)
+    assert read.body is not None
+    # EHRbase stored the folder under its name as given.
+    assert [f["name"]["value"] for f in read.body["folders"]] == ["episodes", "episodes/e2"]
+    paths = folder_paths_by_composition(read.body)
+
+    assert paths == {in_episode.versioned_object_id: ("episodes/e2",)}
+    records = [
+        await record_of(client, s, folder_paths=paths.get(s.versioned_object_id, ()))
+        for s in (in_episode, in_slash_folder)
+    ]
+    assignments = {r.record_id: make_assignment(r, {1}) for r in records}
+    assert list(SameFolderSource(episode_parent="episodes").propose(records, assignments)) == []
