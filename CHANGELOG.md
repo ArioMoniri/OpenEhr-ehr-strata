@@ -45,3 +45,13 @@ Keep a Changelog; the project has not made a release yet.
   MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
   notice, and NCBI's general data-usage policy verified; the ClinVar-specific
   page could not be read (ADR-0012) (#67).
+- Rules engine in `ehr_strata.tiers`: `load_rules` reads a YAML rule file into
+  an immutable `RuleSet`, and `assign` maps a record, a rule set and `as_of`
+  to a `TierAssignment` without reading a clock. `rules/tier_model.yaml`
+  version 0.1 implements SPEC section 6. Overrides are not applied yet. Adds
+  `pyyaml` 6.0.4 as a runtime dependency. Predicate semantics and the
+  qualifier keys the flattener must emit are in ADR-0016. A rule file with a
+  duplicate key or a recursive alias is refused. SPEC section 6 now says that
+  hereditary entries are in Tier 2 only and that the Tier 0 windows are
+  settings of the rule file; section 9 no longer lists them as configuration
+  (#17).
