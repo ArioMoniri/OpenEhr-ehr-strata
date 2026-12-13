@@ -20,3 +20,8 @@ Keep a Changelog; the project has not made a release yet.
   to 3.14 and the licence check on every pull request and push to `main`;
   `scripts/check_licences.py` and `config/licence_allowlist.toml` behind
   `make licences`, enforcing ADR-0010 on the installed dependencies (#2).
+- Contracts of SPEC section 7 for records and tiers in `ehr_strata.contracts`:
+  `Provenance`, `Coded`, `Quantity`, `RmLink`, `CanonicalRecord`, `OverrideRef`
+  and `TierAssignment`, plus the JSON Schema of the tier rule file
+  (`rules/tier_model.schema.json`), `validate_rule_document` and
+  `combine_bands`. Adds `jsonschema` 4.26.0. Decisions are in ADR-0015 (#7).
