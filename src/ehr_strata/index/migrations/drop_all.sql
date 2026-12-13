@@ -11,3 +11,6 @@ DROP SCHEMA IF EXISTS tier2 CASCADE;
 DROP TABLE IF EXISTS public.edges;
 DROP TABLE IF EXISTS public.meta;
 DROP TABLE IF EXISTS public.schema_migrations;
+
+-- 0002_roles.sql closed new functions to PUBLIC; put PostgreSQL's default back.
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC;

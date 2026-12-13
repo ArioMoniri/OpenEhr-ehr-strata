@@ -1,8 +1,9 @@
 """An in-memory ``IndexStore``: the reference the conformance suite is checked against.
 
-It keeps the same separation as the database: one dictionary per tier, edges
-that touch Tier 2 apart from the others, and a view without the Tier 2 scope
-that raises instead of answering. It is test support, not a product backend.
+It is shaped like the database: one dictionary of rows per tier, and one edge
+row per pair of tiers its two records are in. A view without the Tier 2 scope
+raises when Tier 2 is named and does not see an edge row with either end in
+Tier 2. It is test support, not a product backend.
 """
 
 from __future__ import annotations
@@ -59,11 +60,29 @@ class _Row:
         )
 
 
+@dataclass(frozen=True)
+class _EdgeRow:
+    ehr_id: UUID
+    edge: Edge
+    src_tier: Tier
+    dst_tier: Tier
+
+    def touches(self, record_id: str, tier: Tier) -> bool:
+        return (self.edge.src_record_id == record_id and self.src_tier == tier) or (
+            self.edge.dst_record_id == record_id and self.dst_tier == tier
+        )
+
+
 @dataclass
 class _State:
     dim: int
     tiers: dict[Tier, dict[str, _Row]] = field(default_factory=lambda: {0: {}, 1: {}, 2: {}})
-    edges: dict[UUID, list[Edge]] = field(default_factory=dict)
+    edges: list[_EdgeRow] = field(default_factory=list)
+
+
+def _identity(edge: Edge) -> str:
+    """Everything that makes an edge what it is: all of it but the weight."""
+    return json.dumps(edge.model_dump(mode="json", exclude={"weight"}), sort_keys=True)
 
 
 def _cosine_distance(a: Sequence[float], b: Sequence[float]) -> float:
@@ -102,6 +121,8 @@ class MemoryIndexStore:
         if asg.record_id != rec.record_id:
             raise ValueError("assignment record_id does not match the record")
         self._check_dim(vector)
+        # In a row below Tier 2, the rule names would give Tier 2 membership away.
+        hidden = 2 in asg.tiers
         for tier, rows in self._state.tiers.items():
             if tier in asg.tiers:
                 rows[rec.record_id] = _Row(
@@ -109,27 +130,46 @@ class MemoryIndexStore:
                     band=asg.band if tier == 0 else None,
                     text=text,
                     vector=tuple(vector),
-                    rules_fired=asg.rules_fired,
+                    rules_fired=() if hidden and tier != 2 else asg.rules_fired,
                     as_of=asg.as_of,
                 )
-            else:
-                rows.pop(rec.record_id, None)
+            elif rows.pop(rec.record_id, None) is not None:
+                self._drop_edges_of(rec.record_id, tier)
+
+    def _drop_edges_of(self, record_id: str, tier: Tier) -> None:
+        self._state.edges = [e for e in self._state.edges if not e.touches(record_id, tier)]
+
+    def _tiers_of(self, record_id: str) -> list[Tier]:
+        return [tier for tier, rows in self._state.tiers.items() if record_id in rows]
 
     async def delete_composition(self, versioned_object_id: str) -> int:
         gone: set[str] = set()
-        for rows in self._state.tiers.values():
+        for tier, rows in self._state.tiers.items():
             for record_id, row in list(rows.items()):
                 if row.record.provenance.composition_uid.split("::")[0] == versioned_object_id:
                     del rows[record_id]
+                    self._drop_edges_of(record_id, tier)
                     gone.add(record_id)
-        for ehr_id, edges in self._state.edges.items():
-            self._state.edges[ehr_id] = [
-                e for e in edges if e.src_record_id not in gone and e.dst_record_id not in gone
-            ]
         return len(gone)
 
     async def replace_edges(self, ehr_id: UUID, edges: Iterable[Edge]) -> None:
-        self._state.edges[ehr_id] = list(edges)
+        new_rows: list[_EdgeRow] = []
+        seen: set[str] = set()
+        for edge in edges:
+            identity = _identity(edge)
+            if identity in seen:
+                raise ValueError(f"the same edge is given twice: {identity}")
+            seen.add(identity)
+            src_tiers = self._tiers_of(edge.src_record_id)
+            dst_tiers = self._tiers_of(edge.dst_record_id)
+            if not src_tiers or not dst_tiers:
+                raise ValueError(f"an end of the edge is not stored in any tier: {identity}")
+            new_rows.extend(
+                _EdgeRow(ehr_id, edge, src_tier, dst_tier)
+                for src_tier in src_tiers
+                for dst_tier in dst_tiers
+            )
+        self._state.edges = [e for e in self._state.edges if e.ehr_id != ehr_id] + new_rows
 
     async def search(self, tier: Tier, q: TierQuery) -> list[Hit]:
         self._check_scope(tier)
@@ -176,15 +216,28 @@ class MemoryIndexStore:
         self._check_scope(to_tier)
         sources = set(record_ids)
         targets = self._state.tiers[to_tier]
+        followed: dict[str, Edge] = {}
+        for row in self._state.edges:
+            if (
+                row.edge.src_record_id in sources
+                and row.dst_tier == to_tier
+                and (edge_types is None or row.edge.edge_type in edge_types)
+                # Without the scope, an edge with either end in Tier 2 does not exist.
+                and (self._tier2 or 2 not in (row.src_tier, row.dst_tier))
+            ):
+                # A source in several tiers has several rows for one edge.
+                followed[_identity(row.edge)] = row.edge
         found = [
-            EdgeHit(edge=e, hit=targets[e.dst_record_id].hit(to_tier))
-            for edges in self._state.edges.values()
-            for e in edges
-            if e.src_record_id in sources
-            and e.dst_record_id in targets
-            and (edge_types is None or e.edge_type in edge_types)
+            EdgeHit(edge=e, hit=targets[e.dst_record_id].hit(to_tier)) for e in followed.values()
         ]
-        found.sort(key=lambda n: (n.edge.src_record_id, n.edge.dst_record_id, n.edge.edge_type))
+        found.sort(
+            key=lambda n: (
+                n.edge.src_record_id,
+                n.edge.dst_record_id,
+                n.edge.edge_type,
+                _identity(n.edge),
+            )
+        )
         return found
 
     async def fingerprint(self) -> str:
@@ -205,8 +258,10 @@ class MemoryIndexStore:
             for row in tier_rows.values()
         )
         edges = sorted(
-            json.dumps([str(ehr_id), e.model_dump(mode="json")], sort_keys=True)
-            for ehr_id, ehr_edges in self._state.edges.items()
-            for e in ehr_edges
+            json.dumps(
+                [str(e.ehr_id), e.edge.model_dump(mode="json"), e.src_tier, e.dst_tier],
+                sort_keys=True,
+            )
+            for e in self._state.edges
         )
         return hashlib.sha256(json.dumps([self._state.dim, rows, edges]).encode()).hexdigest()

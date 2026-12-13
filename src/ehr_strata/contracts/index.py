@@ -233,9 +233,10 @@ class TierQuery(BaseModel, frozen=True, extra="forbid"):
     k: int = Field(ge=1)
     """Upper bound on the number of hits."""
     include_past: bool = False
-    """Tier 0 only. By default a search enters through the ``current`` band
-    (ADR-0013); set this to reach ``past`` records as well. Ignored in the
-    other tiers."""
+    """Tier 0 only. By default a search sees the ``current`` band (ADR-0013);
+    set this to see ``past`` records as well. Ignored in the other tiers.
+    Not allowed together with ``vector``: the past band is never a semantic
+    entry point. It is reached through edges, or by a text or filter query."""
 
     @field_validator("vector")
     @classmethod
@@ -261,6 +262,11 @@ class TierQuery(BaseModel, frozen=True, extra="forbid"):
     def _one_kind(self) -> Self:
         if self.vector is not None and self.text is not None:
             raise ValueError("give vector or text, not both")
+        if self.vector is not None and self.include_past:
+            raise ValueError(
+                "include_past cannot be combined with vector: "
+                "the past band is never a semantic entry point (ADR-0013)"
+            )
         return self
 
 
@@ -299,7 +305,11 @@ class Hit(BaseModel, frozen=True, extra="forbid"):
 
 
 class EdgeHit(BaseModel, frozen=True, extra="forbid"):
-    """An edge that was followed and the record it leads to."""
+    """An edge that was followed and the record it leads to.
+
+    One per edge and destination row: a source record that is in several
+    tiers does not multiply the result.
+    """
 
     edge: Edge
     hit: Hit
@@ -324,6 +334,21 @@ class IndexStore(Protocol):
         every tier it no longer belongs to, so an empty ``asg.tiers`` leaves
         it in none. Calling it again with the same arguments changes nothing.
 
+        Each row holds the whole record, so that memberships and edges can be
+        recomputed from the index alone (ADR-0013).
+
+        Edges follow the rows. The edges of a membership that is kept are
+        kept; the edges stored for a membership that is removed are removed
+        with it, so a record that moves to Tier 2 leaves neither its ID nor
+        the evidence of its edges where a reader without the scope can see
+        them. ``replace_edges`` brings them back at the new tiers.
+
+        ``asg.rules_fired`` is stored in full only where it gives nothing
+        away: if the record is in Tier 2, its rows in Tier 0 and Tier 1 are
+        stored with an empty ``rules_fired``, because the name of a Tier 2
+        rule would tell a reader without the scope that the record is also
+        there. The Tier 2 row keeps the whole trace.
+
         Raises:
             ValueError: if ``asg`` is for another record.
             IndexDimensionError: if ``vector`` has another dimension than the index.
@@ -344,8 +369,15 @@ class IndexStore(Protocol):
     async def replace_edges(self, ehr_id: UUID, edges: Iterable[Edge]) -> None:
         """Replace all edges of one EHR with ``edges``.
 
-        Edges are stored by the tiers their two records are in at that
-        moment, so this is called again after memberships change.
+        An edge is identified by everything but its weight, so two edges
+        between the same records may differ only in their evidence. Edges are
+        stored by the tiers their two records are in at that moment (one row
+        per pair of tiers), so this is called again after memberships change.
+        The two records may belong to different EHRs.
+
+        Raises:
+            ValueError: if the same edge is given twice, or an end of an edge
+                is not stored in any tier. Nothing is changed then.
         """
         ...
 
@@ -366,8 +398,11 @@ class IndexStore(Protocol):
     ) -> list[EdgeHit]:
         """Follow edges from ``record_ids`` to records stored in ``to_tier``.
 
-        ``edge_types`` of ``None`` means every type; an empty collection
-        means none.
+        Edges are followed from source to destination only. In Tier 0 they
+        reach both bands. ``edge_types`` of ``None`` means every type; an
+        empty collection means none. A store without the Tier 2 scope does
+        not see an edge that has either end in Tier 2, whatever ``to_tier``
+        is.
 
         Raises:
             TierAccessError: if this store may not read ``to_tier``.
@@ -378,6 +413,7 @@ class IndexStore(Protocol):
         """Return a hash of the whole content that does not depend on insertion order.
 
         Two indexes with the same records, memberships, texts, vectors and
-        edges have the same fingerprint; the rebuild test compares them.
+        edges (weights included) have the same fingerprint, and a difference
+        in any of them changes it; the rebuild test compares them.
         """
         ...

@@ -4,11 +4,13 @@
 -- to several tiers has one row in each. Tier 2 shares no table with the others.
 --
 -- The embedding model and its dimension are fixed for the life of the index.
--- They reach this file as two settings, which the migration runner sets for
--- the transaction and which can be set by hand in psql:
+-- So is the text search configuration of the lexical side. They reach this
+-- file as three settings, which the migration runner sets for the transaction
+-- and which can be set by hand in psql:
 --
 --   SET strata.embedding_model_id = 'hashing-256';
 --   SET strata.embedding_dim = '256';
+--   SET strata.fts_config = 'english';
 --
 -- (By hand, run schema_migrations.sql first: 0002 grants on the table it creates.)
 --
@@ -24,6 +26,7 @@ CREATE TABLE public.meta (
     embedding_model_id  text        NOT NULL CHECK (embedding_model_id <> ''),
     embedding_dim       integer     NOT NULL CHECK (embedding_dim BETWEEN 1 AND 4000),
     embedding_type      text        NOT NULL CHECK (embedding_type IN ('vector', 'halfvec')),
+    fts_config          text        NOT NULL CHECK (fts_config <> ''),  -- of records.fts
     rules_version       text,          -- version of rules/tier_model.yaml last applied
     as_of               timestamptz,   -- reference instant of the stored memberships
     ingestion_watermark timestamptz,   -- newest time_committed that has been ingested
@@ -34,6 +37,8 @@ DO $migration$
 DECLARE
     model_id text := current_setting('strata.embedding_model_id', true);
     dim_text text := current_setting('strata.embedding_dim', true);
+    fts      text := current_setting('strata.fts_config', true);
+    tier_no  integer;
     dim      integer;
     kind     text;
     norm     text;
@@ -52,6 +57,13 @@ BEGIN
         RAISE EXCEPTION 'strata.embedding_dim must be between 1 and 4000, not %', dim;
     END IF;
 
+    -- A plain name of a configuration this server has, e.g. english or simple.
+    IF fts IS NULL OR fts !~ '^[a-z][a-z0-9_]*$'
+       OR NOT EXISTS (SELECT 1 FROM pg_ts_config WHERE cfgname = fts) THEN
+        RAISE EXCEPTION 'strata.fts_config is not the name of a text search configuration: %',
+            coalesce(fts, '(not set)');
+    END IF;
+
     IF dim <= 2000 THEN
         kind := 'vector';
         norm := 'vector_norm(embedding)';
@@ -60,8 +72,8 @@ BEGIN
         norm := 'l2_norm(embedding)';
     END IF;
 
-    INSERT INTO public.meta (embedding_model_id, embedding_dim, embedding_type)
-    VALUES (model_id, dim, kind);
+    INSERT INTO public.meta (embedding_model_id, embedding_dim, embedding_type, fts_config)
+    VALUES (model_id, dim, kind, fts);
 
     FOREACH tier IN ARRAY ARRAY['tier0', 'tier1', 'tier2'] LOOP
         IF tier = 'tier0' THEN
@@ -73,6 +85,7 @@ BEGIN
             entry := '';
         END IF;
 
+        tier_no := right(tier, 1)::integer;
         EXECUTE format('CREATE SCHEMA %I', tier);
 
         -- Provenance is NOT NULL: no row can exist without the composition
@@ -95,13 +108,23 @@ BEGIN
                 entry_time          timestamptz,
                 band                text        CHECK (%4$s),
                 text                text        NOT NULL,
+                -- The whole CanonicalRecord as JSON, so that memberships and
+                -- edges can be recomputed from the index alone (ADR-0013).
+                -- It must name the same record and place as the columns.
+                record              jsonb       NOT NULL CHECK (
+                    jsonb_typeof(record) = 'object'
+                    AND (record ->> 'record_id') IS NOT DISTINCT FROM record_id
+                    AND (record #>> '{provenance,composition_uid}')
+                        IS NOT DISTINCT FROM composition_uid
+                    AND (record #>> '{provenance,entry_path}')
+                        IS NOT DISTINCT FROM entry_path),
                 embedding           %2$s(%3$s)  NOT NULL CHECK (%5$s > 0),
                 fts                 tsvector    GENERATED ALWAYS AS
-                    (to_tsvector('english'::regconfig, text)) STORED,
+                    (to_tsvector(%6$L::regconfig, text)) STORED,
                 rules_fired         text[]      NOT NULL,
                 as_of               timestamptz NOT NULL
             )
-        $sql$, tier, kind, dim, band, norm);
+        $sql$, tier, kind, dim, band, norm, fts);
 
         EXECUTE format(
             'CREATE INDEX records_embedding_hnsw ON %I.records USING hnsw (embedding %s) %s',
@@ -157,6 +180,28 @@ BEGIN
         EXECUTE format(
             'CREATE INDEX quantities_code ON %I.quantities (terminology, code, units, magnitude)',
             tier);
+
+        -- When a row leaves a tier, the edges stored for it at that tier go
+        -- with it. A record that moves to Tier 2 therefore leaves no ID and
+        -- no evidence behind in public.edges. The edge tables are created
+        -- below; the function body is looked up when it first runs.
+        EXECUTE format($sql$
+            CREATE FUNCTION %1$I.delete_edges_of_row() RETURNS trigger
+            LANGUAGE plpgsql AS $body$
+            BEGIN
+                DELETE FROM public.edges
+                WHERE (src_record_id = OLD.record_id AND src_tier = %2$s)
+                   OR (dst_record_id = OLD.record_id AND dst_tier = %2$s);
+                DELETE FROM tier2.edges
+                WHERE (src_record_id = OLD.record_id AND src_tier = %2$s)
+                   OR (dst_record_id = OLD.record_id AND dst_tier = %2$s);
+                RETURN OLD;
+            END
+            $body$
+        $sql$, tier, tier_no);
+        EXECUTE format(
+            'CREATE TRIGGER records_delete_edges AFTER DELETE ON %1$I.records '
+            'FOR EACH ROW EXECUTE FUNCTION %1$I.delete_edges_of_row()', tier);
     END LOOP;
 END
 $migration$;
@@ -164,6 +209,9 @@ $migration$;
 -- Edges between records of Tier 0 and Tier 1. Readable without the Tier 2
 -- scope, so an edge with either end in Tier 2 is refused here: its record ID
 -- and evidence would otherwise be visible to a reader who may not see Tier 2.
+-- A record in several tiers has one edge row per pair of tiers. There is no
+-- foreign key to the records (the table depends on the tier column); the
+-- triggers above remove the rows of a record that leaves a tier.
 CREATE TABLE public.edges (
     ehr_id        uuid             NOT NULL,
     src_record_id text             NOT NULL CHECK (src_record_id <> ''),
@@ -176,7 +224,9 @@ CREATE TABLE public.edges (
         CHECK (jsonb_typeof(evidence) = 'object' AND evidence <> '{}'::jsonb),
     weight        double precision NOT NULL
         CHECK (weight NOT IN ('NaN', 'Infinity', '-Infinity')),
-    PRIMARY KEY (src_record_id, src_tier, dst_record_id, dst_tier, edge_type, source)
+    -- An edge is everything but its weight: two records that share two
+    -- codes have two edges, which differ only in their evidence.
+    PRIMARY KEY (src_record_id, src_tier, dst_record_id, dst_tier, edge_type, source, evidence)
 );
 CREATE INDEX edges_ehr ON public.edges (ehr_id);
 CREATE INDEX edges_dst ON public.edges (dst_record_id, dst_tier);
@@ -194,7 +244,7 @@ CREATE TABLE tier2.edges (
         CHECK (jsonb_typeof(evidence) = 'object' AND evidence <> '{}'::jsonb),
     weight        double precision NOT NULL
         CHECK (weight NOT IN ('NaN', 'Infinity', '-Infinity')),
-    PRIMARY KEY (src_record_id, src_tier, dst_record_id, dst_tier, edge_type, source),
+    PRIMARY KEY (src_record_id, src_tier, dst_record_id, dst_tier, edge_type, source, evidence),
     CHECK (src_tier = 2 OR dst_tier = 2)
 );
 CREATE INDEX edges_ehr ON tier2.edges (ehr_id);

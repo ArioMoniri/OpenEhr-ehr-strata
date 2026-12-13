@@ -1070,7 +1070,6 @@ async def test_edge_tables_have_the_same_columns(db: asyncpg.Connection, table: 
         ("source", "text", "NO"),
         ("evidence", "jsonb", "NO"),
         ("weight", "double precision", "NO"),
-        ("evidence_hash", "text", "NO"),
     ]
 
 
@@ -1359,8 +1358,22 @@ async def test_edges_may_differ_only_in_their_evidence(db: asyncpg.Connection, t
     await insert(db, table, two_keys)
     with pytest.raises(asyncpg.UniqueViolationError):
         await insert(db, table, two_keys | {"evidence": json.dumps({"b": "2", "a": "1"})})
-    with pytest.raises(asyncpg.PostgresError):
-        await insert(db, table, edge_row(*tiers, evidence_hash="chosen by the writer"))
+    key = await db.fetch(
+        "SELECT a.attname FROM pg_index i JOIN pg_attribute a "
+        "ON a.attrelid = i.indrelid AND a.attnum = ANY (i.indkey) "
+        "WHERE i.indrelid = $1::regclass AND i.indisprimary",
+        table,
+    )
+    # Everything but the weight.
+    assert {row["attname"] for row in key} == {
+        "src_record_id",
+        "src_tier",
+        "dst_record_id",
+        "dst_tier",
+        "edge_type",
+        "source",
+        "evidence",
+    }
 
 
 async def test_deleting_a_row_deletes_its_edges_in_that_tier(db: asyncpg.Connection) -> None:
