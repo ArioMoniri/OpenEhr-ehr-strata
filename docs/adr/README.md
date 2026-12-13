@@ -15,7 +15,7 @@ by the issue that pins the version.
 | 0005 | Templates and archetypes: reuse IPS OPTs, export the rest from Archetype Designer | Accepted 2026-12-13: start with IPS templates |
 | 0006 | Embedding model: interface plus measured bake-off | Proposed, bake-off pending |
 | 0007 | Reranker: optional stage, measured bake-off | Proposed, bake-off pending |
-| 0008 | Change detection: AQL watermark on VERSION plus reconciliation | Proposed |
+| 0008 | Change detection: AQL watermark on VERSION plus reconciliation; amended for the ingestion worker (#23) | Proposed |
 | 0009 | API and MCP: FastAPI and the official `mcp` SDK 2.x | Proposed |
 | 0010 | Licence policy and recorded exceptions | Accepted 2026-12-13 |
 | 0011 | Terminology in published data (SNOMED CT, LOINC) | Accepted 2026-12-13 |
