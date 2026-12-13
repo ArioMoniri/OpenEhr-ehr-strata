@@ -22,7 +22,10 @@ that is empty is left out, so the text never has a line break, a double space
 or trailing whitespace.
 
 Not serialised: ``qualifiers`` (opaque at-codes; the rules and structured
-filters read them), links, folder paths, provenance and identifiers.
+filters read them), ``contained_archetypes`` (archetype IDs, structural like
+the entry's own archetype ID in the provenance; the rules read them), links,
+folder paths, provenance and identifiers. The text holds what a reader of the
+entry would read, not how it is modelled (ADR-0006, "Serialised text").
 
 The text is **not** where numbers are kept for comparison (SPEC invariant
 I3): quantities stay structured in the record and in the store. The numbers

@@ -11,7 +11,9 @@ direction (no tokens) is embedded as the first basis vector.
 
 The ``model2vec`` cases carry the ``model`` marker: they load the real model,
 are left out of ``make test`` and run in ``make test-model``, where a model
-that cannot be loaded is a failure, not a skip.
+that cannot be loaded is a failure. While the backend is inactive (its
+libraries are not installed until the licence decision under "Pending
+decision" in ADR-0006) they skip, on a condition on the libraries only.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import pytest
 from ehr_strata import contracts
 from ehr_strata.contracts import Embedder
 from ehr_strata.embed import get_embedder
+from support.model2vec import requires_model2vec
 
 pytestmark = pytest.mark.contract
 
@@ -33,7 +36,9 @@ pytestmark = pytest.mark.contract
 # a small allowance.
 BACKENDS = [
     pytest.param(("hashing", 0.0), id="hashing"),
-    pytest.param(("model2vec", 1e-6), id="model2vec", marks=pytest.mark.model),
+    pytest.param(
+        ("model2vec", 1e-6), id="model2vec", marks=[pytest.mark.model, requires_model2vec]
+    ),
 ]
 
 TEXTS = [

@@ -27,7 +27,10 @@ typecheck: ## Type-check the package in strict mode
 test: ## Run unit, contract and property tests (no services)
 	uv run --frozen pytest -m "$(UNIT_MARKERS)" --cov --cov-report=term-missing
 
-test-model: ## Run the tests that load the pinned embedding model (downloads it once)
+# The model2vec backend is inactive until the licence decision in ADR-0006:
+# without its libraries these tests skip (#21); with them, they download the
+# pinned model once and fail if it cannot be loaded.
+test-model: ## Run the tests that load the pinned embedding model (skip while it is inactive)
 	uv run --frozen --all-extras pytest -m "model" -s
 
 up: ## Start the compose stack and wait until every service is healthy

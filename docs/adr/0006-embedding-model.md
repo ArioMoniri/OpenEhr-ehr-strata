@@ -54,7 +54,55 @@ Checked on 2026-12-13 (issue #21).
   but 0BSD, Zlib and CC0-1.0 are not on the ADR-0010 list either. The backend
   and its tests are in the repository; until ADR-0010 settles both points the
   extra is not declared, `get_embedder("model2vec")` fails with an error that
-  names the two missing packages, and `make test-model` fails.
+  names the two missing packages, and the tests of `make test-model` skip
+  (see Pending decision).
+
+## Pending decision
+The `model2vec` backend is **inactive**. Its code, its unit tests (with a
+fake model) and its tests against the real model are in the repository, but
+its libraries are not declared, so no make target installs them. While they
+are missing, `get_embedder("model2vec")` raises `Model2VecUnavailableError`,
+whose message points here, and the tests marked `model` skip with a reason
+that names this section and issue #21. The skip is conditioned on the two
+libraries being importable (`tests/support/model2vec.py`), not a blanket
+skip: with them installed the tests run, and a model that cannot be loaded
+fails them. Issue #21 stays open for this backend.
+
+To enable it, the project owner has to decide two changes to ADR-0010, and
+neither is made or assumed here:
+
+1. approve `tqdm` (4.70.1 declares `MPL-2.0 AND MIT`) as a runtime exception
+   limited to the optional embedding extra, recorded in ADR-0010 with the
+   other exceptions; and
+2. add `0BSD`, `Zlib` and `CC0-1.0`, declared by `numpy` 2.5.5, to the
+   permissive list of ADR-0010 and to `config/licence_allowlist.toml`.
+
+Once both are approved, re-apply on a branch from `main`:
+
+- `4844469` (on the branch of issue #21): the packaging test that requires
+  the `model2vec` extra and its two exact pins;
+- `90fb9a5` (same branch): the extra in `pyproject.toml` with
+  `model2vec==0.13.0` and `huggingface-hub==2.7.0`, the lock entries in
+  `uv.lock` and the CHANGELOG and ADR-0006 lines. The lock is regenerated
+  with `uv lock` rather than taken from the commit, since `main` has moved;
+  the pins are re-checked against PyPI first (rule 8).
+
+Then record the model and the libraries in `NOTICE`, and make
+`tests/unit/test_check_licences.py::test_installed_dependencies_of_this_project_pass`
+run the checker with the extras, as `make licences` does, since the unit
+jobs install none. `make test-model` then runs the 18 model tests against the
+real model instead of skipping them.
+
+## Serialised text
+The serialiser (`ehr_strata.embed.serialise`) writes what a reader of the
+entry would read: its name, relationship, date, code labels, quantities and
+text items. Structural identifiers are left out: qualifiers (at-codes),
+links, folder paths, provenance (the entry's own archetype ID among it) and
+`contained_archetypes`, the archetype IDs of the clusters inside the entry
+(ADR-0015, amendment of 2026-12-13). The rules and the structured filters
+read those fields exactly; in the text they would only add tokens that
+every entry of the same shape shares. A test pins that a record gives the
+same text with or without contained archetypes.
 
 ## Bake-off shortlist
 | Model | Licence | Size | Dim | Why |

@@ -28,18 +28,40 @@ from typing import Any
 
 from ehr_strata.contracts import Embedder
 from ehr_strata.embed.hashing import HashingEmbedder
-from ehr_strata.embed.model2vec_backend import Model2VecEmbedder
+from ehr_strata.embed.model2vec_backend import (
+    UNAVAILABLE_MESSAGE,
+    Model2VecEmbedder,
+    Model2VecUnavailableError,
+    model2vec_available,
+)
 
 
 class UnknownEmbedderError(ValueError):
     """No embedder backend has the requested name."""
 
 
+def _model2vec(**options: Any) -> Embedder:
+    """Create the model2vec backend, or refuse it if its libraries are missing.
+
+    The backend is inactive until the licence decision of ADR-0006 ("Pending
+    decision"): without the libraries it is refused here, before any option
+    is checked or anything loaded. A caller that injects its own ``loader``
+    (the unit tests) does not need them.
+
+    Raises:
+        Model2VecUnavailableError: if no ``loader`` is given and the
+            ``model2vec`` or ``huggingface-hub`` package is not installed.
+    """
+    if options.get("loader") is None and not model2vec_available():
+        raise Model2VecUnavailableError(UNAVAILABLE_MESSAGE)
+    return Model2VecEmbedder(**options)
+
+
 # Importing the two modules above loads no model library: the model2vec
 # backend imports model2vec only when a model is loaded.
 _BACKENDS: dict[str, Callable[..., Embedder]] = {
     "hashing": HashingEmbedder,
-    "model2vec": Model2VecEmbedder,
+    "model2vec": _model2vec,
     # "sentence-transformers": issue #26.
 }
 
@@ -62,6 +84,9 @@ def get_embedder(name: str, **options: Any) -> Embedder:
     Raises:
         UnknownEmbedderError: if there is no backend of that name; the
             message lists the known names.
+        Model2VecUnavailableError: for ``"model2vec"`` while its libraries
+            are not installed; the backend is inactive until the licence
+            decision recorded in ADR-0006.
     """
     try:
         factory = _BACKENDS[name]

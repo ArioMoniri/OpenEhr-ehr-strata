@@ -5,10 +5,19 @@ named by its Hugging Face repository **and** a commit of that repository, so
 that the same vectors come out tomorrow: a branch name such as ``main`` is
 refused.
 
-The ``model2vec`` and ``huggingface-hub`` packages are not dependencies of
-the core package. Whether and how they are declared as an extra is recorded
-in ADR-0006. Nothing in this module imports them, or numpy, until a model is
-loaded, so importing ``ehr_strata.embed`` stays cheap and works without them.
+**Inactive until a licence decision.** The ``model2vec`` and
+``huggingface-hub`` packages are not dependencies of this project, not even
+as an extra: one of their dependencies is not allowed by ADR-0010 as it
+stands, and what is needed to enable the backend is in the "Pending decision"
+section of ADR-0006. Until then the libraries are not installed by any make
+target, ``get_embedder("model2vec")`` raises ``Model2VecUnavailableError``
+and the tests against the real model skip. The code is kept, typed and
+unit-tested with a fake model, so that enabling the backend is only a matter
+of declaring the extra.
+
+Nothing in this module imports the libraries, or numpy, until a model is
+loaded, so importing ``ehr_strata.embed`` stays cheap and works without them;
+``model2vec_available`` checks for them without importing them.
 
 Loading: ``model2vec`` 0.13.0 cannot be told a revision, so the three files a
 static model consists of are fetched at the pinned commit with
@@ -19,6 +28,7 @@ that folder.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol
@@ -40,8 +50,29 @@ _REPO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 _COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 
 
+REQUIRED_MODULES = ("model2vec", "huggingface_hub")
+"""Import names of the two libraries the backend needs."""
+
+UNAVAILABLE_MESSAGE = (
+    "the model2vec backend is inactive: it requires the model2vec and "
+    "huggingface-hub packages, which are not installed and not declared as "
+    "dependencies until a licence decision is taken; what is needed and the "
+    "versions to use are under 'Pending decision' in "
+    "docs/adr/0006-embedding-model.md (ADR-0006)"
+)
+"""Text of ``Model2VecUnavailableError``."""
+
+
 class Model2VecUnavailableError(ImportError):
     """The ``model2vec`` or ``huggingface-hub`` package is not installed."""
+
+
+def model2vec_available() -> bool:
+    """Return whether both libraries of the backend are installed.
+
+    The libraries are looked up, not imported.
+    """
+    return all(importlib.util.find_spec(name) is not None for name in REQUIRED_MODULES)
 
 
 class StaticModelLike(Protocol):
@@ -70,11 +101,7 @@ def load_static_model(repo_id: str, revision: str) -> StaticModelLike:
     try:
         from model2vec import StaticModel
     except ImportError as error:
-        raise Model2VecUnavailableError(
-            "the model2vec backend requires the model2vec and huggingface-hub "
-            "packages, which are not installed; the versions to use are in "
-            "docs/adr/0006-embedding-model.md (ADR-0006)"
-        ) from error
+        raise Model2VecUnavailableError(UNAVAILABLE_MESSAGE) from error
     # The lines below need the library and the model files; they are run by
     # the tests marked `model` (make test-model), not by the unit tests.
     from huggingface_hub import snapshot_download  # pragma: no cover

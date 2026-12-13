@@ -1,10 +1,16 @@
 """Tests of the model2vec backend against the real model (issue 21, criterion 3).
 
-They carry the ``model`` marker: they need the ``model2vec`` extra and the
-files of ``minishlab/potion-base-8M`` at the pinned revision, which are
-downloaded from Hugging Face on first use. They need no Compose stack, so they
-are in neither ``make test`` nor ``make test-int``; ``make test-model`` runs
-them, and a model that cannot be loaded fails the run. Nothing here skips.
+They carry the ``model`` marker: they need the ``model2vec`` and
+``huggingface-hub`` libraries and the files of ``minishlab/potion-base-8M`` at
+the pinned revision, which are downloaded from Hugging Face on first use. They
+need no Compose stack, so they are in neither ``make test`` nor ``make
+test-int``; ``make test-model`` runs them.
+
+The backend is inactive until the licence decision under "Pending decision"
+in ADR-0006, so the libraries are not declared or installed, and these tests
+skip while they are missing (``support.model2vec.requires_model2vec``, a skip
+conditioned on the libraries, not a blanket one). With the libraries
+installed they run, and a model that cannot be loaded fails the run.
 
 The shared contract suite runs against this backend from
 ``tests/contract/test_embedder_contract.py`` under the same marker.
@@ -27,8 +33,9 @@ from ehr_strata.embed.model2vec_backend import (
     DEFAULT_REVISION,
     Model2VecEmbedder,
 )
+from support.model2vec import requires_model2vec
 
-pytestmark = pytest.mark.model
+pytestmark = [pytest.mark.model, requires_model2vec]
 
 
 @pytest.fixture(scope="module")
