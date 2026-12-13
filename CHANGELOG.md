@@ -149,6 +149,33 @@ Keep a Changelog; the project has not made a release yet.
   expand to more than 100,000 values, quickly; before, such a file hung both
   loaders. Decisions, including why ITEM_TAG is deferred, are in ADR-0019;
   SPEC sections 6, 7 and 9 updated (#18).
+- `strata` command line with `strata templates upload` (standard-library
+  `argparse`, no new dependency): uploads every OPT in
+  `third_party/ckm/templates/` to EHRbase, idempotently; a template already
+  there is compared after XML canonicalisation and reported as already present,
+  a different template under the same ID is a conflict (exit status 1, nothing
+  overwritten). `ehr_strata.data.templates` reads OPT 1.4 files (#5).
+- `third_party/ckm/` with the CC BY-SA 4.0 licence, `ATTRIBUTION.md`, the two
+  CKM IPS section templates (Problem List 1013.26.1363, Allergies and
+  Intolerances 1013.26.1365) and `mirror_manifest.json`, an offline extract of
+  the CKM mirror at `1801d13` written by `scripts/build_ckm_manifest.py`;
+  tests check every archetype, revision and at-code of each OPT against it.
+  The CKM IPS composition template is left out pending the owner's decision
+  (ADR-0005 amendment) (#5).
+- `docs/templates/TEMPLATE_SPEC.md`: the composition templates still to be
+  built in Archetype Designer, with every archetype and path checked against
+  the manifest (#5).
+- CI hardening: the rules for every workflow refuse a `${{ }}` expression in
+  a `run:` line unless it reads only `matrix`, `runner`, `strategy` or a
+  fixed set of `github` values (`run_id`, `run_number`, `run_attempt`,
+  `workflow`, `sha`, `event_name`); anything a contributor can set, such as
+  `github.event.*` or `github.head_ref`, has to go through `env:`. The
+  integration workflow test fixes the one command that writes to
+  `compose-logs/`. `scripts/pull_images.py` gives every docker command a
+  120 second time limit and has a test that an image without a digest fails
+  `main()`. ADR-0018 records the limit, `docker/setup-docker-action` as a
+  rejected candidate, and what the artefact of a forced failure contained
+  (#74).
 - Flattener (`ehr_strata.canonical.flatten`): one `CanonicalRecord` per ENTRY
   of a canonical JSON composition, whatever the SECTION nesting, read
   generically by RM class and by the `_type` of each data value, never by

@@ -9,6 +9,7 @@ integration workflow.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -274,3 +275,103 @@ def test_main_pulls_every_image_and_reports_failure(
     assert pull_images.main([], run=run, sleep=docker.sleep) == 0
     out = capsys.readouterr().out
     assert "docker.io" in out and EHRBASE in out and POSTGRES in out
+
+
+@pytest.mark.parametrize(
+    "unpinned",
+    [
+        "postgres:16.16-trixie",
+        "ehrbase/ehrbase:2.40.0",
+        f"postgres@{DIGEST}",
+        "ehrbase/ehrbase",
+    ],
+)
+def test_main_fails_when_compose_lists_an_unpinned_image(
+    pull_images: ModuleType, capsys: pytest.CaptureFixture[str], unpinned: str
+) -> None:
+    docker = FakeDocker()
+
+    def run(command: list[str]) -> tuple[int, str]:
+        if command[:3] == ["docker", "compose", "config"]:
+            return 0, f"{EHRBASE}\n{unpinned}\n{POSTGRES}\n"
+        return docker.run(command)
+
+    assert pull_images.main([], run=run, sleep=docker.sleep) == 1
+    error = capsys.readouterr().err
+    assert unpinned in error and "tag and digest" in error
+    # Nothing is pulled: the list is checked before the first pull.
+    assert docker.pulls() == []
+
+
+# --- every command has a time limit -----------------------------------------
+
+
+class FakeSubprocess:
+    """Stands in for ``subprocess.run``; records the arguments of every call."""
+
+    def __init__(self, hang: bool) -> None:
+        self.hang = hang
+        self.calls: list[dict[str, Any]] = []
+
+    def run(self, command: list[str], **options: Any) -> Any:
+        self.calls.append({"command": command, **options})
+        if self.hang:
+            raise subprocess.TimeoutExpired(command, options["timeout"], output=b"partial")
+        return subprocess.CompletedProcess(command, 0, stdout="done\n")
+
+
+def test_every_command_runs_with_a_time_limit(
+    pull_images: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeSubprocess(hang=False)
+    monkeypatch.setattr(pull_images.subprocess, "run", fake.run)
+    assert pull_images._run(["docker", "pull", POSTGRES]) == (0, "done\n")
+    assert fake.calls[0]["timeout"] == pull_images.COMMAND_TIMEOUT_SECONDS
+
+
+def test_the_time_limit_fits_a_cold_pull_of_the_ehrbase_image(pull_images: ModuleType) -> None:
+    # ADR-0018: the slowest cold pull of any of the three images measured on a
+    # hosted runner took 6.5 s, the slowest of the EHRbase image 5.4 s. The
+    # limit is there for a pull that hangs, not to cut a slow one short.
+    assert 60 <= pull_images.COMMAND_TIMEOUT_SECONDS <= 300
+
+
+def test_a_command_that_hangs_is_a_failure_that_says_so(
+    pull_images: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeSubprocess(hang=True)
+    monkeypatch.setattr(pull_images.subprocess, "run", fake.run)
+    status, output = pull_images._run(["docker", "pull", POSTGRES])
+    assert status != 0
+    assert f"timed out after {pull_images.COMMAND_TIMEOUT_SECONDS:g} s" in output
+    assert "docker pull" in output
+
+
+def test_a_pull_that_hangs_is_retried_and_then_served_by_the_mirror(
+    pull_images: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real runner, with subprocess.run replaced: every Docker Hub pull
+    # hangs until the limit, the mirror answers.
+    calls: list[list[str]] = []
+    present: set[str] = set()
+
+    def fake_run(command: list[str], **options: Any) -> Any:
+        assert options["timeout"] == pull_images.COMMAND_TIMEOUT_SECONDS
+        calls.append(command)
+        if command[:3] == ["docker", "image", "inspect"]:
+            return subprocess.CompletedProcess(command, 0 if command[-1] in present else 1, "")
+        if command[:2] == ["docker", "pull"] and not command[-1].startswith("mirror.gcr.io/"):
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        if command[:2] == ["docker", "tag"]:
+            present.add(f"{command[3]}@{command[2].split('@', 1)[1]}")
+        return subprocess.CompletedProcess(command, 0, "")
+
+    monkeypatch.setattr(pull_images.subprocess, "run", fake_run)
+    sleeps: list[float] = []
+    image = pull_images.parse_image(POSTGRES)
+    source = pull_images.ensure_image(
+        image, run=pull_images._run, sleep=sleeps.append, attempts=2, log=lambda _: None
+    )
+    assert source == "mirror.gcr.io"
+    pulls = [command[-1] for command in calls if command[:2] == ["docker", "pull"]]
+    assert pulls == [POSTGRES, POSTGRES, f"mirror.gcr.io/library/postgres@{DIGEST}"]

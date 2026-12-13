@@ -30,6 +30,9 @@ dependencies = [
     "pyyaml==6.0.4", # MIT; reads the tier rule file and, in tests, compose.yaml (ADR-0016)
 ]
 
+[project.scripts]
+strata = "ehr_strata.cli:main"
+
 [dependency-groups]
 dev = [
     "anyio==4.16.0", # MIT; its pytest plugin runs the async tests

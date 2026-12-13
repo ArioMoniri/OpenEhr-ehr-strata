@@ -51,3 +51,98 @@ and its variant clusters, `CLUSTER.family_prevalence.v1`.
 - github.com/SevKohler/FHIRconnect-mapping-lib,
   `projects/org.openehr/IPS/resources/openehr/templates/International Patient
   Summary.opt` and section OPTs; the embedded archetype text is CC BY-SA 4.0.
+
+## Amendment, 2026-12-13: what was found about the IPS templates (issue #5)
+
+Status of the decision on the IPS composition template: **pending with the
+owner.** This section records findings and options; it does not decide.
+
+### The CKM IPS composition template
+
+CKM template `1013.26.376`, "International Patient Summary" (status DRAFT,
+asset version 1, last modified 2020-08-18, root
+`openEHR-EHR-COMPOSITION.health_summary.v1`), was downloaded on 2026-12-13
+from `https://ckm.openehr.org/ckm/rest/v1/templates/1013.26.376/opt` (SHA-256
+`981c66aa2b30e7ef686ab02859f65da773c1d97fbe97adc64935e15ebf1b08ad`; its
+`licence` field is empty). It uses 40 archetype IDs. 29 are in the mirror at
+`1801d13`; **11 are not**. For most, only a newer major version is there.
+The last column is the mirror commit that deleted the file:
+
+| Archetype ID in the OPT | In the mirror at `1801d13` | Left the mirror |
+|---|---|---|
+| `openEHR-EHR-CLUSTER.dosage.v1` | `.v2` only | `846e645a`, 2021-12-24 |
+| `openEHR-EHR-CLUSTER.medication.v1` | `.v2` only | `3658a9b3`, 2021-12-24 |
+| `openEHR-EHR-CLUSTER.problem_qualifier.v1` | `.v2` only | `d7e325a3`, 2022-12-13 |
+| `openEHR-EHR-CLUSTER.imaging_finding.v0` | none | `122efb01`, 2022-05-06 |
+| `openEHR-EHR-CLUSTER.multimedia_source.v0` | none | no deletion found in the history |
+| `openEHR-EHR-EVALUATION.advance_care_directive.v1` | `.v2` only | `dea82b65`, 2022-09-23 |
+| `openEHR-EHR-EVALUATION.adverse_reaction_risk.v1` | `.v2` only | `9d19916b`, 2023-09-11 |
+| `openEHR-EHR-EVALUATION.limitation_of_treatment.v0` | none | `90af40ec`, 2020-11-07 |
+| `openEHR-EHR-EVALUATION.tobacco_smoking_summary.v1` | `.v2` only | `b1998df7`, 2026-04-27 |
+| `openEHR-EHR-OBSERVATION.exclusion_pregnancy.v0` | none | `51455049`, 2022-04-08 |
+| `openEHR-EHR-OBSERVATION.imaging_exam_result.v0` | `.v1` only | `35b492bd`, 2022-05-19 |
+
+There is revision drift as well: for two archetypes that are in the mirror,
+the OPT uses at-codes their ADL at `1801d13` does not define
+(`EVALUATION.pregnancy_summary.v0`: at0040 to at0044, at0059 and others;
+`INSTRUCTION.service_request.v1`: at0144, at0145, at0147).
+
+The copy in github.com/SevKohler/FHIRconnect-mapping-lib (commit
+`2ba7cf5dc9c37d135e06571ae0a8e58b702b3471`, 2026-10-30), named under Evidence
+above, is newer: its composition OPT still uses 2 archetype IDs that are not
+in the mirror (`openEHR-EHR-EVALUATION.tobacco_smoking_summary.v1` and
+`openEHR-EHR-OBSERVATION.exclusion_pregnancy.v0`); its five section OPTs use
+only archetypes in the mirror.
+
+CKM project `1013.30.135`, "International Patient Summary (IPS)", has two
+section templates, status INITIAL, licence field CC BY-SA 4.0, every
+archetype and every at-code of which is in the mirror at `1801d13`:
+`1013.26.1363` "IPS Problem List" and `1013.26.1365` "IPS Allergies and
+Intolerances". Both are rooted in `openEHR-EHR-SECTION.adhoc.v1`. EHRbase
+2.40.0 accepts them, but no composition with clinical content can be
+committed against them (`templates/README.md`).
+
+### Options (decision pending with the owner)
+
+- **(a)** Use the CKM IPS composition OPT as it is. The attribution would
+  record the 11 superseded archetypes against the last mirror commit that
+  held each, and the check would read the mirror's history, not `1801d13`.
+  This bends the rule that every archetype exists at the pinned commit.
+- **(b)** Ship only the two CKM IPS section templates, which pass the check,
+  and reuse their constraints. Nothing clinical can be committed against them
+  as they are.
+- **(c)** Do not reuse the CKM IPS composition template; build every
+  template, a summary composition included, in Archetype Designer on the
+  archetype versions present at `1801d13`, from `docs/templates/TEMPLATE_SPEC.md`.
+
+Issue #5 implements (b) as the base that bends no rule, and specifies the
+summary composition of (c) in `TEMPLATE_SPEC.md` so that (c) is buildable.
+Choosing between (a) and (c), or both, is open.
+
+### Two further findings that need a decision
+
+- **Composition category.** At `1801d13`, `COMPOSITION.encounter.v1`,
+  `COMPOSITION.problem_list.v2`, `COMPOSITION.medication_list.v1`,
+  `COMPOSITION.health_summary.v1` and `COMPOSITION.family_history.v0` fix the
+  category to `event` (`openehr::433`). Of all COMPOSITION archetypes in the
+  mirror only three drafts allow `persistent` (431):
+  `COMPOSITION.care_plan.v0` (listed above), `COMPOSITION.advance_care.v0` and
+  `COMPOSITION.therapeutic_precautions.v0`. A template cannot widen an
+  archetype's constraint. The Tier 1 rules `T1-PERSISTENT` and
+  `T1-LONG-TERM-MEDICATION`, and SPEC section 6, assume a persistent problem
+  list and medication list. Open: key those rules on the composition
+  archetype, use a local specialisation with category 431, ask CKM, or
+  another way.
+- **Genomic result.** The "Test result" slot of
+  `OBSERVATION.laboratory_test_result.v1` (1.2.8) admits only the analyte and
+  panel clusters, not `CLUSTER.genomic_variant_result.v1`. `TEMPLATE_SPEC.md`
+  places the variant in the analyte's open slot "Analyte result detail"; the
+  alternative is the result's open slot "Structured test diagnosis".
+
+### Licence statements
+
+The mirror's `LICENSE` file at `1801d13` names CC BY-SA 3.0 Unported; every
+archetype and both CKM section templates used state CC BY-SA 4.0 in their own
+licence field. `third_party/ckm/` is distributed under CC BY-SA 4.0, as the
+files state; the disagreement is recorded in `third_party/ckm/ATTRIBUTION.md`
+and `NOTICE` and is a question for the openEHR Foundation.
