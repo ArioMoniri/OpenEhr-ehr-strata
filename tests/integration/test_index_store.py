@@ -19,6 +19,7 @@ database's own privileges, never from a flag.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import urllib.parse
@@ -51,6 +52,7 @@ from support.index_examples import (
     versioned_object_id,
 )
 from support.index_store_suite import IndexStoreSuite, StorePair, by_filter, by_vector, edge
+from support.memory_index_store import MemoryIndexStore
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -95,7 +97,7 @@ class IndexDatabase:
 
 
 async def _create_index_database(
-    index_dsn: str, fts_config: str
+    index_dsn: str, fts_config: str, dim: int = DIM
 ) -> tuple[str, asyncpg.Connection, list[str], str]:
     name = f"strata_test_{secrets.token_hex(8)}"
     server = await asyncpg.connect(index_dsn)
@@ -104,7 +106,7 @@ async def _create_index_database(
     finally:
         await server.close()
     admin = await asyncpg.connect(_dsn(index_dsn, name))
-    await migrations.init(admin, model_id=MODEL_ID, dim=DIM, fts_config=fts_config)
+    await migrations.init(admin, model_id=MODEL_ID, dim=dim, fts_config=fts_config)
     password = secrets.token_urlsafe(18)
     logins: list[str] = []
     for group in GROUPS:
@@ -144,8 +146,8 @@ async def make_index(index_dsn: str) -> AsyncIterator[Callable[..., Awaitable[In
     """Return a factory of fresh index databases; all of them are dropped afterwards."""
     made: list[tuple[str, asyncpg.Connection, list[str]]] = []
 
-    async def make(fts_config: str = "simple") -> IndexDatabase:
-        name, admin, logins, password = await _create_index_database(index_dsn, fts_config)
+    async def make(fts_config: str = "simple", dim: int = DIM) -> IndexDatabase:
+        name, admin, logins, password = await _create_index_database(index_dsn, fts_config, dim)
         made.append((name, admin, logins))
         return IndexDatabase(
             admin=admin,
@@ -621,6 +623,7 @@ async def test_a_tier0_vector_search_can_use_the_partial_hnsw_index(
 
     async with index.admin.transaction():
         await index.admin.execute("SET LOCAL enable_seqscan = off")
+        await index.admin.execute("SET LOCAL enable_sort = off")
         plan = await index.admin.fetchval(f"EXPLAIN (FORMAT JSON) {sql}", *args)
     assert "records_embedding_hnsw" in json.dumps(plan)
 
@@ -740,3 +743,282 @@ async def test_the_tier2_reader_cannot_write_either(
     assert await index.count("tier1.records", record.record_id) == 0
     assert await index.edge_rows("public.edges") == 1
     assert await index.edge_rows("tier2.edges") == 3
+
+
+# --- Review of PR 75: lexical search has the meaning of the reference ------------------------
+
+LEXICAL_TEXTS = {
+    1: "metformin 500 mg",
+    2: "insulin glargine",
+    3: "HbA1c 7.5 mmol/L",
+    4: "type-2 diabetes",
+    5: "non-smoker",
+    6: "e.coli infection",
+}
+
+# A question is words, never operators: "or", "-", quotes, "&", "|", "!" and
+# ":*" are read as text, and text is split into [a-z0-9]+ after lower-casing,
+# so "mmol/L", "7.5", "type-2" and "e.coli" are two words each.
+LEXICAL_QUERIES = (
+    "metformin or insulin",
+    "metformin OR insulin",
+    "-metformin",
+    "metformin -insulin",
+    '"insulin glargine"',
+    "insulin & glargine",
+    "insulin | metformin",
+    "!metformin",
+    "metformin:*",
+    "(insulin)",
+    "glargine insulin",
+    "diabetes!!!",
+    "mmol",
+    "l",
+    "mmol/L",
+    "MMOL/l",
+    "7",
+    "5",
+    "7.5",
+    "5 7",
+    "2",
+    "type",
+    "type-2",
+    "coli",
+    "e.coli",
+    "E.COLI",
+    "infection e",
+    "non",
+    "smoker",
+    "non-smoker",
+    "hba1c",
+    "HbA1c 7.5",
+    "500mg",
+    "500 mg",
+    "-",
+    "???",
+)
+
+
+async def _fill_lexical(store: Any) -> dict[int, str]:
+    record_ids = {}
+    for n, text in LEXICAL_TEXTS.items():
+        record = make_record(n)
+        await store.upsert(record, make_assignment(record, {1}), text, unit_vector(0))
+        record_ids[n] = record.record_id
+    return record_ids
+
+
+async def test_lexical_search_selects_what_the_reference_selects(
+    writer: PostgresIndexStore,
+) -> None:
+    reference = MemoryIndexStore(DIM)
+    await _fill_lexical(writer)
+    await _fill_lexical(reference)
+
+    differences = {}
+    for text in LEXICAL_QUERIES:
+        query = TierQuery(ehr_id=EHR_A, text=text, k=50)
+        found = {h.record_id for h in await writer.search(1, query)}
+        expected = {h.record_id for h in await reference.search(1, query)}
+        if found != expected:
+            differences[text] = (len(found), len(expected))
+    assert differences == {}
+
+
+async def test_a_question_is_never_read_as_operators(writer: PostgresIndexStore) -> None:
+    ids = await _fill_lexical(writer)
+
+    async def found(text: str) -> set[str]:
+        return {
+            h.record_id for h in await writer.search(1, TierQuery(ehr_id=EHR_A, text=text, k=50))
+        }
+
+    assert await found("metformin or insulin") == set()
+    assert await found("-metformin") == {ids[1]}
+    assert await found("metformin -insulin") == set()
+    assert await found("insulin | metformin") == set()
+    assert await found("mmol/L") == {ids[3]}
+    assert await found("7.5") == {ids[3]}
+    assert await found("type-2") == {ids[4]}
+    assert await found("e.coli") == {ids[6]}
+    assert await found("???") == set()
+
+
+async def test_english_lexical_search_as_it_behaves(
+    make_index: Callable[..., Awaitable[IndexDatabase]],
+) -> None:
+    # Pinned behaviour of an index built with fts_config 'english'. Where it
+    # differs from the reference (stemming, stop words), the test says so.
+    index = await make_index("english")
+    store = await index.open(migrations.ROLE_WRITER)
+    try:
+        ids = await _fill_lexical(store)
+
+        async def found(text: str) -> set[str]:
+            query = TierQuery(ehr_id=EHR_A, text=text, k=50)
+            return {h.record_id for h in await store.search(1, query)}
+
+        # The same as the reference.
+        assert await found("metformin or insulin") == set()
+        assert await found("-metformin") == {ids[1]}
+        assert await found("mmol/L") == {ids[3]}
+        assert await found("mmol") == {ids[3]}
+        assert await found("7.5") == {ids[3]}
+        assert await found("type-2") == {ids[4]}
+        assert await found("e.coli") == {ids[6]}
+        assert await found("hba1c") == {ids[3]}
+        # Not the same: English stems words (the reference finds nothing) ...
+        assert await found("infections") == {ids[6]}
+        assert await found("smokers") == {ids[5]}
+        # ... and drops stop words: a query of stop words only finds nothing,
+        # and a stop word in a query is not required.
+        assert await found("the") == set()
+        assert await found("the insulin") == {ids[2]}
+    finally:
+        await store.close()
+
+
+# --- Review of PR 75: test gaps ---------------------------------------------------------------
+
+
+async def test_a_quantity_of_another_name_in_the_same_units_does_not_match(
+    writer: PostgresIndexStore,
+) -> None:
+    result = make_record(1, quantities=[quantity(8.0)])
+    cholesterol = make_record(2, quantities=[quantity(8.0, name="Total cholesterol")])
+    for record in (result, cholesterol):
+        await writer.upsert(record, make_assignment(record, {1}), "t", unit_vector(0))
+
+    above_seven = StructuredFilter(
+        quantity=QuantityPredicate(name="Result", operator=">", magnitude=7.0, units="mmol/L")
+    )
+    hits = await writer.search(1, by_filter(above_seven))
+    assert [h.record_id for h in hits] == [result.record_id]
+
+
+async def test_the_fingerprint_depends_on_rules_fired(writer: PostgresIndexStore) -> None:
+    record = make_record(1)
+    await writer.upsert(
+        record, make_assignment(record, {1}, rules_fired=("T1-A",)), "t", unit_vector(0)
+    )
+    first = await writer.fingerprint()
+    await writer.upsert(
+        record, make_assignment(record, {1}, rules_fired=("T1-B",)), "t", unit_vector(0)
+    )
+    assert await writer.fingerprint() != first
+
+
+async def test_the_fingerprint_depends_on_a_tier2_edge(
+    index: IndexDatabase, writer: PostgresIndexStore
+) -> None:
+    chronic, hereditary = make_record(1), make_record(2)
+    await writer.upsert(chronic, make_assignment(chronic, {1}), "c", unit_vector(0))
+    await writer.upsert(hereditary, make_assignment(hereditary, {2}), "h", unit_vector(1))
+    await writer.replace_edges(EHR_A, [edge(chronic.record_id, hereditary.record_id)])
+    assert await index.edge_rows("tier2.edges") == 1
+    with_edge = await writer.fingerprint()
+
+    await writer.replace_edges(EHR_A, [edge(chronic.record_id, hereditary.record_id, weight=0.5)])
+    reweighted = await writer.fingerprint()
+    await writer.replace_edges(EHR_A, [])
+    without = await writer.fingerprint()
+
+    assert len({with_edge, reweighted, without}) == 3
+
+
+async def test_an_upsert_that_fails_midway_leaves_nothing_behind(
+    index: IndexDatabase, writer: PostgresIndexStore
+) -> None:
+    record = make_record(1, codes=[coded("x1")], quantities=[quantity(8.0)])
+    await writer.upsert(record, make_assignment(record, {0}), "old", unit_vector(0))
+    before = await writer.fingerprint()
+    # The last statement of the upsert, the Tier 2 quantities, will fail.
+    await index.admin.execute(f"REVOKE INSERT ON tier2.quantities FROM {migrations.ROLE_WRITER}")
+
+    with pytest.raises(PermissionError):
+        await writer.upsert(record, make_assignment(record, {1, 2}), "new", unit_vector(1))
+
+    await index.admin.execute(f"GRANT INSERT ON tier2.quantities TO {migrations.ROLE_WRITER}")
+    assert await writer.fingerprint() == before
+    for schema, expected in zip(TIER_SCHEMAS, (1, 0, 0), strict=True):
+        assert await index.count(f"{schema}.records", record.record_id) == expected
+        assert await index.count(f"{schema}.codes", record.record_id) == expected
+        assert await index.count(f"{schema}.quantities", record.record_id) == expected
+
+
+async def test_replace_edges_cannot_race_a_record_out_of_its_tier(
+    index: IndexDatabase, writer: PostgresIndexStore
+) -> None:
+    source, target = make_record(1), make_record(2)
+    await writer.upsert(source, make_assignment(source, {1}), "s", unit_vector(0))
+    await writer.upsert(target, make_assignment(target, {1}), "t", unit_vector(1))
+
+    # Another session removes the target and has not committed yet.
+    other = await asyncpg.connect(index.dsns[migrations.ROLE_WRITER])
+    try:
+        removal = other.transaction()
+        await removal.start()
+        await other.execute("DELETE FROM tier1.records WHERE record_id = $1", target.record_id)
+        replacing = asyncio.ensure_future(
+            writer.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+        )
+        # Wait until replace_edges either finishes or waits for the other
+        # session's row lock; either way the outcome below is decided.
+        for _ in range(200):
+            if replacing.done():
+                break
+            waiting = await index.admin.fetchval(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if waiting:
+                break
+            await asyncio.sleep(0.05)
+        await removal.commit()
+        with pytest.raises(ValueError, match="edge"):
+            await replacing
+    finally:
+        await other.close()
+
+    # No edge was stored to a record that is in no tier.
+    assert await index.edge_rows("public.edges") == 0
+
+
+@pytest.mark.parametrize("component", [1e39, -1e39, 3.5e38])
+async def test_a_component_beyond_float4_is_refused_before_the_database(
+    writer: PostgresIndexStore, component: float
+) -> None:
+    record = make_record(1)
+    with pytest.raises(ValueError, match="range"):
+        await writer.upsert(record, make_assignment(record, {1}), "t", [component, 1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="range"):
+        await writer.search(1, by_vector(vector=(component, 1.0, 0.0, 0.0)))
+
+
+async def test_a_component_that_rounds_to_zero_everywhere_is_refused(
+    writer: PostgresIndexStore,
+) -> None:
+    record = make_record(1)
+    with pytest.raises(ValueError, match="zero"):
+        await writer.upsert(record, make_assignment(record, {1}), "t", [1e-50, 0.0, 0.0, 0.0])
+
+
+async def test_a_component_beyond_halfvec_is_refused_before_the_database(
+    make_index: Callable[..., Awaitable[IndexDatabase]],
+) -> None:
+    dim = migrations.MAX_VECTOR_DIM + 1
+    index = await make_index(dim=dim)
+    store = await index.open(migrations.ROLE_WRITER)
+    try:
+        assert (await store.meta()).embedding_type == "halfvec"
+        record = make_record(1)
+        largest = [65504.0] + [0.0] * (dim - 1)
+        await store.upsert(record, make_assignment(record, {1}), "t", largest)
+        with pytest.raises(ValueError, match="range"):
+            await store.upsert(
+                record, make_assignment(record, {1}), "t", [70000.0] + [0.0] * (dim - 1)
+            )
+        (hit,) = await store.search(1, by_filter())
+        assert hit.text == "t"
+    finally:
+        await store.close()
