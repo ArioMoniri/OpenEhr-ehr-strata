@@ -159,6 +159,23 @@ Keep a Changelog; the project has not made a release yet.
   not depend on Tier 2 records unless an end is in Tier 2. The conformance
   suite `tests/support/link_source_suite.py` checks this for issues 28 to 30.
   Decisions are in ADR-0020; SPEC section 7 updated (#27).
+- Retrieval contract `ehr_strata.contracts.retrieval`: `TimeWeighting`,
+  `RetrievalRequest`, `ContextItem`, `LayeredContext` and the async
+  `Retriever` Protocol of SPEC section 7, with `Scope`, `IndexVersion`
+  (including the text search configuration), `EhrAccessError`,
+  `IndexNotReadyError` and `plan_tiers`; filters, edges, provenance and
+  tiers are the other contracts' own types. An item cannot be built without
+  provenance, even through `model_copy`, carries the edges that reached it,
+  and a result names every tier as searched, withheld or not requested, with
+  no count for a withheld tier, and echoes the applied ablations. The
+  conformance suite `tests/support/retriever_suite.py`, run against a
+  tiered, a flat vector and a flat AQL fake, checks every retriever of
+  issues 35 to 37: among others that a result without the Tier 2 scope, or
+  without some EHRs, does not depend on the data it may not see, over every
+  such scope (the requested EHR alone included), `max_tier`, `k_per_tier`,
+  ablation and change of the time weighting or reference instant, on a
+  corpus of three EHRs.
+  Decisions are in ADR-0022; SPEC section 7 updated (#32).
 - Link sources for composition context, FOLDER and ITEM_TAG in
   `ehr_strata.links`: `SameCompositionSource` links entries of one
   composition that are in different sets of tiers; `SameFolderSource` links

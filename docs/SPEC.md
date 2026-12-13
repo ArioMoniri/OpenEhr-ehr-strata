@@ -396,46 +396,84 @@ class StructuredFilter(BaseModel, frozen=True):
     time_to: datetime | None = None                # exclusive
     def matches(self, record: CanonicalRecord) -> bool: ...   # reference meaning
 
+RetrievalMode = Literal["tiered", "flat_aql", "flat_vector"]   # ADR-0022
+
 class TimeWeighting(BaseModel, frozen=True):
-    recency: float = 1.0          # weight of exponential decay towards as_of
-    primacy: float = 0.0          # weight favouring the earliest events
-    half_life_days: float = 30.0
+    recency: float = 1.0          # weight of exponential decay towards as_of; >= 0
+    primacy: float = 0.0          # weight favouring the earliest events; >= 0
+    half_life_days: float = 30.0  # > 0
+
+class Scope(BaseModel, frozen=True):              # ADR-0022; set from the token, never the body
+    tiers: frozenset[Tier]        # a tier outside it is withheld
+    ehr_ids: frozenset[UUID]      # the requested EHR, and that of every item, must be in it
 
 class RetrievalRequest(BaseModel, frozen=True):
     ehr_id: UUID
-    question: str
-    mode: Literal["tiered", "flat_aql", "flat_vector"] = "tiered"
-    filters: tuple[StructuredFilter, ...] = ()
+    question: str                 # natural language, non-blank; never parsed for comparisons
+    mode: RetrievalMode = "tiered"
+    filters: tuple[StructuredFilter, ...] = ()     # every entry item matches every filter
     time: TimeWeighting = TimeWeighting()
     max_tier: Tier = 2
-    k_per_tier: int = 10
-    as_of: datetime | None = None
+    k_per_tier: int = 10          # 1 to 100; bound on the items of each tier
+    as_of: datetime | None = None # time weighting reference; None: IndexVersion.as_of
     ablations: frozenset[Literal["no_links", "no_time", "no_tier2"]] = frozenset()
+                                  # no_links and no_time only in mode "tiered"
 
-class ContextItem(BaseModel, frozen=True):
+class ContextItem(BaseModel, frozen=True):         # every field required
     record_id: str
-    tiers: frozenset[Tier]
+    tiers: frozenset[Tier]        # the record's tiers within the scope; never empty
+    band: Band | None             # ADR-0022; set if and only if 0 is in tiers
     text: str
     codes: tuple[Coded, ...]
     quantities: tuple[Quantity, ...]
     entry_time: datetime | None
-    score: float
-    reached_by: tuple[Edge, ...]  # empty for entry-tier hits
+    score: float                  # ranking signal only; comparable within one result
+    reached_by: tuple[Edge, ...]  # edges from other items of the result; empty for entry items
     rules_fired: tuple[str, ...]
     provenance: Provenance        # never optional
 
+class IndexVersion(BaseModel, frozen=True):        # ADR-0022
+    rules_version: str
+    as_of: datetime               # the instant the memberships were computed for
+    embedding_model_id: str | None                # None only for flat_aql
+    fts_config: str | None                        # text search configuration; None only for flat_aql
+    ingestion_watermark: datetime | None          # last ingested commit time; None only for flat_aql
+
 class LayeredContext(BaseModel, frozen=True):
     ehr_id: UUID
-    mode: str
+    mode: RetrievalMode
     as_of: datetime
-    tier0: tuple[ContextItem, ...]
+    tier0: tuple[ContextItem, ...]                 # each: score descending, then record_id
     tier1: tuple[ContextItem, ...]
     tier2: tuple[ContextItem, ...]
+    searched_tiers: tuple[Tier, ...]               # ADR-0022: searched; empty list = nothing found
     withheld_tiers: tuple[Tier, ...]   # tiers the caller's scope did not allow
-    index_version: IndexVersion        # rules version, model id, last ingested commit time
+    not_requested_tiers: tuple[Tier, ...]          # ADR-0022: allowed, but left out by the request
+    ablations: frozenset[Literal["no_links", "no_time", "no_tier2"]]   # ADR-0022: the request's, echoed
+    index_version: IndexVersion                    # global metadata of the index
+    def ranked(self) -> tuple[ContextItem, ...]: ...   # all items by score, then record_id
+
+def plan_tiers(req: RetrievalRequest, scope: Scope) -> TierPlan: ...   # the statuses; pure
 
 class Retriever(Protocol):
+    mode: RetrievalMode           # ADR-0022: one mode each; a request of another raises ValueError
     async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext: ...
+
+# ADR-0022: the three status tuples partition {0, 1, 2}; a tier outside the
+# scope is withheld whatever the request says; above max_tier, or Tier 2
+# under no_tier2, not requested. A withheld tier reports nothing, not even a
+# count, and without the Tier 2 scope the result is what it would be with
+# Tier 2 empty (index_version aside). An item appears once, under one of
+# its tiers; every edge in reached_by starts at another item, and every
+# reached item leads back to an entry item of the requested EHR; an edge to
+# an EHR outside the scope is never followed or shown. An EHR outside the
+# scope raises EhrAccessError (a PermissionError); an index never ingested
+# raises IndexNotReadyError (a RuntimeError). An entry item is in the past
+# band only if the request has a filter or primacy above zero (ADR-0013),
+# except in flat_aql, which does no semantic search. Flat modes follow no
+# edge. flat_aql tiers at req.as_of, else at an instant configured on the
+# retriever, never the clock. Every mode returns at most k_per_tier items
+# per tier; the evaluation cuts ranked() at the same total k for each mode.
 ```
 
 ### REST
