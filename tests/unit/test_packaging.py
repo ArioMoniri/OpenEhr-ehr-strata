@@ -29,8 +29,18 @@ EXACT_PIN = re.compile(
     re.VERBOSE,
 )
 
-REQUIRED_MARKERS = {"contract", "property", "integration", "golden", "smoke", "eval_smoke"}
-SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke"}
+REQUIRED_MARKERS = {
+    "contract",
+    "property",
+    "integration",
+    "golden",
+    "smoke",
+    "eval_smoke",
+    "model",
+}
+# Markers of tests that need something outside the repository: the running
+# stack, or (``model``) the files of an embedding model.
+SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke", "model"}
 
 
 def _dependency_specifiers(pyproject: dict[str, Any]) -> dict[str, list[str]]:
@@ -166,6 +176,12 @@ def test_make_setup_installs_from_the_lock_file(repo_root: Path) -> None:
     assert "uv sync --frozen" in _make_dry_run(repo_root, "setup")
 
 
+def test_make_setup_installs_every_extra(repo_root: Path) -> None:
+    # The licence check counts every extra as runtime and fails on one that is
+    # not installed, and the type checker must see the optional libraries.
+    assert "uv sync --frozen --all-extras" in _make_dry_run(repo_root, "setup")
+
+
 def test_make_lint_runs_ruff_and_the_skip_check(repo_root: Path) -> None:
     commands = _make_dry_run(repo_root, "lint")
     assert "ruff check" in commands
@@ -182,6 +198,12 @@ def test_make_test_excludes_service_markers(repo_root: Path) -> None:
     assert "pytest" in commands
     for marker in SERVICE_MARKERS:
         assert f"not {marker}" in commands
+
+
+def test_make_test_model_runs_only_the_model_tests(repo_root: Path) -> None:
+    commands = _make_dry_run(repo_root, "test-model")
+    assert "pytest" in commands
+    assert '-m "model"' in commands or "-m model" in commands
 
 
 def test_make_format_exists(repo_root: Path) -> None:
