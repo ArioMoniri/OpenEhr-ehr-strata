@@ -37,8 +37,11 @@ REQUIRED_MARKERS = {
     "smoke",
     "eval_smoke",
     "source_data",
+    "model",
 }
-SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke"}
+# Markers of tests that need something outside the repository: the running
+# stack, or (``model``) the files of an embedding model.
+SERVICE_MARKERS = {"integration", "golden", "smoke", "eval_smoke", "model"}
 # Needs downloaded source files rather than a service; has its own make target.
 SOURCE_DATA_MARKER = "source_data"
 
@@ -183,6 +186,21 @@ def test_make_setup_installs_from_the_lock_file(repo_root: Path) -> None:
     assert "uv sync --frozen" in _make_dry_run(repo_root, "setup")
 
 
+def test_make_setup_installs_no_extras(repo_root: Path) -> None:
+    # The core install stays light; the targets that need an extra ask for it.
+    assert "--all-extras" not in _make_dry_run(repo_root, "setup")
+    assert "--extra" not in _make_dry_run(repo_root, "setup")
+
+
+def test_make_licences_checks_an_environment_with_every_extra(repo_root: Path) -> None:
+    # The licence check counts every declared extra as runtime and reports one
+    # that is not installed, so this target, and only this one besides
+    # test-model, runs with the extras. With no extra declared it changes
+    # nothing.
+    commands = _make_dry_run(repo_root, "licences")
+    assert "uv run --frozen --all-extras python scripts/check_licences.py" in commands
+
+
 def test_make_lint_runs_ruff_and_the_skip_check(repo_root: Path) -> None:
     commands = _make_dry_run(repo_root, "lint")
     assert "ruff check" in commands
@@ -199,6 +217,12 @@ def test_make_test_excludes_service_markers(repo_root: Path) -> None:
     assert "pytest" in commands
     for marker in SERVICE_MARKERS:
         assert f"not {marker}" in commands
+
+
+def test_make_test_model_runs_only_the_model_tests(repo_root: Path) -> None:
+    commands = _make_dry_run(repo_root, "test-model")
+    assert "pytest" in commands
+    assert '-m "model"' in commands or "-m model" in commands
 
 
 def test_make_test_excludes_the_source_data_marker(repo_root: Path) -> None:

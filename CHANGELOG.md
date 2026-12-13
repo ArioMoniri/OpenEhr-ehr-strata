@@ -116,3 +116,17 @@ Keep a Changelog; the project has not made a release yet.
   passes the conformance suite in `tests/support`, run as real login roles
   in `strata_writer`, `strata_reader` and `strata_reader_t2`. ADR-0017 is
   amended (#22).
+- `ehr_strata.embed`: the record serialiser (`serialise`), the deterministic
+  `HashingEmbedder` (`hashing-v1-256`) and `get_embedder`; the `Embedder`
+  Protocol in `ehr_strata.contracts` with one contract suite for every
+  backend. The serialised text leaves out `contained_archetypes`, like the
+  other structural identifiers: the rules read them exactly, and as text they
+  would only add tokens shared by every entry of the same shape (ADR-0006,
+  "Serialised text"). New `model` test marker and `make test-model`; `make
+  licences` checks an environment with every declared extra. The
+  `Model2VecEmbedder` for `minishlab/potion-base-8M` at a pinned commit is in
+  the code but inactive: its libraries are not declared, because `tqdm` is
+  `MPL-2.0 AND MIT` and `numpy` names `0BSD`, `Zlib` and `CC0-1.0`, which
+  ADR-0010 does not allow as it stands. Without them the registry refuses the
+  backend and the model tests skip. What enabling it needs is under "Pending
+  decision" in ADR-0006 (refs #21).
