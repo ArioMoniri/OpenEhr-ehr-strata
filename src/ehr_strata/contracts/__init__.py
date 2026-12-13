@@ -6,6 +6,7 @@ only with an ADR.
 
 from __future__ import annotations
 
+from ehr_strata.contracts.embedding import Embedder
 from ehr_strata.contracts.index import (
     Edge,
     EdgeHit,
@@ -38,6 +39,7 @@ __all__ = [
     "Edge",
     "EdgeHit",
     "EdgeType",
+    "Embedder",
     "Hit",
     "IndexDimensionError",
     "IndexStore",
