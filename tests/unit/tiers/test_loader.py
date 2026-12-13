@@ -168,3 +168,161 @@ def test_a_file_that_is_not_utf_8_raises_the_typed_error(tmp_path: Path) -> None
 def test_a_missing_rule_file_is_a_file_error_not_a_rule_error(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_rules(tmp_path / "nowhere.yaml")
+
+
+# --- Duplicate keys and recursive aliases -----------------------------------
+#
+# Plain YAML loading keeps the last of two equal keys without a word, so a
+# rule written with two "when" keys would load with the second one.
+
+DUPLICATES = {
+    "two-when": """\
+version: "d"
+rules:
+  - id: A
+    description: Two conditions.
+    assign: [1]
+    when: {composition_category: event}
+    when: {composition_category: persistent}
+""",
+    "two-assign": """\
+version: "d"
+rules:
+  - id: A
+    description: Two tier lists.
+    assign: [1]
+    assign: [2]
+    when: {composition_category: event}
+""",
+    "two-rules": """\
+version: "d"
+rules:
+  - {id: A, description: First list., assign: [1], when: {rm_type: ACTION}}
+rules:
+  - {id: B, description: Second list., assign: [2], when: {rm_type: ACTION}}
+""",
+    "two-settings-values": """\
+version: "d"
+settings:
+  recent_days: 30
+  recent_days: 3
+rules:
+  - {id: A, description: One rule., assign: [1], when: {rm_type: ACTION}}
+""",
+    "two-archetypes-in-one-condition": f"""\
+version: "d"
+rules:
+  - id: A
+    description: A condition has one key.
+    assign: [1]
+    when:
+      archetype: {PROBLEM}
+      archetype: {BLOOD_PRESSURE}
+""",
+    "flow-mapping": """\
+version: "d"
+rules:
+  - {id: A, id: B, description: Two ids., assign: [1], when: {rm_type: ACTION}}
+""",
+}
+
+
+@pytest.mark.parametrize("name", sorted(DUPLICATES))
+def test_a_duplicate_key_raises_the_typed_error(tmp_path: Path, name: str) -> None:
+    with pytest.raises(RuleDocumentError, match="duplicate key") as caught:
+        load_rules(write(tmp_path, DUPLICATES[name]))
+    # The message says where: file, and the line of the second key.
+    assert "rules.yaml" in str(caught.value)
+    assert "line" in str(caught.value)
+
+
+def test_the_duplicate_key_message_names_the_key_and_its_line(tmp_path: Path) -> None:
+    with pytest.raises(RuleDocumentError) as caught:
+        load_rules(write(tmp_path, DUPLICATES["two-when"]))
+    assert "duplicate key 'when'" in str(caught.value)
+    assert "line 7" in str(caught.value)
+
+
+def test_equal_keys_in_different_mappings_are_not_duplicates(tmp_path: Path) -> None:
+    text = f"""\
+version: "d"
+rules:
+  - id: A
+    description: Same keys as the next rule, and twice the same leaf.
+    assign: [1]
+    when:
+      any:
+        - archetype: {PROBLEM}
+        - archetype: {BLOOD_PRESSURE}
+  - id: B
+    description: Another rule.
+    assign: [2]
+    when: {{rm_type: ACTION}}
+"""
+    assert [rule.id for rule in load_rules(write(tmp_path, text)).rules] == ["A", "B"]
+
+
+def test_a_merge_key_may_be_overridden_by_an_explicit_key(tmp_path: Path) -> None:
+    # "<<" merges another mapping in; a key written out next to it replaces
+    # the merged one. That is YAML's merge, not a duplicate.
+    text = """\
+version: "m"
+rules:
+  - &base
+    id: A
+    description: The base rule.
+    assign: [1]
+    when: {composition_category: event}
+  - <<: *base
+    id: B
+    assign: [2]
+"""
+    rules = load_rules(write(tmp_path, text))
+    assert [(rule.id, rule.tiers) for rule in rules.rules] == [
+        ("A", frozenset({1})),
+        ("B", frozenset({2})),
+    ]
+    assert rules.rules[1].description == "The base rule."
+
+
+def test_a_key_that_cannot_be_a_key_is_still_the_typed_error(tmp_path: Path) -> None:
+    text = 'version: "k"\nrules:\n  - ? [a, list]\n    : 1\n'
+    with pytest.raises(RuleDocumentError, match="YAML"):
+        load_rules(write(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            'version: "r"\nrules:\n  - id: A\n    description: Refers to itself.\n'
+            "    assign: [1]\n    when: &w {all: [*w]}\n",
+            id="condition",
+        ),
+        pytest.param('version: "r"\nrules: &r\n  - *r\n', id="list"),
+        pytest.param('&doc\nversion: "r"\nrules: [*doc]\n', id="document"),
+    ],
+)
+def test_a_recursive_alias_raises_the_typed_error(tmp_path: Path, text: str) -> None:
+    with pytest.raises(RuleDocumentError, match="refers to itself"):
+        load_rules(write(tmp_path, text))
+
+
+def test_an_alias_used_twice_is_not_recursive(tmp_path: Path) -> None:
+    text = f"""\
+version: "s"
+rules:
+  - id: A
+    description: The same condition twice in one rule and again in the next.
+    assign: [1]
+    when:
+      all:
+        - &p {{archetype: {PROBLEM}}}
+        - any: [*p, *p]
+  - id: B
+    description: Uses it again.
+    assign: [2]
+    when: *p
+"""
+    rules = load_rules(write(tmp_path, text))
+    assert assign(make_record(archetype=PROBLEM), rules, AS_OF).rules_fired == ("A", "B")
