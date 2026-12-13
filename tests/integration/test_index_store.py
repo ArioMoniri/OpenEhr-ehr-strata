@@ -51,7 +51,15 @@ from support.index_examples import (
     unit_vector,
     versioned_object_id,
 )
-from support.index_store_suite import IndexStoreSuite, StorePair, by_filter, by_vector, edge
+from support.index_store_suite import (
+    BAD_TIERS,
+    IndexStoreSuite,
+    StorePair,
+    assert_refused_tier,
+    by_filter,
+    by_vector,
+    edge,
+)
 from support.memory_index_store import MemoryIndexStore
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
@@ -1022,3 +1030,83 @@ async def test_a_component_beyond_halfvec_is_refused_before_the_database(
         assert hit.text == "t"
     finally:
         await store.close()
+
+
+# --- Issue 94: tiers outside the set and strings the index cannot hold, per role ------------
+
+
+@pytest.mark.parametrize("bad", BAD_TIERS, ids=repr)
+async def test_every_role_refuses_a_tier_outside_the_set_before_the_database(
+    writer: PostgresIndexStore,
+    reader: PostgresIndexStore,
+    reader_t2: PostgresIndexStore,
+    with_tier2: dict[str, str],
+    bad: object,
+) -> None:
+    # Measured before the fix: strata_reader got PermissionError for -1 (the
+    # database refused tier2), strata_reader_t2 and strata_writer a pydantic
+    # ValidationError, because -1 selected tier2 and Hit refuses tier=-1, or
+    # an empty list when no row matched; -2 and -3 read tier0 and tier1, and 3
+    # was an IndexError. Now every role gets the same ValueError.
+    for store in (writer, reader, reader_t2):
+        for q in (by_vector(0), by_filter(), TierQuery(ehr_id=EHR_A, text="chronic", k=10)):
+            outcome: object
+            try:
+                outcome = await store.search(bad, q)  # type: ignore[arg-type]
+            except Exception as exc:
+                outcome = exc
+            assert_refused_tier(outcome)
+            with pytest.raises(ValueError, match="tier"):
+                store.search_sql(bad, q)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="tier"):
+            await store.neighbours([with_tier2["chronic"]], bad, None)  # type: ignore[arg-type]
+        if bad is not None:
+            with pytest.raises(ValueError, match="tier"):
+                [s async for s in store.iter_records(tier=bad)]  # type: ignore[arg-type]
+
+
+async def test_a_tier2_capable_role_gives_no_existence_oracle_through_a_bad_tier(
+    writer: PostgresIndexStore, reader_t2: PostgresIndexStore
+) -> None:
+    # Before the fix, tier=-1 answered [] with no Tier 2 row and a
+    # ValidationError with one: whether a Tier 2 record exists was readable
+    # from the kind of failure. Now the answer is the same either way.
+    def outcome_of(exc: BaseException) -> tuple[type[BaseException], str]:
+        return type(exc), str(exc)
+
+    seen: list[tuple[type[BaseException], str]] = []
+    for filled in (False, True):
+        if filled:
+            record = make_record(1)
+            await writer.upsert(record, make_assignment(record, {2}), "h", unit_vector(0))
+        for store in (writer, reader_t2):
+            with pytest.raises(ValueError) as refused:
+                await store.search(-1, by_filter())  # type: ignore[arg-type]
+            seen.append(outcome_of(refused.value))
+    assert len(set(seen)) == 1
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"], ids=repr)
+async def test_every_role_refuses_an_unstorable_string_before_the_database(
+    writer: PostgresIndexStore,
+    reader: PostgresIndexStore,
+    reader_t2: PostgresIndexStore,
+    with_tier2: dict[str, str],
+    bad: str,
+) -> None:
+    # Before the fix NUL reached the driver (CharacterNotInRepertoireError)
+    # and a lone surrogate failed to encode in asyncpg (DataError).
+    unstorable = StructuredFilter(
+        quantity=QuantityPredicate(name="Result", operator=">", magnitude=1.0, units=bad)
+    )
+    for store, tiers in ((writer, (0, 1, 2)), (reader_t2, (0, 1, 2)), (reader, (0, 1))):
+        for tier in tiers:
+            with pytest.raises(ValueError, match="units") as refused:
+                await store.search(tier, by_filter(unstorable))  # type: ignore[arg-type]
+            assert not isinstance(refused.value, asyncpg.PostgresError)
+            with pytest.raises(ValueError, match="units"):
+                store.search_sql(tier, by_filter(unstorable))  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="record_ids"):
+                await store.neighbours([with_tier2["chronic"], bad], tier, None)  # type: ignore[arg-type]
+    with pytest.raises(TierAccessError):
+        await reader.search(2, by_filter(unstorable))

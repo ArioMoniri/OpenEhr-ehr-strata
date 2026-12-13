@@ -1,0 +1,126 @@
+"""Refusals of the asyncpg index store that need no database (issue 94, ADR-0017).
+
+Criterion 1: every method that takes a tier refuses a value outside {0, 1, 2}
+with ``ValueError`` before any SQL is built or any connection is used.
+Criterion 2: Tier 2 without the scope is ``TierAccessError`` on every route.
+Criterion 3: NUL and lone surrogates in a compared string, and in the record
+IDs and edge types ``neighbours`` sends, are refused with ``ValueError``
+before the database is reached.
+
+The store here has a pool that fails the test when it is used, so a refusal
+that comes from the database, or a statement that is run at all, shows up as
+an ``AssertionError``. The same behaviour is checked on the real database, for
+each role, in ``tests/integration/test_index_store.py``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, NoReturn
+
+import pytest
+
+from ehr_strata.contracts import QuantityPredicate, StructuredFilter, TierAccessError, TierQuery
+from ehr_strata.index.migrations import IndexMeta
+from ehr_strata.index.store import TIERS, PostgresIndexStore
+from support.index_examples import EHR_A
+from support.index_store_suite import BAD_TIERS, UNSTORABLE, assert_refused_tier
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+class _UntouchablePool:
+    """A pool that must never be used."""
+
+    def acquire(self) -> NoReturn:
+        raise AssertionError("the store used a connection")
+
+    def __getattr__(self, name: str) -> NoReturn:
+        raise AssertionError(f"the store used the pool: {name}")
+
+
+def store(tier2_scope: bool = True) -> PostgresIndexStore:
+    meta = IndexMeta(
+        embedding_model_id="test/hashing-4",
+        embedding_dim=4,
+        embedding_type="vector",
+        fts_config="simple",
+        rules_version=None,
+        as_of=None,
+        ingestion_watermark=None,
+    )
+    return PostgresIndexStore(_UntouchablePool(), meta, tier2_scope, owns_pool=False)
+
+
+QUERIES = (
+    TierQuery(ehr_id=EHR_A, vector=(1.0, 0.0, 0.0, 0.0), k=3),
+    TierQuery(ehr_id=EHR_A, text="word", k=3),
+    TierQuery(ehr_id=EHR_A, k=3),
+)
+
+
+async def _outcome(call: Any) -> object:
+    try:
+        return await call
+    except Exception as exc:
+        return exc
+
+
+def test_the_tier_set_is_fixed() -> None:
+    assert TIERS == (0, 1, 2)
+
+
+@pytest.mark.parametrize("scope", [True, False])
+@pytest.mark.parametrize("bad", BAD_TIERS, ids=repr)
+async def test_a_tier_outside_the_set_is_refused_before_anything_is_built(
+    bad: object, scope: bool
+) -> None:
+    s = store(scope)
+    for q in QUERIES:
+        with pytest.raises(ValueError, match="tier"):
+            s.search_sql(bad, q)  # type: ignore[arg-type]
+        assert_refused_tier(await _outcome(s.search(bad, q)))  # type: ignore[arg-type]
+    for types in (None, (), ("shared_code",)):
+        assert_refused_tier(await _outcome(s.neighbours(["r"], bad, types)))  # type: ignore[arg-type]
+    if bad is not None:  # None is "every tier" there
+        outcome = await _outcome(_drain(s, bad))
+        assert_refused_tier(outcome)
+
+
+async def _drain(s: PostgresIndexStore, tier: object) -> list[object]:
+    return [r async for r in s.iter_records(tier=tier)]  # type: ignore[arg-type]
+
+
+async def test_tier2_without_the_scope_is_refused_on_every_route() -> None:
+    s = store(tier2_scope=False)
+    for q in QUERIES:
+        with pytest.raises(TierAccessError):
+            await s.search(2, q)
+    for types in (None, (), ("shared_code",)):
+        with pytest.raises(TierAccessError):
+            await s.neighbours(["r"], 2, types)
+    with pytest.raises(TierAccessError):
+        await _drain(s, 2)
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+async def test_an_unstorable_string_is_refused_before_the_database(bad: str) -> None:
+    f = StructuredFilter(
+        quantity=QuantityPredicate(name="Result", operator=">", magnitude=1.0, units="u" + bad)
+    )
+    for scope in (True, False):
+        s = store(scope)
+        for tier in (0, 1, 2) if scope else (0, 1):
+            q = TierQuery(ehr_id=EHR_A, filters=(f,), k=3)
+            with pytest.raises(ValueError, match="units"):
+                s.search_sql(tier, q)  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="units"):
+                await s.search(tier, q)  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="record_ids"):
+                await s.neighbours(["r", "r" + bad], tier, None)  # type: ignore[arg-type]
+            with pytest.raises(ValueError, match="edge_types"):
+                await s.neighbours(["r"], tier, ["x" + bad])  # type: ignore[arg-type,list-item]
