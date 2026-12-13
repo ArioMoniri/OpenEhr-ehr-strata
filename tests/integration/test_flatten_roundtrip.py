@@ -1,9 +1,21 @@
-"""Round trip of the flattener against a real EHRbase (issue 16).
+"""Round trip of the flattener against a real EHRbase (issues 16 and 95).
 
-Criterion 3: an AQL query with the composition UID and a record's
-``entry_path`` returns the same entry. Criterion 5: ``record_id`` is stable
-from version 1 to version 2 of a composition. Both are checked on what
-EHRbase 2.40.0 stores and returns, never on a mock.
+Criterion 3 of issue 16, as amended by issue 95: a record's ``entry_path``
+leads back to the same entry. The one supported way is
+``resolve_entry`` on the composition fetched by its UID (``fetch_entry``):
+``#<n>`` counts in canonical JSON document order. AQL is held only to what
+it guarantees: the AQL part of the path selects exactly the entries that
+share it, in no promised order. EHRbase 2.40.0 returns those rows in
+PostgreSQL heap order, which differs from document order for a composition
+whose rows landed in space freed by earlier deletes or updates (ADR-0021).
+That case is not reproduced here: where a row lands depends on the free
+space map, which only VACUUM (autovacuum, server-wide, on its own schedule)
+fills, and neither the openEHR REST API nor AQL can trigger it or show where
+a row lies; the tests read EHRbase through the API only. What is
+deterministic is pinned instead: ORDER BY on an entry path is not document
+order either. Criterion 5: ``record_id`` is stable from version 1 to version 2
+of a composition. All of it is checked on what EHRbase 2.40.0 stores and
+returns, never on a mock.
 
 The project's own templates do not exist yet, so this uses EHRbase's test
 template ``minimal_observation.en.v1`` (``third_party/ehrbase/test-templates``),
@@ -18,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -27,7 +40,7 @@ from typing import Any
 
 import pytest
 
-from ehr_strata.canonical import flatten, split_entry_path
+from ehr_strata.canonical import fetch_entry, flatten, resolve_entry, split_entry_path
 from ehr_strata.openehr import ConflictError, Ehr, OpenEhrClient
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
@@ -97,7 +110,11 @@ async def _select(client: OpenEhrClient, uid: str, path: str) -> list[Any]:
     return [row[0] for row in result.rows]
 
 
-async def test_every_entry_path_resolves_by_aql_to_the_same_entry(
+def _canonical(node: Any) -> str:
+    return json.dumps(node, sort_keys=True)
+
+
+async def test_every_entry_path_resolves_to_the_same_entry(
     client: OpenEhrClient, ehr: Ehr, template_id: str
 ) -> None:
     # Five observations share node id and name and are interleaved with two
@@ -131,29 +148,81 @@ async def test_every_entry_path_resolves_by_aql_to_the_same_entry(
         f"{minimal}#5",
         f"/content[{OBSERVATION},'SYNTHETIC quantity']",
     ]
-    sharing = {minimal: 5, other: 2}
+    # SELECT c returns the composition as GET does, in document order.
+    whole = await _select(client, created.uid, "")
+    assert whole == [stored]
     for record, entry in zip(result.records, stored["content"], strict=True):
         assert record.provenance.composition_uid == created.uid
         assert record.provenance.template_id == TEMPLATE_ID
         assert record.provenance.ehr_id == ehr.ehr_id
-        aql_path, ordinal = split_entry_path(record.provenance.entry_path)
+        # The one supported way back: the composition by UID, resolved in
+        # canonical JSON document order (ADR-0021).
+        assert resolve_entry(stored, record.provenance.entry_path) is entry
+        assert await fetch_entry(client, record.provenance) == entry
+        # What AQL guarantees: the AQL part of the path selects exactly the
+        # entries that share it, the entry among them, in no promised order
+        # (EHRbase 2.40.0 returns them in heap order, ADR-0021).
+        aql_path, _ = split_entry_path(record.provenance.entry_path)
+        sharing = [
+            e
+            for e, r in zip(stored["content"], result.records, strict=True)
+            if split_entry_path(r.provenance.entry_path)[0] == aql_path
+        ]
         rows = await _select(client, created.uid, aql_path)
         assert None not in rows
-        # EHRbase 2.40.0 returns the matches of one path in document order
-        # without ORDER BY: an observed property, to re-check on upgrade
-        # (ADR-0021).
-        assert len(rows) == sharing.get(aql_path, 1)
-        assert rows[(ordinal or 1) - 1] == entry
-        # And a value inside the entry, by the entry path and the value path.
+        assert sorted(map(_canonical, rows)) == sorted(map(_canonical, sharing))
+        # And a value inside the entry, by the AQL path and the value path:
+        # the same set of values.
         values = await _select(client, created.uid, aql_path + TEXT_PATH)
-        assert values[(ordinal or 1) - 1] == entry["data"]["events"][0]["data"]["items"][0][
-            "value"
-        ].get("value")
+        expected = [
+            e["data"]["events"][0]["data"]["items"][0]["value"].get("value") for e in sharing
+        ]
+        assert sorted(map(_canonical, values)) == sorted(map(_canonical, expected))
 
     # The flattener trusted _type: the wrong-type element is a Quantity.
     (quantity,) = result.records[8].quantities
     assert (quantity.magnitude, quantity.units) == (1.5, "mm")
     assert quantity.path == "/data[at0001]/events[at0002]/data[at0003]/items[at0004]/value"
+
+
+async def test_aql_order_by_an_entry_path_is_not_document_order(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    """ORDER BY cannot stand in for document order (issue 95).
+
+    EHRbase 2.40.0 sorts an ORDER BY on an object path by its internal node
+    index as a string, ``c0.``, ``c1.``, ``c10.``, ``c11.``, ``c2.``, ...; so
+    with more than ten entries in ``content`` the order is not the
+    document's. The markers sort in reverse of the positions, so a sort by
+    content would give yet another order. Deterministic: it depends on the
+    positions, not on where the rows lie in the heap.
+    """
+    markers = [f"SYNTHETIC-{chr(ord('z') - j)}-{uuid.uuid4().hex[:8]}" for j in range(12)]
+    composition = await _composition(client, [("Minimal", _text(m)) for m in markers])
+    created = await client.create_composition(ehr.ehr_id, composition)
+    path = f"/content[{OBSERVATION},'Minimal']"
+    rows = (
+        await client.query(
+            f"SELECT c{path} AS entry FROM EHR e CONTAINS COMPOSITION c "
+            f"WHERE c/uid/value = $uid ORDER BY c{path}",
+            {"uid": created.uid},
+        )
+    ).rows
+    positions = [
+        markers.index(row[0]["data"]["events"][0]["data"]["items"][0]["value"]["value"])
+        for row in rows
+    ]
+    assert positions == [0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9]
+    # The resolver reads the stored composition in document order.
+    stored, result = await _flatten_version(client, ehr, created.uid)
+    assert len(result.records) == 12
+    for record in result.records:
+        _, ordinal = split_entry_path(record.provenance.entry_path)
+        assert ordinal is not None
+        node = resolve_entry(stored, record.provenance.entry_path)
+        assert (
+            node["data"]["events"][0]["data"]["items"][0]["value"]["value"] == markers[ordinal - 1]
+        )
 
 
 async def test_record_id_is_stable_from_version_1_to_version_2(

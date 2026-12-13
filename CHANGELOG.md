@@ -258,6 +258,24 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- Ingestion worker and change detection in `ehr_strata.ingest`:
+  `read_changes` runs the ADR-0008 query over `VERSION` from `watermark -
+  overlap` with keyset paging, `read_live_versions` lists live compositions
+  for deletions, and `run_cycle` fetches, flattens, assigns, embeds and
+  upserts changed compositions, removes deleted ones and records of entries
+  that are gone, writes only what differs, and advances the watermark last.
+  Only records whose text changed are embedded. A composition that fails at
+  any step is withdrawn from every tier (fail closed), unless its stored
+  records are known to be complete at the live version with current tiers,
+  logged with its UID and a reason code, and retried every cycle until it is
+  processed completely; one the flattener reads only in part is stored as far
+  as it can be read. Before any write behind the watermark, the watermark is
+  first moved back in `meta`, so a crash never leaves a composition withdrawn
+  and outside the next window. Within a composition, writes that narrow a
+  record's tiers come first (or the composition is withdrawn first when there
+  are several), so a crash never leaves an old copy in a tier the new version
+  excludes. The ADR-0008 amendment records the design and what only a rebuild
+  brings back (#23).
 - `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target, absolute
   or relative and with its path percent-decoded once, resolves to a given
   entry of the same EHR) and `SharedCodeSource` (`shared_code`
@@ -298,6 +316,16 @@ Keep a Changelog; the project has not made a release yet.
   in compared strings, record IDs and edge types with `ValueError`; the
   conformance suite checks both stores. Recorded in an amendment to ADR-0017
   (#94).
+- `resolve_entry`, `fetch_entry`, `parse_entry_path` and `entry_nodes` in
+  `ehr_strata.canonical`: the one supported way to read an entry back by its
+  entry path, with `#<n>` counted in canonical JSON document order and named
+  errors for malformed, ambiguous and unmatched paths. EHRbase 2.40.0 returns
+  AQL rows of repeated siblings in heap order, so the round-trip test no
+  longer picks the n-th AQL row; it checks the row set and resolves the
+  entry, and pins that `ORDER BY` on an entry path is not document order.
+  The resolver does no tier filtering and also returns entries without a
+  record; callers check tier and scope first. Ordinals have at most 18 digits.
+  Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).
 - Flat vector mode, `ehr_strata.retrieval.flat_vector.FlatVectorRetriever`: one
   nearest-neighbour search per searched tier, Tier 2 only through a store with
   the Tier 2 scope, the lists merged by distance (score = negative cosine

@@ -99,7 +99,7 @@ relies on it:
 
 | AQL path predicate | Answer |
 |---|---|
-| `content[<archetype ID>]` | every matching entry, one row each, in document order |
+| `content[<archetype ID>]` | every matching entry, one row each, in no guaranteed order (heap order, see the amendment) |
 | `content[<archetype ID>,'name']` and `content[<archetype ID> and name/value='name']` | the entries with that name |
 | `'it\'s'`, `'a\\b'`, `"it's"` | read as the names `it's`, `a\b`, `it's` |
 | `'a\b'` (single backslash) | read as an escape; no match, one row with `null` |
@@ -107,16 +107,15 @@ relies on it:
 | `content[<archetype ID> and uid/value='...']` | 400 "Not implemented: Path predicate" |
 
 That the rows for one path come back in document order without `ORDER BY`
-is observed on EHRbase 2.40.0, not specified: the round-trip test checks it
-with five interleaved siblings of one name and two of another, and it must be
-re-checked on every EHRbase upgrade, since the ordinals rely on it.
+was observed on a fresh server only, and does not hold: see the amendment of
+issue 95. The ordinals do not rely on AQL row order.
 
 So there is no AQL predicate that separates two siblings with the same node id
 and the same name, which real templates produce (two blood pressure readings
 in one composition are both called "Blood pressure"). The ordinal is the
 smallest addition that keeps every path in a composition unique, which
-`record_id` needs. A query by the AQL path returns all the candidates, and the
-round-trip test checks that the n-th row is the entry.
+`record_id` needs. A query by the AQL path returns all the candidates; which
+of them is the n-th is read from canonical JSON only (amendment of issue 95).
 
 **Known limitations.**
 - An ordinal is a position. If a new version reorders entries with the same
@@ -325,7 +324,8 @@ server has no slot (a cluster there is refused, 422 "not in template").
   above, the example composition of `minimal_observation.en.v1`
   (HISTORY without `_type`, times without offset), the refusal of a cluster
   outside the template, and that an AQL query by entry path returns the
-  entry equal to the one in the fetched composition.
+  entry equal to the one in the fetched composition (narrowed by the
+  amendment of issue 95: for a path without `#<n>`).
 - openEHR CKM mirror, commit `1801d13` (2026-12-10): every archetype ID,
   node id and at-code in `extraction.yaml` and in the unit fixtures
   (`CLUSTER.problem_qualifier.v2`, `EVALUATION.problem_diagnosis.v1`,
@@ -356,6 +356,142 @@ server has no slot (a cluster there is refused, 422 "not in template").
   are tested on hand-built fixtures only; on the server only OBSERVATIONs in
   `content` are.
 - A new archetype-specific reading is a line in `extraction.yaml`, not code.
+
+
+## Amendment of 2026-12-13: `#<n>` is a position in canonical JSON, not an AQL row (#95)
+
+### Problem
+The decision above read the ordinal as "the n-th row" of an AQL query by the
+AQL part of the path, on the observation that EHRbase 2.40.0 returned those
+rows in document order. That observation was made on a server where nothing
+had been deleted or updated. It does not hold in general.
+
+EHRbase 2.40.0 stores each node of a composition as a row of `ehr.comp_data`
+(`vo_id`, `num` in document order, `parent_num`, `entity_concept`,
+`entity_name`, `entity_idx`, `data`, ...). The SQL it generates for
+`SELECT c/content[<archetype ID>,'<name>'] ... WHERE c/uid/value = $uid` has
+no `ORDER BY`; the plan reads the index `comp_data_path_idx (vo_id,
+parent_num, entity_concept)`, on which repeated siblings tie, so their rows
+come back in heap (`ctid`) order. A composition whose rows were partly
+written into space freed by earlier deletes or updates (once VACUUM has
+recorded it in the free space map) comes back out of document order.
+Canonical JSON from `GET` (and `SELECT c`) is rebuilt in `num` order and is
+in document order.
+
+### Decision
+1. **`#<n>` is defined and resolved only against canonical JSON document
+   order**: the n-th entry, in the order of the composition's canonical JSON,
+   among the entries that share the AQL part of the path. Never the n-th AQL
+   row. The path format and the record contract do not change; the flattener
+   already counted in canonical JSON.
+2. **One supported way to read an entry back**:
+   `ehr_strata.canonical.resolve_entry(composition, entry_path)` on the
+   composition in canonical JSON, or `fetch_entry(client, provenance)`, which
+   fetches the version `composition_uid` names through the REST API and
+   resolves in it. The resolver enumerates entries with the flattener's own
+   enumeration (`_enumerate` in `flatten.py`, which `flatten` uses too), so
+   a path it accepts is one the flattener assigns, to a record or to an
+   entry it reports as `entry_skipped`, and the two cannot drift. It fails
+   closed, with named errors (`EntryPathError` and its subclasses, all
+   `ValueError`):
+   - `MalformedEntryPathError`: not in the form the flattener writes
+     (`/content[...]` then `/items[...]` steps, safe node ids, names in single
+     quotes with `\\` and `\'` as the only escapes, `#` and a positive integer
+     of at most 18 digits without leading zeros, so that it fits in 64 bits
+     and never meets Python's limit on integer strings; nothing trimmed);
+   - `AmbiguousEntryPathError`: a path without `#<n>` that several entries
+     share;
+   - `EntryNotFoundError`: no entry has the path, the ordinal is beyond the
+     entries that share it, or the path carries an ordinal where one entry
+     alone has it; also a path in another form than the flattener's that AQL
+     would match (a name predicate where none is needed);
+   - `NotACompositionError`: the document is not a COMPOSITION.
+
+   It never returns "the nearest" entry. Error texts are fixed phrases; the
+   path is an attribute.
+
+   **No tier filtering.** The resolver returns the raw entry from the CDR.
+   It does not look at tiers and also returns entries the flattener made no
+   record of, including those refused so that Tier 2 fails closed (a subject
+   or an entry archetype that cannot be read). This is a decision, pinned by
+   a unit test: the resolver reads CDR content, and the tier decision belongs
+   to the record. Only components allowed to read that EHR's CDR content may
+   call it; a retrieval surface must check the record's tier and the caller's
+   scope before reading an entry back. A mode that returns only entries with
+   a record is not part of this amendment.
+3. **What AQL is held to.** The claim that a record's path "reads back
+   through AQL" is narrowed:
+   - a path **without `#<n>`** selects exactly one row, the entry;
+   - for a path **with `#<n>`**, the AQL part selects exactly the set of
+     entries that share it, the entry among them, **in no guaranteed order**.
+     Which row is the entry cannot be told from AQL; resolve it in canonical
+     JSON. The round-trip test checks the set as a multiset and the entry by
+     the resolver.
+
+   No AQL feature of EHRbase 2.40.0 gives document order for repeated
+   siblings (checked on the Compose stack, 2026-12-13):
+   - the grammar has no position predicate (`content[1]` and
+     `content[X][1]` are 400, decision above);
+   - no RM attribute holds a sibling's position; ordering by name, event
+     time or `o/uid/value` keeps the heap order of the ties;
+   - `ORDER BY o` on a `CONTAINS` variable is 400 ("identified path for type
+     OBSERVATION is missing");
+   - `ORDER BY c/content[<archetype ID>,'<name>']` is accepted and sorts by
+     the aggregated internal rows of each entry, first by their `entity_idx`
+     string (`c0.`, `c1.`, ...) in byte order. That is document order for up
+     to ten entries in `content` and not beyond: with twelve it gives
+     positions 1, 2, 11, 12, 3, ..., 10 (pinned by
+     `test_aql_order_by_an_entry_path_is_not_document_order`). The order of
+     the rows inside the aggregate is itself unspecified, and the behaviour
+     is not openEHR AQL but an artefact of EHRbase's SQL; it is not used;
+   - `LIMIT 1 OFFSET <n-1>` takes the n-th row of the heap order.
+
+   `SELECT c` (the whole composition) does come back in document order,
+   equal to `GET`; resolving in it is the same as resolving in `GET`'s answer.
+4. **Out-of-order case in the integration suite: documented, not
+   reproduced.** Where a row lands depends on the free space map, which only
+   VACUUM fills (autovacuum, server-wide, on its own schedule); neither the
+   REST API nor AQL can trigger it or show where a row lies, and the tests
+   read EHRbase through the API only. A test that waited for it would be
+   flaky in the other direction. The deterministic `ORDER BY` case is pinned
+   instead, and the round-trip test no longer depends on row order.
+
+### Evidence
+- The review of #23 (recorded in issue 95): after creating and deleting
+  mixed-size compositions and a VACUUM, 1 of 100 and 1 of 300 fresh 8-entry
+  compositions returned `c/content[OBS,'Minimal']` rows out of order, the
+  same wrong order on every query; GET was in document order; in the
+  database, 2 of 4,979 compositions had sibling groups out of heap order.
+- Reproduced for issue 95 on a fresh Compose stack (EHRbase 2.40.0,
+  PostgreSQL 16.16), with `minimal_observation.en.v1` and synthetic markers,
+  without a manual VACUUM (autovacuum ran once): 200 compositions of 1 to 20
+  entries of up to 3,000 characters, half deleted, then 100 fresh
+  compositions with eight `Minimal` siblings; twice. 4 of 100 and 4 of 100
+  returned rows out of document order (for example positions 8, 1, 2, ..., 7
+  and 1, 2, 3, 8, 4, ..., 7), stable over repeated queries; GET and
+  `SELECT c` were in order for all 200. Further runs that waited for
+  autovacuum before writing gave 0 of 150, 0 of 150 and 1 of 150: the rate
+  depends on how the free space is laid out. A one-off diagnostic query on
+  the database (not used by any test) showed the mechanism for the first
+  case: seven entry rows on page 703/704 in `num` order and the eighth
+  (`num` 37, `entity_idx` `c7.`) at `ctid (308,18)`; and 43 of 390
+  compositions with repeated siblings had a group whose heap order differed
+  from `num` order. The generated SQL was read from the PostgreSQL log with
+  `log_min_duration_statement = 0`, set for the diagnostic and reset.
+
+### Consequences
+- Anything that reads an entry back by its path (retrieval provenance,
+  overrides, relative links, LINK and tag targets, the flat AQL baseline of
+  #36) must use `resolve_entry`/`fetch_entry` or compare paths as the
+  flattener writes them; it must not pick an AQL row by position.
+- A flat AQL baseline can carry the composition UID from the query, but not a
+  `#<n>` from its row order: it has to fetch the composition (or `SELECT c`)
+  and take the path from the flattener, or report the AQL part of the path
+  with no ordinal and say that it names a set.
+- The ordinal stays a position, with the known limitations above.
+- Re-check on every EHRbase upgrade whether the generated SQL orders rows;
+  `test_aql_order_by_an_entry_path_is_not_document_order` fails if the
+  `ORDER BY` behaviour changes.
 
 ## Status
 Proposed.
