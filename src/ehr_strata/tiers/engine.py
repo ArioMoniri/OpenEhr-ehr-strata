@@ -11,6 +11,11 @@ are data in ``rules/tier_model.yaml``, and so is every archetype ID and
 at-code: this module contains none. ``resolved`` reads one qualifier key,
 ``resolution_date``, because the rule vocabulary has no way to say "the
 qualifier is present".
+
+Building a rule set makes two checks beyond the form of the document
+(ADR-0016, amendment of 2026-12-13): every archetype pattern a rule names is
+covered by ``known_archetypes`` or named by a Tier 2 rule, and no rule outside
+Tier 2 can match a record that a Tier 2 rule matches.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from typing import Any, Literal, assert_never, cast
 from ehr_strata.contracts.records import CanonicalRecord, ensure_aware
 from ehr_strata.contracts.tiers import (
     Band,
+    RuleDocumentError,
     Tier,
     TierAssignment,
     combine_bands,
@@ -79,6 +85,14 @@ class ArchetypeMatches:
 
 
 @dataclass(frozen=True, slots=True)
+class ContainsArchetype:
+    """Some ID in the record's ``contained_archetypes`` matches ``pattern``."""
+
+    pattern: str
+    regex: re.Pattern[str] = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class CompositionCategoryIs:
     """The record's ``composition_category`` equals ``value``."""
 
@@ -125,7 +139,7 @@ class Resolved:
 
 @dataclass(frozen=True, slots=True)
 class UnknownArchetype:
-    """Whether no rule of the rule set names the entry's archetype equals ``value``."""
+    """Whether the entry's archetype matches no pattern of ``known_archetypes`` equals ``value``."""
 
     value: bool
 
@@ -136,6 +150,7 @@ Condition = (
     | Not
     | RmTypeIs
     | ArchetypeMatches
+    | ContainsArchetype
     | CompositionCategoryIs
     | SubjectIsRelative
     | QualifierIn
@@ -151,6 +166,18 @@ def _archetype_regex(pattern: str) -> re.Pattern[str]:
     # DOTALL so that "*" really is any run of characters; the pattern is used
     # with fullmatch, so it always covers the whole archetype ID.
     return re.compile(".*".join(re.escape(part) for part in pattern.split("*")), re.DOTALL)
+
+
+def _covers(general: str, specific: str) -> bool:
+    """Say whether every archetype ID ``specific`` matches is matched by ``general``.
+
+    Both are archetype patterns. ``specific`` is read as text, its ``*`` a
+    character that only a ``*`` of ``general`` can match, since only that
+    stands for every run of characters. The answer is never wrong when it is
+    yes; it can be no for a pattern that a cleverer comparison would accept,
+    and the author then writes the pattern more plainly.
+    """
+    return _archetype_regex(general).fullmatch(specific) is not None
 
 
 # --- Rule set ----------------------------------------------------------------
@@ -195,8 +222,9 @@ class RuleSet:
     rules: tuple[Rule, ...]
     """In the order of the rule file."""
     known_archetypes: tuple[str, ...]
-    """Every archetype pattern named anywhere in the rule set, sorted. An
-    entry whose archetype matches none of them is an unknown archetype."""
+    """The ``known_archetypes`` of the rule file, sorted; empty without one.
+    An entry whose archetype matches none of them is an unknown archetype.
+    Naming an archetype in a rule does not make it known."""
     _known: tuple[re.Pattern[str], ...] = field(compare=False, repr=False)
 
     @classmethod
@@ -206,8 +234,20 @@ class RuleSet:
         The document is not modified and not kept: changing it afterwards
         does not change the rule set.
 
+        Two checks are made on the compiled rules as well (ADR-0016):
+
+        - every ``archetype`` pattern in a rule is covered by a pattern of
+          ``known_archetypes`` or by an ``archetype`` pattern of a rule that
+          assigns tier 2;
+        - a rule that assigns tier 2 assigns no other tier, and the condition
+          of every rule that assigns tier 0 or 1 excludes the condition of
+          every rule that assigns tier 2, by its form (see ``_excludes``). A
+          record a Tier 2 rule matches is therefore in Tier 2 only, whatever
+          the rule file.
+
         Raises:
-            RuleDocumentError: if ``validate_rule_document`` rejects it.
+            RuleDocumentError: if ``validate_rule_document`` rejects it, or if
+                a check above fails. ``problems`` lists every failure.
         """
         validate_rule_document(document)
         raw = document.get("settings", {})
@@ -216,7 +256,10 @@ class RuleSet:
             episode_window_days=raw.get("episode_window_days"),
         )
         rules = tuple(_compile_rule(rule, settings) for rule in document["rules"])
-        patterns = sorted({leaf.pattern for rule in rules for leaf in _archetype_leaves(rule.when)})
+        patterns = sorted(set(document.get("known_archetypes", ())))
+        problems = sorted({*_coverage_problems(rules, patterns), *_tier_2_problems(rules)})
+        if problems:
+            raise RuleDocumentError(problems)
         return cls(
             version=document["version"],
             settings=settings,
@@ -226,7 +269,7 @@ class RuleSet:
         )
 
     def knows(self, archetype_id: str) -> bool:
-        """Say whether some rule of the set names ``archetype_id``."""
+        """Say whether ``archetype_id`` matches a pattern of ``known_archetypes``."""
         return any(regex.fullmatch(archetype_id) for regex in self._known)
 
 
@@ -264,6 +307,8 @@ def _compile(condition: Mapping[str, Any], settings: Settings) -> Condition:
             return RmTypeIs(value)
         case "archetype":
             return ArchetypeMatches(value, _archetype_regex(value))
+        case "contains_archetype":
+            return ContainsArchetype(value, _archetype_regex(value))
         case "composition_category":
             return CompositionCategoryIs(value)
         case "subject_is_relative":
@@ -293,10 +338,114 @@ def _leaves(condition: Condition) -> Iterator[Condition]:
             yield condition
 
 
-def _archetype_leaves(condition: Condition) -> Iterator[ArchetypeMatches]:
+def _archetype_patterns(condition: Condition) -> Iterator[str]:
     for leaf in _leaves(condition):
         if isinstance(leaf, ArchetypeMatches):
-            yield leaf
+            yield leaf.pattern
+
+
+# --- Checks on a compiled rule set -------------------------------------------
+
+
+def _coverage_problems(rules: tuple[Rule, ...], known: list[str]) -> Iterator[str]:
+    """Report archetype patterns that neither the known list nor a Tier 2 rule covers.
+
+    A rule that names an entry archetype the known list does not cover would
+    test entries that the composition and unknown-archetype rules treat as
+    unknown. Patterns of Tier 2 rules count as covering: their records are in
+    Tier 2 only, and every other rule may name them in its exclusion.
+    """
+    covering = [
+        *known,
+        *(
+            pattern
+            for rule in rules
+            if 2 in rule.tiers
+            for pattern in _archetype_patterns(rule.when)
+        ),
+    ]
+    for index, rule in enumerate(rules):
+        for pattern in sorted(set(_archetype_patterns(rule.when))):
+            if not any(_covers(general, pattern) for general in covering):
+                yield (
+                    f"rules[{index}].when: archetype pattern {pattern!r} is not covered by "
+                    "known_archetypes and is named by no rule that assigns tier 2; add it "
+                    "to known_archetypes"
+                )
+
+
+def _tier_2_problems(rules: tuple[Rule, ...]) -> Iterator[str]:
+    """Report every way a record matched by a Tier 2 rule could reach another tier."""
+    tier_2 = [rule for rule in rules if 2 in rule.tiers]
+    for index, rule in enumerate(rules):
+        if 2 in rule.tiers:
+            if len(rule.tiers) > 1:
+                yield (
+                    f"rules[{index}].assign: a rule that assigns tier 2 must assign no other "
+                    "tier (Tier 2 is kept apart, invariant I4)"
+                )
+        elif rule.tiers:
+            open_to = [other.id for other in tier_2 if not _excludes(rule.when, other.when)]
+            if open_to:
+                yield (
+                    f"rules[{index}].when: does not exclude the condition of Tier 2 rule "
+                    f"{', '.join(open_to)}; a rule that assigns tier 0 or 1 must contain "
+                    "the negation of the condition of every Tier 2 rule"
+                )
+
+
+def _implies(a: Condition, b: Condition) -> bool:
+    """Say whether ``a`` implies ``b`` for every record, as far as their form shows.
+
+    Sound, not complete: True only when it holds for every record, rule set
+    and ``as_of``; False also for some implications that hold. Equal
+    conditions imply each other; an archetype pattern implies a pattern that
+    covers it; the combinators are taken apart in every way that keeps the
+    answer sound.
+    """
+    if a == b:
+        return True
+    match a, b:
+        case ArchetypeMatches(pattern=p), ArchetypeMatches(pattern=q):
+            if _covers(q, p):
+                return True
+        case ContainsArchetype(pattern=p), ContainsArchetype(pattern=q):
+            if _covers(q, p):
+                return True
+        case Not(x), Not(y):
+            if _implies(y, x):
+                return True
+    if isinstance(b, AnyOf) and any(_implies(a, child) for child in b.conditions):
+        return True
+    if isinstance(b, All) and all(_implies(a, child) for child in b.conditions):
+        return True
+    if isinstance(a, AnyOf) and all(_implies(child, b) for child in a.conditions):
+        return True
+    if isinstance(a, All) and any(_implies(child, b) for child in a.conditions):
+        return True
+    return isinstance(b, Not) and _excludes(a, b.condition)
+
+
+def _excludes(a: Condition, b: Condition) -> bool:
+    """Say whether ``a`` implies that ``b`` is false, as far as their form shows.
+
+    Sound, not complete, like ``_implies``. The exclusion must be written: a
+    ``not`` whose condition the excluded one implies, reached through ``all``
+    on the way down and through every branch of an ``any``. Two leaves that
+    cannot both hold, such as ``subject_is_relative: false`` against
+    ``subject_is_relative: true``, are not recognised as exclusive.
+    """
+    if isinstance(a, All) and any(_excludes(child, b) for child in a.conditions):
+        return True
+    if isinstance(a, AnyOf) and all(_excludes(child, b) for child in a.conditions):
+        return True
+    if isinstance(b, AnyOf) and all(_excludes(a, child) for child in b.conditions):
+        return True
+    if isinstance(b, All) and any(_excludes(a, child) for child in b.conditions):
+        return True
+    if isinstance(a, Not) and _implies(b, a.condition):
+        return True
+    return isinstance(b, Not) and _implies(a, b.condition)
 
 
 # --- Evaluation --------------------------------------------------------------
@@ -334,6 +483,8 @@ def _holds(condition: Condition, record: CanonicalRecord, rules: RuleSet, as_of:
             return record.rm_type == value
         case ArchetypeMatches(regex=regex):
             return regex.fullmatch(record.provenance.archetype_node_id) is not None
+        case ContainsArchetype(regex=regex):
+            return any(regex.fullmatch(contained) for contained in record.contained_archetypes)
         case CompositionCategoryIs(value):
             return record.composition_category == value
         case SubjectIsRelative(value):
