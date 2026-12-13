@@ -29,22 +29,36 @@ Failures fail closed. A composition whose new version cannot be processed
 completely (the fetch fails, flattening, assignment or embedding raises, or
 the store refuses an upsert with a ``ValueError``) is withdrawn: all of its
 records are removed from every tier in the same cycle, whether they belong to
-an earlier version or were written in part from this one. It is logged with
-its version UID and a reason code (the exception's class name) only, listed in
+an earlier version or were written in part from this one. There is one
+exception: when the cycle wrote nothing for it, every stored record is
+already at the live version, that version was committed strictly before the
+watermark the cycle started with, and every stored record's tiers, band and
+rule trace are what the current rules and overrides give, the stored set is
+known to be complete and right and is kept (``_Cycle._complete`` gives the
+argument). Either way the composition is logged with its version UID and a
+reason code (the exception's class name) only, listed in
 ``CycleReport.failed``, and the cycle goes on. The watermark is held at its
 commit time, moved back if need be, so every following cycle reads it again
-and reports it again until a version is processed completely; until then
-nothing of it is in the index. A composition the flattener can read only in
-part (entries reported as ``entry_skipped``) is not a failure: its readable
-entries are stored, records of the skipped entries from earlier versions are
-removed, and it is logged with its UID and the problem codes and listed in
-``CycleReport.partial``. Retrying it would give the same result.
+and reports it again until a version is processed completely. A composition
+the flattener can read only in part (entries reported as ``entry_skipped``)
+is not a failure: its readable entries are stored, records of the skipped
+entries from earlier versions are removed, and it is logged with its UID and
+the problem codes and listed in ``CycleReport.partial``. Retrying it would
+give the same result.
 
 Crashes. Writes are idempotent and the watermark is written last, so a cycle
 that stops half way (an exception from the store, a lost connection, a killed
 process) leaves a watermark that makes the next cycle read the same window
-again, compare, and finish the work. Nothing is lost; at most a composition is
-briefly in the index at two versions.
+again, compare, and finish the work. Before any write for a composition
+committed before the watermark in ``meta``, the watermark is first moved back
+to its commit time in ``meta``, so a crash after that write still leaves the
+composition inside the next window. Compositions are visited in commit order.
+After a crash the index can be stale (a composition at its earlier version,
+or at two versions), or lack a composition that was withdrawn, but the next
+cycle reads every such composition again: none is forgotten. If the store
+fails during a withdraw (``delete_composition`` raises), the cycle stops
+there, the stale copy stays readable until the store works again, and the
+watermark is not written, so the next cycle retries.
 
 Only records whose text changed are embedded; a record whose text is stored
 already keeps its vector. An idle cycle embeds nothing.
@@ -83,6 +97,7 @@ from ehr_strata.index.store import StoredRecord
 from ehr_strata.ingest.changes import (
     DEFAULT_OVERLAP,
     DEFAULT_PAGE_SIZE,
+    EPOCH,
     AqlSource,
     VersionRow,
     read_changes,
@@ -277,6 +292,7 @@ class _Cycle:
         as_of: datetime,
         overrides: OverrideSet,
         folder_paths: FolderPaths | None,
+        watermark: datetime | None,
     ) -> None:
         self.cdr = cdr
         self.store = store
@@ -287,6 +303,11 @@ class _Cycle:
         self.folder_paths = folder_paths
         self.tally = _Tally()
         self._folders: dict[UUID, Mapping[UUID, Sequence[str]]] = {}
+        self.persisted = watermark
+        """The watermark as it is in ``meta`` now."""
+        self.watermark_before = watermark
+        """The watermark as it was in ``meta`` when the cycle started."""
+        self.meta_written = False
 
     async def indexed(self) -> dict[str, dict[str, StoredRecord]]:
         """The stored records, by versioned object ID and record ID."""
@@ -337,7 +358,7 @@ class _Cycle:
                 await self.delete(object_id, stored)
             return True
         except OpenEhrError as exc:
-            await self._fail(version, bool(stored), exc)
+            await self._fail(version, stored, 0, exc)
             return False
         self.tally.compositions_read += 1
         try:
@@ -351,7 +372,7 @@ class _Cycle:
             embedded = self.embedder.embed([e.text for e in new_texts]) if new_texts else []
             vectors = {e.record.record_id: v for e, v in zip(new_texts, embedded, strict=True)}
         except Exception as exc:
-            await self._fail(version, bool(stored), exc)
+            await self._fail(version, stored, 0, exc)
             return False
         self._report_partial(version, result)
         self.tally.unassigned.extend(unassigned)
@@ -365,8 +386,11 @@ class _Cycle:
             )
 
         wanted = {entry.record.record_id for entry in entries}
+        stale = [s for rid, s in stored.items() if rid not in wanted]
         written = removed = 0
         try:
+            if pending or stale:
+                await self._keep_for_retry(version)
             for entry in pending:
                 record_id = entry.record.record_id
                 vector = vectors.get(record_id)
@@ -374,7 +398,6 @@ class _Cycle:
                     vector = list(stored[record_id].vector)
                 await self.store.upsert(entry.record, entry.assignment, entry.text, vector)
                 written += 1
-            stale = [s for rid, s in stored.items() if rid not in wanted]
             if stale and not entries:
                 removed += await self.store.delete_composition(object_id)
             else:
@@ -385,7 +408,7 @@ class _Cycle:
                     removed += 1
         except ValueError as exc:
             self._count(version.ehr_id, written, removed)
-            await self._fail(version, bool(stored) or written > 0, exc)
+            await self._fail(version, stored, written + removed, exc)
             return False
         self._count(version.ehr_id, written, removed)
         if written or removed:
@@ -442,25 +465,95 @@ class _Cycle:
                 ", ".join(problems),
             )
 
-    async def _fail(self, version: VersionRow, in_index: bool, exc: BaseException) -> None:
-        """Report a failed composition and withdraw whatever the index holds of it.
+    async def _keep_for_retry(self, version: VersionRow) -> None:
+        """Make sure a crash after the next write cannot make ``version`` be forgotten.
+
+        Called before any write (upsert, removal or withdraw) for ``version``.
+        If the watermark in ``meta`` is past its commit time (it became visible
+        late, or the index held it at another version), it is moved back to
+        that commit time *before* the write. A crash after the write then
+        leaves a watermark that brings the composition back: the index is
+        stale but recoverable, or empty but recoverable, never empty and
+        forgotten. It also means records of a version are only ever written
+        while the watermark in ``meta`` is at or before its commit time, which
+        :meth:`_complete` relies on. Compositions are visited in commit order,
+        so this costs at most a few extra ``meta`` writes in a cycle.
+        """
+        if self.persisted is not None and version.committed < self.persisted:
+            await self.store.update_meta(
+                rules_version=self.rules.version,
+                as_of=self.as_of,
+                ingestion_watermark=version.committed,
+            )
+            self.persisted = version.committed
+            self.meta_written = True
+
+    async def _withdraw(self, version: VersionRow) -> int:
+        await self._keep_for_retry(version)
+        removed = await self.store.delete_composition(version.versioned_object_id)
+        self._count(version.ehr_id, 0, removed)
+        return removed
+
+    def _complete(self, version: VersionRow, stored: Mapping[str, StoredRecord]) -> bool:
+        """Whether what the index holds of a composition is known to be right without its content.
+
+        True when all of these hold:
+
+        - the index holds records of it, and every one is at the live version;
+        - the live version's commit time is strictly before the watermark that
+          was in ``meta`` when this cycle started;
+        - every stored record, assigned again with this cycle's rules,
+          ``as_of`` and overrides, has the tiers, band and rule trace stored.
+
+        The second condition is what makes the stored set complete: records
+        of a version are written only while the watermark in ``meta`` is at or
+        before its commit time (:meth:`_keep_for_retry`), and the watermark
+        only passes that time at the end of a cycle that read the version in
+        full. A set left in part by a crash therefore always has a watermark
+        at or before its commit time and is withdrawn. The caller also never
+        asks when this cycle wrote anything for the composition.
+        """
+        if not stored or self.watermark_before is None:
+            return False
+        if not version.committed < self.watermark_before:
+            return False
+        for current in stored.values():
+            if current.record.provenance.composition_uid != version.uid:
+                return False
+            try:
+                assignment = assign(current.record, self.rules, self.as_of, self.overrides)
+            except ValueError:
+                return False
+            if not _unchanged(current, _Entry(current.record, assignment, current.text)):
+                return False
+        return True
+
+    async def _fail(
+        self,
+        version: VersionRow,
+        stored: Mapping[str, StoredRecord],
+        written: int,
+        exc: BaseException,
+    ) -> None:
+        """Report a failed composition and, unless it is known to be right, withdraw it.
 
         Fail closed (rule 6): the new version could not be processed in full,
         so neither an earlier version nor part of this one may stay readable;
         the new version could, for example, have moved an entry to Tier 2.
+        A composition that this cycle did not change and whose stored records
+        are all at the live version with current assignments is kept
+        (:meth:`_complete`). Either way the caller holds the watermark for retry.
         """
         reason = type(exc).__name__
         self.tally.failed.append(CompositionProblem(version.uid, reason))
-        removed = 0
-        if in_index:
-            removed = await self.store.delete_composition(version.versioned_object_id)
-            self._count(version.ehr_id, 0, removed)
+        if (stored or written) and (written or not self._complete(version, stored)):
+            removed = await self._withdraw(version)
+            outcome = f"{removed} records withdrawn"
+        else:
+            outcome = "index unchanged"
         # The text of an exception may quote content: only its class name is logged.
         logger.warning(
-            "composition %s failed and will be retried (%d records withdrawn): %s",
-            version.uid,
-            removed,
-            reason,
+            "composition %s failed and will be retried (%s): %s", version.uid, outcome, reason
         )
 
 
@@ -479,7 +572,7 @@ async def run_cycle(
     """Run one ingestion cycle: make the index reflect EHRbase as it is now.
 
     The module docstring describes the steps, the failure handling and why a
-    crash loses nothing.
+    a crash leaves every composition recoverable.
 
     Args:
         cdr: the openEHR client (``ehr_strata.openehr.OpenEhrClient``).
@@ -523,14 +616,28 @@ async def run_cycle(
         )
         meta_written = True
 
-    cycle = _Cycle(cdr, store, rules, embedder, as_of, overrides, folder_paths)
+    cycle = _Cycle(
+        cdr,
+        store,
+        rules,
+        embedder,
+        as_of,
+        overrides,
+        folder_paths,
+        meta.ingestion_watermark,
+    )
     indexed = await cycle.indexed()
     changes = await read_changes(cdr, start, page_size=page_size)
     live = await read_live_versions(cdr, page_size=page_size)
 
     changed = {row.versioned_object_id for row in changes}
     held: list[datetime] = []
-    for object_id in sorted(changed | set(indexed)):
+
+    def commit_order(object_id: str) -> tuple[datetime, str]:
+        version = live.get(object_id)
+        return (EPOCH if version is None else version.committed, object_id)
+
+    for object_id in sorted(changed | set(indexed), key=commit_order):
         stored = indexed.get(object_id, {})
         version = live.get(object_id)
         if version is None:
@@ -541,7 +648,7 @@ async def run_cycle(
         if object_id not in changed and versions == {version.uid}:
             continue
         if not await cycle.refresh(version, stored):
-            # Withdrawn from the index, so only the window can bring it back.
+            # Kept for retry: only the window brings back what was withdrawn.
             held.append(version.committed)
 
     watermark = meta.ingestion_watermark
@@ -550,11 +657,12 @@ async def run_cycle(
         watermark = newest if watermark is None else max(watermark, newest)
     if held:
         watermark = min(held)
-    if watermark != meta.ingestion_watermark:
+    if watermark != cycle.persisted:
         await store.update_meta(
             rules_version=rules.version, as_of=as_of, ingestion_watermark=watermark
         )
         meta_written = True
+    meta_written = meta_written or cycle.meta_written
 
     tally = cycle.tally
     report = CycleReport(

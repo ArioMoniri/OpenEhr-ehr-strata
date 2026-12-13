@@ -118,9 +118,28 @@ Discourse thread; every derived index has to solve this.
   of the cycle. A crash before it leaves the old
   watermark, so the next cycle reads the same window and completes the work.
   The store has no transaction that spans several upserts and `meta`; this
-  ordering, with idempotent writes, gives the same guarantee for change
-  detection: nothing is lost, and a composition can be at two versions in the
-  index until the next cycle.
+  ordering, with idempotent writes and the rule in the next bullet, gives
+  this guarantee instead: after a crash the index can be stale (a composition
+  at an earlier version, or at two versions) or lack a composition that was
+  being withdrawn, but every such composition is inside the next cycle's
+  window, so none is forgotten.
+- **The watermark goes back before a write behind it.** Before any write
+  (upsert, removal or withdraw) for a composition whose live commit time is
+  earlier than the watermark now in `meta`, `meta` is first updated with the
+  watermark set to that commit time. Compositions are visited in order of
+  commit time, so a cycle makes at most a few such extra `meta` writes, and
+  in the usual case (only new commits, after the watermark) none. The case
+  this closes: X is indexed at version 1; version 2 is live but was committed
+  before the window start (the index holds X at another version, so it is
+  read); its fetch fails, so X is withdrawn and the watermark is to go back to
+  the commit time of version 2; a later upsert of the same cycle crashes. With
+  the watermark written only at the end, the index would hold nothing of X and
+  a watermark past it: X would be gone for good. With `meta` written first, a
+  crash at any point leaves one of: the old watermark and the old copy (stale
+  but recoverable, the withdraw had not started); the moved-back watermark and
+  the old copy; or the moved-back watermark and no copy (empty but
+  recoverable). Moving the watermark back alone is always safe: it only makes
+  the next window longer, and a longer window is compared, not written.
 - **Only new texts are embedded.** The comparison with the stored record and
   text comes before the embedder: a record whose text is stored keeps its
   vector (one model per index, so the vector depends on the text alone). An
@@ -135,7 +154,27 @@ Discourse thread; every derived index has to solve this.
   with a `ValueError`), all records of that composition are withdrawn from
   every tier in the same cycle: those of an earlier version and those already
   written from this one. The composition stays withdrawn until a version of it
-  is processed completely. It is logged with its version UID and a reason code
+  is processed completely.
+  The one exception, where the stored records are kept: the cycle wrote
+  nothing for the composition, **and** the index holds at least one record of
+  it and every stored record is at the live version UID, **and** the live
+  version was committed strictly before the watermark that was in `meta` when
+  the cycle started, **and** every stored record, assigned again with this
+  cycle's rules, `as_of` and overrides, has the tiers, band, rule trace and
+  `as_of` that are stored. The third condition is what shows that the stored
+  set is complete for that version: records of a version are only written
+  while the watermark in `meta` is at or before its commit time (see "The
+  watermark goes back before a write behind it"), and the watermark passes that time only at the end of a
+  cycle that processed the version completely (a failure holds it at the
+  commit time). A set that a crash left in part therefore has a watermark at
+  or before its commit time and is withdrawn on failure, as is a stale copy
+  after a failed update (another version UID), and a copy whose stored tiers
+  no longer match the overrides (an entry moved to Tier 2). This is
+  conservative: the newest composition, with a commit time equal to the
+  watermark, is withdrawn on a failure even when complete. If
+  `delete_composition` itself raises during a withdraw, the cycle aborts, the
+  stale copy stays readable until the store works again, and the watermark is
+  not written, so the next cycle retries. It is logged with its version UID and a reason code
   (the exception's class name) only, and the cycle goes on. It is kept for
   retry: the watermark is held at its commit time (moved back if the
   composition was refreshed from outside the window), so every following
@@ -170,11 +209,20 @@ Discourse thread; every derived index has to solve this.
   `DEBUG` (response headers), as `docs/openehr-client.md` says; `strata`
   (`ehr_strata.cli`) sets `httpx2`.
 - **Overlap** defaults to five minutes (`DEFAULT_OVERLAP`). A contribution of
-  400 compositions took about 3 s on the Compose stack;
-  `test_a_long_contribution_that_becomes_visible_behind_the_watermark_is_not_lost`
-  reproduces the lost-row case of the first amendment: the first cycle
-  advances the watermark past the commit time of a contribution that is not
-  yet visible, and the next cycle still finds all 400.
+  400 compositions took about 3 s on the Compose stack. The race of the first
+  amendment was observed there: with a cycle run while such a contribution
+  was being written, the cycle saw a later commit and moved the watermark past
+  the contribution's commit time before any of it was visible, and only the
+  overlap brought it back. An earlier test that raced a cycle against the
+  contribution depended on timing and failed 5 times in 5 when run alone on a
+  stack holding about 2,700 compositions. It is replaced by
+  `test_a_contribution_that_becomes_visible_behind_the_watermark_is_found_in_the_overlap`,
+  which sets up the state the race leaves: the contribution is committed, the
+  watermark is set by hand to its commit time plus less than the overlap, and
+  one cycle finds all 400. With the watermark set to its commit time plus more
+  than the overlap, the same cycle finds none: that is the known limit. A
+  write request that takes longer than the overlap is missed, and only a
+  rebuild finds it, so the overlap must stay longer than the longest write.
 - **Seam for links (#31).** `run_cycle(folder_paths=...)` takes an async
   function from an EHR ID to the folder paths of its compositions (by
   versioned object ID), asked once per EHR with a composition to read, and
@@ -194,8 +242,10 @@ Departures from the decision above and known costs:
   at all is not, because the index cannot tell a composition with no indexable
   records (all unassigned, or no entries) from one that was missed, and
   fetching all of those on every cycle would cost a read per such composition
-  per cycle. A failed composition is withdrawn but held in the window, so it
-  is not missed. What only a rebuild (drop, init, `run_cycle`) brings back:
+  per cycle. A failed composition is held in the window (and, from a
+  withdraw on, the watermark in `meta` is at or before its commit time), so
+  every cycle reads it again until it succeeds, unless the watermark is moved
+  past it by hand. What only a rebuild (drop, init, `run_cycle`) brings back:
   - anything older than a watermark that was set by hand;
   - after a change of the flattener or the serialiser code: compositions with
     no indexed record, and the skipped entries of partial compositions (their
