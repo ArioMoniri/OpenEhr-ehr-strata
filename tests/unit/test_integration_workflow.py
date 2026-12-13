@@ -31,6 +31,11 @@ IMAGE_STORE = (
 )
 IMAGE_STORE_CHECK = "docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter"
 LOG_FOLDER = "compose-logs"
+# The only command that writes to the uploaded folder.
+LOG_WRITE = (
+    "mkdir -p compose-logs"
+    " && docker compose logs --no-color --timestamps > compose-logs/services.log 2>&1"
+)
 
 # The names branch protection is configured with (README, "Continuous
 # integration"). Renaming a job silently drops a required check.
@@ -222,6 +227,28 @@ def test_service_logs_are_uploaded_as_an_artefact_on_failure(steps: list[dict[st
         assert "docker compose logs" in steps[position]["run"]
     # The logs are collected before the containers are removed.
     assert steps.index(upload) < _index(steps, "make down")
+
+
+def test_the_artefact_holds_only_what_the_log_step_writes(
+    workflow_text: str, steps: list[dict[str, Any]]
+) -> None:
+    # The upload takes the whole folder, so every command that writes to it
+    # is fixed here: anything else added to the artefact fails this test.
+    writers = [
+        str(step["run"]) for step in steps if "run" in step and LOG_FOLDER in str(step["run"])
+    ]
+    assert writers == [LOG_WRITE]
+    assert steps[_index(steps, LOG_WRITE)]["if"] == "failure()"
+    # Nothing else in the file names the folder: no `env:`, `working-directory:`
+    # or second upload that could put more into it.
+    mentions = [line.strip() for line in workflow_text.splitlines() if LOG_FOLDER in line]
+    code = [line for line in mentions if not line.startswith("#")]
+    assert code == [
+        f"run: {LOG_WRITE}",
+        "name: compose-logs-${{ github.run_attempt }}",
+        f"path: {LOG_FOLDER}/",
+    ]
+    assert len([step for step in steps if "uses" in step and "upload" in step["uses"]]) == 1
 
 
 def test_log_folder_is_not_tracked_by_git(repo_root: Path) -> None:
