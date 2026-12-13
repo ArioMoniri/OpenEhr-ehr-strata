@@ -120,6 +120,10 @@ FIRES: dict[str, list[Case]] = {
         case(archetype=UNKNOWN, subject_is_relative=True, age_days=999),
         case(archetype=FAMILY_HISTORY, subject_is_relative=True),
     ],
+    "EPISODIC-COMPOSITION-NO-RULE": [
+        case(composition_category="episodic", age_days=400),
+        case(archetype=PROBLEM, composition_category="episodic"),
+    ],
     "UNKNOWN-ARCHETYPE-RECENT": [
         case(archetype=UNKNOWN),
         case(archetype=UNKNOWN, age_days=30, composition_category="persistent"),
@@ -207,6 +211,12 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
         case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "false"}),
     ],
     "T2-RELATIVE-SUBJECT": [case()],
+    "EPISODIC-COMPOSITION-NO-RULE": [
+        case(),
+        case(composition_category="persistent"),
+        case(archetype=UNKNOWN, composition_category="episodic"),
+        case(composition_category="episodic", subject_is_relative=True),
+    ],
     "UNKNOWN-ARCHETYPE-RECENT": [
         case(),
         case(archetype=UNKNOWN, subject_is_relative=True),
@@ -302,6 +312,12 @@ def test_old_unknown_archetype_is_unassigned_and_still_returned(
     assert result.rules_fired == ("UNKNOWN-ARCHETYPE-OLD",)
     reporting = {rule.id for rule in rules.rules if rule.report}
     assert set(result.rules_fired) <= reporting
+
+
+def test_old_entry_in_an_episodic_composition_is_unassigned_and_reported(rules: RuleSet) -> None:
+    result = _assign(rules, archetype=PROBLEM, composition_category="episodic", age_days=400)
+    assert result.tiers == frozenset()
+    assert result.rules_fired == ("EPISODIC-COMPOSITION-NO-RULE",)
 
 
 def test_resolved_problem_in_an_event_composition_is_tier_0_past(rules: RuleSet) -> None:

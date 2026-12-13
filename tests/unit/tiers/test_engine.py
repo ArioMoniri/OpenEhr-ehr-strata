@@ -209,7 +209,7 @@ def test_unknown_archetype_means_named_by_no_rule_in_the_set() -> None:
         rule("UNKNOWN", {"unknown_archetype": True}, [2]),
         rule("NOT-UNKNOWN", {"unknown_archetype": False}, [2]),
     )
-    assert rules.known_archetypes == ("openEHR-EHR-OBSERVATION.*", PROBLEM)
+    assert rules.known_archetypes == (PROBLEM, "openEHR-EHR-OBSERVATION.*")
 
     def fired(archetype: str) -> set[str]:
         return set(assign(make_record(archetype=archetype), rules, AS_OF).rules_fired)
@@ -506,15 +506,16 @@ def test_v0_1_never_puts_a_tier_2_record_in_another_tier(
 @property_test
 @settings(deadline=None)
 @given(record=records(), as_of=aware_datetimes)
-def test_v0_1_assigns_or_reports_everything_outside_episodic_compositions(
+def test_v0_1_assigns_or_reports_every_record(
     v01: RuleSet, record: CanonicalRecord, as_of: datetime
 ) -> None:
     # Invariant I5 at the level of the rule file: a record leaves with a tier
-    # or with the rule that reports it. The one gap, an entry of a known
-    # archetype in an "episodic" composition, is listed in ADR-0016.
+    # or with the reporting rule that says why it has none.
     result = assign(record, v01, as_of)
-    if record.composition_category != "episodic":
-        assert result.rules_fired
+    assert result.rules_fired
+    if not result.tiers:
+        reporting = {r.id for r in v01.rules if r.report}
+        assert set(result.rules_fired) <= reporting
 
 
 def test_the_engine_imports_nothing_that_reads_a_clock_or_the_environment() -> None:
