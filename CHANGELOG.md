@@ -45,7 +45,8 @@ Keep a Changelog; the project has not made a release yet.
   `HashingEmbedder` (`hashing-v1-256`), the `Model2VecEmbedder` for
   `minishlab/potion-base-8M` at a pinned commit, and `get_embedder`; the
   `Embedder` Protocol in `ehr_strata.contracts` with one contract suite for
-  every backend. New `model` test marker and `make test-model`; `make setup`
-  installs every extra. The `model2vec` extra itself is not declared yet:
+  every backend. New `model` test marker and `make test-model`; `make
+  licences` checks an environment with every declared extra. The `model2vec`
+  extra itself is not declared yet:
   its dependency `tqdm` is MPL-2.0, which ADR-0010 does not allow at runtime.
   The model pin and that finding are in ADR-0006 (#21).

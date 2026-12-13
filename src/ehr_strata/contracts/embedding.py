@@ -24,7 +24,10 @@ class Embedder(Protocol):
     * every vector has length one (L2 norm), so cosine similarity and inner
       product agree. A text that has no direction of its own, such as the
       empty string, is embedded as the first basis vector ``[1, 0, 0, ...]``
-      rather than as a zero vector, for which cosine distance is undefined;
+      rather than as a zero vector, for which cosine distance is undefined.
+      This keeps the store safe; it does not make empty text worth indexing.
+      Callers do not embed or index empty text, and retrieval rejects an
+      empty query (ADR-0006);
     * the same text gives the same vector within a process, alone or in a
       batch (exactly for the hashing embedder, within float32 rounding for a
       model).

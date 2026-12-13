@@ -169,7 +169,7 @@ def test_row_of_the_wrong_length_is_an_error() -> None:
         made.embed(["a"])
 
 
-def test_missing_library_gives_an_error_that_names_the_extra(
+def test_missing_library_gives_an_error_that_names_what_is_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A None entry makes `import model2vec` raise ImportError whether or not

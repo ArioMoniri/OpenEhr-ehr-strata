@@ -5,9 +5,10 @@ named by its Hugging Face repository **and** a commit of that repository, so
 that the same vectors come out tomorrow: a branch name such as ``main`` is
 refused.
 
-``model2vec`` is an optional extra (``pip install 'ehr-strata[model2vec]'``).
-Nothing in this module imports it, or numpy, until a model is loaded, so
-importing ``ehr_strata.embed`` stays cheap and works without the extra.
+The ``model2vec`` and ``huggingface-hub`` packages are not dependencies of
+the core package. Whether and how they are declared as an extra is recorded
+in ADR-0006. Nothing in this module imports them, or numpy, until a model is
+loaded, so importing ``ehr_strata.embed`` stays cheap and works without them.
 
 Loading: ``model2vec`` 0.13.0 cannot be told a revision, so the three files a
 static model consists of are fetched at the pinned commit with
@@ -40,7 +41,7 @@ _COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class Model2VecUnavailableError(ImportError):
-    """The ``model2vec`` extra is not installed."""
+    """The ``model2vec`` or ``huggingface-hub`` package is not installed."""
 
 
 class StaticModelLike(Protocol):
@@ -64,14 +65,15 @@ def load_static_model(repo_id: str, revision: str) -> StaticModelLike:
     """Download ``repo_id`` at ``revision`` if needed and load it with model2vec.
 
     Raises:
-        Model2VecUnavailableError: if the ``model2vec`` extra is not installed.
+        Model2VecUnavailableError: if the two packages are not installed.
     """
     try:
         from model2vec import StaticModel
     except ImportError as error:
         raise Model2VecUnavailableError(
-            "the model2vec backend needs the optional dependencies of the 'model2vec' "
-            "extra: pip install 'ehr-strata[model2vec]' (or `make setup` in a checkout)"
+            "the model2vec backend requires the model2vec and huggingface-hub "
+            "packages, which are not installed; the versions to use are in "
+            "docs/adr/0006-embedding-model.md (ADR-0006)"
         ) from error
     # The lines below need the library and the model files; they are run by
     # the tests marked `model` (make test-model), not by the unit tests.
@@ -117,7 +119,7 @@ class Model2VecEmbedder:
             ValueError: if ``repo_id`` or ``revision`` is malformed, ``dim``
                 is out of range, or the loaded model has another dimension.
             TypeError: if ``dim`` is not an ``int``.
-            Model2VecUnavailableError: if the extra is not installed.
+            Model2VecUnavailableError: if the model library is not installed.
         """
         if not _REPO_ID.fullmatch(repo_id):
             raise ValueError(f"repo_id must be 'owner/name' on Hugging Face, not {repo_id!r}")

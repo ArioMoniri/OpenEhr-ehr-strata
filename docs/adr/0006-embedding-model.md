@@ -29,9 +29,19 @@ Checked on 2026-12-13 (issue #21).
   basis vector, never a zero vector, for which cosine distance is undefined.
   The shared contract suite (`tests/contract/test_embedder_contract.py`)
   holds every backend to this.
+- **Empty text, the caller rule:** the basis vector is a guarantee for the
+  store, not a meaningful embedding: every empty text has the same one. A
+  caller therefore does not embed or index a text that is empty after
+  stripping, and retrieval rejects an empty query instead of searching with
+  it. Both are to be enforced in the indexer and retrieval issues; the
+  embedders do not refuse empty text.
 - **Hashing embedder:** `hashing-v1-256`, 256 dimensions. The algorithm is in
-  `ehr_strata.embed.hashing`; any change to it needs a new version in the
-  model id.
+  `ehr_strata.embed.hashing`. It folds case with `str.casefold` and maps the
+  Turkish dotless and dotted i, in both cases, to `i`; this is not Turkish
+  locale folding, which the standard library does not have, and it gives up
+  the difference between the two letters. Nothing has been indexed with the
+  first form of the algorithm, so the id is still `v1`; any later change
+  needs a new version in the model id.
 - **Library: not pinned yet, blocked by ADR-0010.** The extra would pin
   `model2vec==0.13.0` (MIT, released 2026-12-12; 0.12.1 of 2026-12-05 is the
   fallback) and `huggingface-hub==2.7.0` (Apache-2.0, 2026-12-10), which
@@ -44,7 +54,7 @@ Checked on 2026-12-13 (issue #21).
   but 0BSD, Zlib and CC0-1.0 are not on the ADR-0010 list either. The backend
   and its tests are in the repository; until ADR-0010 settles both points the
   extra is not declared, `get_embedder("model2vec")` fails with an error that
-  names the missing extra, and `make test-model` fails.
+  names the two missing packages, and `make test-model` fails.
 
 ## Bake-off shortlist
 | Model | Licence | Size | Dim | Why |
