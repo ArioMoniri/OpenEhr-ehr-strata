@@ -1,0 +1,10 @@
+{
+  "version": "0.1-example",
+  "rules": [
+    {
+      "description": "Entry in a persistent composition.",
+      "assign": [1],
+      "when": {"composition_category": "persistent"}
+    }
+  ]
+}

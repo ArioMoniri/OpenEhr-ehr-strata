@@ -1,0 +1,23 @@
+{
+  "version": "0.1-example",
+  "rules": [
+    {
+      "id": "T1-PERSISTENT",
+      "description": "Entry in a persistent composition.",
+      "assign": [1],
+      "when": {"composition_category": "persistent"}
+    },
+    {
+      "id": "T2-RELATIVE-SUBJECT",
+      "description": "Any entry whose subject is a relative.",
+      "assign": [2],
+      "when": {"subject_is_relative": true}
+    },
+    {
+      "id": "T1-PERSISTENT",
+      "description": "The same id a second time.",
+      "assign": [1],
+      "when": {"composition_category": "episodic"}
+    }
+  ]
+}

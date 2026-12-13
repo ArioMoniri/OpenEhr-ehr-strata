@@ -25,6 +25,7 @@ classifiers = [
 dependencies = [
     "asyncpg==0.32.0", # Apache-2.0; index database driver (ADR-0003)
     "httpx2==2.18.1", # BSD-3-Clause; the HTTP stack the MCP SDK uses (ADR-0009)
+    "jsonschema==4.26.0",
     "pydantic==2.14.4",
 ]
 
