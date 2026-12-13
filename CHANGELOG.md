@@ -55,6 +55,29 @@ Keep a Changelog; the project has not made a release yet.
   hereditary entries are in Tier 2 only and that the Tier 0 windows are
   settings of the rule file; section 9 no longer lists them as configuration
   (#17).
+- Index store contract in `ehr_strata.contracts` (`IndexStore`, `Edge`,
+  `StructuredFilter`, `QuantityPredicate`, `TierQuery`, `Hit`, `EdgeHit`) and
+  the index schema as numbered SQL migrations in
+  `ehr_strata.index.migrations` with `init` and `drop_all`: one schema and
+  one HNSW index per tier, the whole record in every row, numeric
+  quantities, provenance `NOT NULL`, and the
+  roles `strata_writer`, `strata_reader` and `strata_reader_t2`, of which only
+  the last can read `tier2`. A conformance suite for `IndexStore`
+  implementations is in `tests/support`. Decisions are in ADR-0017 (#20).
+- openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
+  for EHR, template, composition (canonical JSON and FLAT), revision history,
+  single versions with their commit audit, contributions, AQL with paging,
+  directory and, behind `item_tags_enabled`, the experimental composition
+  tags; typed errors whose text is the method, the path template and the
+  status, with the URL and EHRbase's message as attributes only; a timeout on
+  every request; bounded retries for reads only; request logging without
+  payloads. Tested against the EHRbase of the Compose stack. What EHRbase
+  2.40.0 really answers is recorded in `docs/openehr-client.md`. Adds
+  EHRbase's test template `minimal_observation` under
+  `third_party/ehrbase/test-templates/`. ADR-0002 (feature notes), ADR-0004
+  (validation), ADR-0008 (query, overlap, keyset paging, reconciliation), SPEC
+  sections 4 and 7 and `docs/TEST_STRATEGY.md` are amended with what the
+  client's tests found (#4).
 - Integration workflow (`.github/workflows/integration.yml`, check
   `Integration tests`): on every pull request and push to `main` it starts
   the stack with `make up`, runs `make test-int`, prints the container state

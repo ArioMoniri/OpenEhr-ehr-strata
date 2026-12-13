@@ -70,8 +70,30 @@ every pull request; a fallback to 2.39.x is a one-line change.
   This divergence is a candidate item to raise with the EHRbase maintainers.
 - AQL on FOLDER is experimental and off by default. We read folders through
   the directory endpoint instead.
-- RM `links` are persisted. Whether AQL can query them is unverified, so the
-  flattener reads them from the canonical JSON.
+- RM `links` are persisted and come back in the canonical JSON, without the
+  `"_type": "LINK"` that was sent. AQL can select them: `o/links` on an entry
+  and `c/links` on a composition return the links, one result row per link,
+  and `o/links/target/value` returns the target. The flattener still reads
+  them from the canonical JSON, which it has in hand anyway.
 - A client-supplied composition UID is accepted on POST only as an
   OBJECT_VERSION_ID with version 1 and the right system ID. We let EHRbase
   assign UIDs and record them in a manifest.
+
+Amended 2026-12-13 (issue #4 findings, verified against EHRbase 2.40.0). The
+note on links above replaces "Whether AQL can query them is unverified". Added:
+
+- A deleted composition answers `204 No Content` on GET, not 404, by its
+  versioned object ID, by the version UID of the deletion and for a
+  `version_at_time` at or after the deletion. Earlier versions stay readable
+  by their version UID.
+- PUT takes the versioned object ID in the path and the preceding version UID
+  in `If-Match`. A stale `If-Match` is 412 on PUT. DELETE takes the preceding
+  version UID in the path; a stale one is 409 there. DELETE by versioned
+  object ID is 501.
+- The FLAT media type is `application/openehr.wt.flat.schema+json`. A FLAT
+  write needs `?templateId=`; without it, or with an unknown template, the
+  answer is 500.
+- `Last-Modified` is a placeholder (1970-01-01) on the EHR and composition
+  answers. Commit times come from the commit audit.
+- All of this is pinned by `tests/integration/test_openehr_client.py` and
+  described in `docs/openehr-client.md`.

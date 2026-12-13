@@ -16,6 +16,21 @@ docker/ehrbase-db/01-createdb.sql
   From the EHRbase NOTICE file: "EHRbase was developed in a collaborative
   effort between Vitasystems GmbH and Hannover Medical School."
 
+third_party/ehrbase/test-templates/minimal_observation.opt
+  EHRbase test template minimal_observation.en.v1, copied unmodified from
+  https://github.com/ehrbase/ehrbase at tag v2.40.0 (commit
+  98e5737633b947405eee54264fe44798dd7fc0df), file
+  service/src/test/resources/knowledge/opt/minimal_observation.opt.
+  Licensed under the Apache License, Version 2.0, the licence of the EHRbase
+  repository. The file names no copyright holder: its "Copyright" field is
+  empty and its original author is "Not Specified". The Java sources of the
+  same repository carry the header "Copyright (c) 2024 vitasystems GmbH. This
+  file is part of project EHRbase", and the EHRbase NOTICE file says: "EHRbase
+  was developed in a collaborative effort between Vitasystems GmbH and
+  Hannover Medical School."
+  Used by the integration tests only. Its two archetypes are EHRbase test
+  archetypes and are not openEHR CKM content; see the README next to the file.
+
 Planned entries (added by the issue that introduces each):
 - openEHR CKM archetypes and templates, CC BY-SA 4.0, (c) openEHR Foundation.
 - International Patient Summary OPT files from FHIRconnect-mapping-lib
