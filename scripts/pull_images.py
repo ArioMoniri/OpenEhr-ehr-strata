@@ -144,7 +144,12 @@ def _pull_from_mirror(image: Image, mirror: str, run: Runner) -> str | None:
         return _last_line(output)
     if not _present(image, run):
         # Otherwise `docker compose up` would go back to Docker Hub for it.
-        return f"{image.reference} does not resolve after tagging the mirror image"
+        # The classic image store records a digest per registry, so this
+        # happens there; the containerd image store resolves it (ADR-0018).
+        return (
+            f"{image.reference} does not resolve after tagging the mirror image"
+            " (the classic image store does this; use the containerd image store)"
+        )
     return None
 
 

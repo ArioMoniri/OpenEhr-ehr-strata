@@ -55,8 +55,15 @@ jobs:
           python-version: "3.14"
           enable-cache: true
       - run: make setup
+      # The runner's Docker Engine uses the classic image store, in which an
+      # image pulled from the mirror and tagged with its Docker Hub name does
+      # not resolve as name:tag@digest. The containerd image store does.
+      - name: Use the containerd image store
+        run: sudo python3 scripts/use_containerd_image_store.py /etc/docker/daemon.json && sudo systemctl restart docker
       - name: Docker and Compose versions
         run: docker version && docker compose version && docker info --format 'storage driver {{.Driver}} {{.DriverStatus}}'
+      - name: Check that the containerd image store is in use
+        run: docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
       - name: Pull the images (Docker Hub, then the mirror, by digest)
         run: uv run --frozen python scripts/pull_images.py --mirror-first
       - run: make up
