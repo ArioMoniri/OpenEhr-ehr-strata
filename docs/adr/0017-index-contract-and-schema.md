@@ -284,5 +284,53 @@ of these on every run, so a pgvector upgrade that changes them fails a test.
 - A new edge type or a change of the full-text configuration is a new
   migration.
 
+## Amendment (issue #22): the asyncpg store
+
+`ehr_strata.index.store.PostgresIndexStore` implements the protocol on this
+schema and passes the conformance suite. What it settled:
+
+- **The scope comes from the database.** When the store opens it asks the
+  server whether its role may use schema `tier2` and select from its four
+  tables (`has_schema_privilege`, `has_table_privilege`). There is no
+  constructor flag. Should the store get the scope wrong anyway, the database
+  refuses, and the refusal (`InsufficientPrivilegeError`) is raised as
+  `TierAccessError` when Tier 2 was being read. Without the scope the store
+  reads only `public.edges`. Writing (`upsert`, `replace_edges`,
+  `delete_composition`) and `fingerprint` need every tier and raise
+  `TierAccessError` without the scope; a role with the scope but without
+  write privileges gets a `PermissionError` from the database.
+- **The three needs listed under "Left to later issues" are met outside the
+  protocol**, as methods of the concrete class: `meta()` (reads
+  `public.meta`), `update_meta(rules_version=, as_of=, ingestion_watermark=)`
+  (the only columns the writer may change; a value left at `KEEP` is not
+  touched), `get_record(record_id)` and `iter_records(ehr_id=, tier=)`. The
+  last two return a `StoredRecord`: the `CanonicalRecord`, the embedded text,
+  the vector as stored and a `Hit` per tier the caller may see, which is what
+  retier needs to upsert again without the CDR or the embedder. The
+  `IndexStore` protocol is unchanged. Making these part of the contract, so
+  that another implementation must offer them, is still a contract change
+  for a later ADR.
+- **Hits are built from the stored JSON.** Codes, quantities, entry time and
+  provenance come from `record`; band, text, `rules_fired` and `as_of` from
+  the columns. The child tables are there for filtering.
+- **Ordering.** A vector query orders by `distance, record_id`; the planner
+  runs the HNSW index scan and an incremental sort on `record_id` for ties
+  (checked with `EXPLAIN` in the integration tests). As everywhere with HNSW,
+  results on a large table are approximate.
+- **Lexical search** uses `websearch_to_tsquery` with `meta.fts_config` and
+  ranks with `ts_rank_cd`. With `english`, a query of stop words only (such
+  as "then") matches nothing, unlike the in-memory reference, which matches
+  words exactly; the conformance suite therefore runs on an index built with
+  `simple`, and English stemming has a test of its own.
+- **Fingerprint.** SHA-256 over what the index was built with and every row
+  of the records, codes, quantities and both edge tables, read from one
+  repeatable-read snapshot in key order with the `C` collation and hashed as
+  it streams.
+- **Child rows** are upserted by `(record_id, ordinal)` and the ordinals
+  beyond the new length deleted, so a kept membership is never deleted and
+  inserted again. `replace_edges` locks the rows of both ends `FOR SHARE`
+  until it commits, so no end can leave a tier between the check and the
+  insert.
+
 ## Status
 Proposed.

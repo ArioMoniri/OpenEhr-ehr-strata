@@ -621,7 +621,6 @@ async def test_a_tier0_vector_search_can_use_the_partial_hnsw_index(
 
     async with index.admin.transaction():
         await index.admin.execute("SET LOCAL enable_seqscan = off")
-        await index.admin.execute("SET LOCAL enable_sort = off")
         plan = await index.admin.fetchval(f"EXPLAIN (FORMAT JSON) {sql}", *args)
     assert "records_embedding_hnsw" in json.dumps(plan)
 
@@ -725,3 +724,19 @@ async def test_a_stored_record_can_be_upserted_again_unchanged(writer: PostgresI
     )
 
     assert await writer.fingerprint() == before
+
+
+async def test_the_tier2_reader_cannot_write_either(
+    index: IndexDatabase, reader_t2: PostgresIndexStore, with_tier2: dict[str, str]
+) -> None:
+    # It has the scope, so the store tries; the database role refuses.
+    record = make_record(9)
+    with pytest.raises(PermissionError):
+        await reader_t2.upsert(record, make_assignment(record, {1}), "t", unit_vector(0))
+    with pytest.raises(PermissionError):
+        await reader_t2.delete_composition(versioned_object_id(1))
+    with pytest.raises(PermissionError):
+        await reader_t2.replace_edges(EHR_A, [])
+    assert await index.count("tier1.records", record.record_id) == 0
+    assert await index.edge_rows("public.edges") == 1
+    assert await index.edge_rows("tier2.edges") == 3

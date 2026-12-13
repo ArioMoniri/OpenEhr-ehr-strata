@@ -88,3 +88,16 @@ Keep a Changelog; the project has not made a release yet.
   (`scripts/use_containerd_image_store.py`) and `scripts/pull_images.py`
   pulls every image by digest from Docker Hub, three attempts, then from
   `mirror.gcr.io`. Decisions and measurements are in ADR-0018 (#6).
+- `ehr_strata.index.store.PostgresIndexStore`, the asyncpg implementation of
+  `IndexStore` on the index schema: upserts in place with `INSERT ... ON
+  CONFLICT DO UPDATE`, one row per tier, edges touching Tier 2 in
+  `tier2.edges`, structured filters translated to parameterised SQL with
+  magnitudes compared as double precision, the Tier 0 band as a literal so
+  the partial HNSW index applies, and an order-independent fingerprint
+  streamed from one snapshot. The Tier 2 scope is read from the database
+  role's privileges, and a refusal by the database is raised as
+  `TierAccessError`. Outside the protocol it adds `meta`, `update_meta`,
+  `get_record` and `iter_records` for ingestion, retier and provenance. It
+  passes the conformance suite in `tests/support`, run as real login roles
+  in `strata_writer`, `strata_reader` and `strata_reader_t2`. ADR-0017 is
+  amended (#22).
