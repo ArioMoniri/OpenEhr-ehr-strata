@@ -237,6 +237,11 @@ def test_entry_nodes_lists_every_resolvable_entry_in_document_order() -> None:
         assert resolve_entry(composition, path) is node
 
 
+def test_entry_nodes_refuses_what_is_not_a_composition() -> None:
+    with pytest.raises(NotACompositionError):
+        entry_nodes({"_type": "SECTION", "items": []})
+
+
 # --- reading through the client -------------------------------------------------
 
 
