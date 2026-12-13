@@ -41,9 +41,11 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tomllib
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -565,10 +567,30 @@ def verify_against_sources(
     Returns:
         A list of problems; empty when the catalogue is faithful.
     """
+    if not clinvar_path.is_file():
+        return [f"the ClinVar file {clinvar_path} does not exist"]
+    if gencc_path is not None and not gencc_path.is_file():
+        return [f"the GenCC file {gencc_path} does not exist"]
     problems: list[str] = []
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    if (provenance["sources"]["gencc"] is None) != (gencc_path is None):
+        return ["the catalogue was built with a GenCC file and none is given, or the reverse"]
+    for label, path in (("ClinVar", clinvar_path), ("GenCC", gencc_path)):
+        if path is not None:
+            expected = provenance["sources"][label.lower()]["sha256"]
+            if _file_digests(path)[0] != expected:
+                problems.append(
+                    f"{path} is not the {label} file the catalogue was built from: "
+                    f"its SHA-256 differs from the provenance record ({expected})"
+                )
+    for section, path in (("catalogue", catalogue_path), ("conditions", conditions_path)):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != provenance[section]["sha256"]:
+            problems.append(
+                f"{path.name}: its SHA-256 differs from the provenance record; "
+                "the file was changed after the build"
+            )
     variants = load_catalogue(catalogue_path)
     conditions = load_conditions(conditions_path)
-    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
     records = provenance["rows"]
     if len(records) != len(variants):
         return [f"{len(variants)} catalogue rows but {len(records)} provenance rows"]
@@ -639,43 +661,71 @@ def verify_against_sources(
 # --- Download and command line ---------------------------------------------
 
 
-def download(url: str, destination: Path) -> dict[str, Any]:
-    """Download ``url`` to ``destination`` and write a metadata file beside it."""
-    destination.parent.mkdir(parents=True, exist_ok=True)
+def _open_https(url: str) -> Any:
+    """Open ``url``, which must be an https URL."""
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise ValueError(f"refusing to download {url}: only https URLs are allowed")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        last_modified = response.headers.get("Last-Modified")
-        etag = response.headers.get("ETag")
-        with destination.open("wb") as handle:
+    return urllib.request.urlopen(request, timeout=120)
+
+
+def download(url: str, destination: Path, expected_md5: str | None = None) -> dict[str, Any]:
+    """Download ``url`` to ``destination`` and write a metadata file beside it.
+
+    The bytes go to a temporary file first. It takes the final name only when
+    the download is complete and, if ``expected_md5`` is given, has that MD5.
+    A failed download leaves nothing behind and keeps an earlier file.
+    """
+    response = _open_https(url)
+    created = not destination.parent.exists()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_name(destination.name + ".part")
+    try:
+        with response, partial.open("wb") as handle:
+            last_modified = response.headers.get("Last-Modified")
+            etag = response.headers.get("ETag")
             for block in iter(lambda: response.read(1 << 20), b""):
                 handle.write(block)
-    metadata: dict[str, Any] = {
-        "last_modified": last_modified,
-        "retrieved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    if etag:
-        metadata["etag"] = etag.strip('"')
+        metadata: dict[str, Any] = {
+            "last_modified": last_modified,
+            "retrieved_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if etag:
+            metadata["etag"] = etag.strip('"')
+        if expected_md5 is not None:
+            actual = _file_digests(partial)[1]
+            if actual != expected_md5:
+                raise ValueError(f"MD5 of {url} is {actual}, the server publishes {expected_md5}")
+            metadata["md5_published"] = expected_md5
+        os.replace(partial, destination)
+    finally:
+        partial.unlink(missing_ok=True)
+        if created and not any(destination.parent.iterdir()):
+            destination.parent.rmdir()
     sidecar = destination.with_name(destination.name + METADATA_SUFFIX)
     sidecar.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return metadata
 
 
 def download_sources(config: SelectionConfig, directory: Path) -> tuple[Path, Path]:
-    """Download ClinVar and GenCC into ``directory``, each into its own folder."""
+    """Download ClinVar and GenCC into ``directory``, each into its own folder.
+
+    The directory must be outside the repository: the source files are large
+    and are never committed.
+    """
+    if directory.resolve().is_relative_to(REPO_ROOT):
+        raise ValueError(
+            f"refusing to download into {directory}: it is inside the repository, "
+            "and source files are never committed"
+        )
     clinvar = directory / "clinvar" / "variant_summary.txt.gz"
     gencc = directory / "gencc" / "gencc-submissions.tsv"
-    print(f"downloading {config.clinvar_url}", file=sys.stderr)
-    metadata = download(config.clinvar_url, clinvar)
+    published = None
     if config.clinvar_md5_url:
-        request = urllib.request.Request(config.clinvar_md5_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with _open_https(config.clinvar_md5_url) as response:
             published = response.read().decode("ascii").split()[0]
-        actual = _file_digests(clinvar)[1]
-        if published != actual:
-            raise ValueError(f"ClinVar MD5 is {actual}, NCBI publishes {published}")
-        metadata["md5_published"] = published
-        sidecar = clinvar.with_name(clinvar.name + METADATA_SUFFIX)
-        sidecar.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    print(f"downloading {config.clinvar_url}", file=sys.stderr)
+    download(config.clinvar_url, clinvar, expected_md5=published)
     print(f"downloading {config.gencc_url}", file=sys.stderr)
     download(config.gencc_url, gencc)
     return clinvar, gencc
@@ -696,9 +746,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     clinvar, gencc = arguments.clinvar, arguments.gencc
     if arguments.download_dir is not None:
-        clinvar, gencc = download_sources(
-            load_selection_config(arguments.config), arguments.download_dir
-        )
+        try:
+            clinvar, gencc = download_sources(
+                load_selection_config(arguments.config), arguments.download_dir
+            )
+        except ValueError as error:
+            parser.error(str(error))
     if clinvar is None:
         parser.error("give --download-dir or --clinvar")
 

@@ -123,6 +123,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
@@ -263,11 +264,13 @@ def row_sha256(variant: Variant) -> str:
 
 def _read_rows(path: Path | None, file_name: str, columns: tuple[str, ...]) -> list[dict[str, str]]:
     """Read a CSV whose header must be exactly ``columns``."""
+    # Bytes are decoded as they are and only the csv module splits lines, so a
+    # value keeps any character ClinVar or GenCC put in it.
     if path is None:
-        text = resources.files("ehr_strata.data.variants").joinpath(file_name).read_text("utf-8")
+        data = resources.files("ehr_strata.data.variants").joinpath(file_name).read_bytes()
     else:
-        text = path.read_text(encoding="utf-8")
-    reader = csv.reader(text.splitlines(keepends=True))
+        data = path.read_bytes()
+    reader = csv.reader(io.StringIO(data.decode("utf-8"), newline=""))
     header = tuple(next(reader, ()))
     if header != columns:
         unknown = sorted(set(header) - set(columns))

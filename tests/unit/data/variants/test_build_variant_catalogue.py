@@ -243,6 +243,10 @@ GENCC_RECORDS = [
     gencc_record("SGC-999007", "GENE3", "MONDO:9990099", "X-linked"),
     # Gene and disease of the pharmacogenomic row.
     gencc_record("SGC-999008", "GENE9", "MONDO:9990009", "Autosomal recessive"),
+    # Gene of variant 21 with a disease ClinVar does not list for it, and a
+    # disease of variant 21 with another gene: neither is joined.
+    gencc_record("SGC-999009", "GENE2", "MONDO:9990077", "X-linked"),
+    gencc_record("SGC-999010", "GENE5", "MONDO:9990022", "X-linked"),
 ]
 
 
@@ -774,6 +778,83 @@ def test_a_condition_value_is_compared_with_its_gencc_field(
     # Changing the mode also changes what the summary column should say.
     assert all("inheritance columns" in p for p in others)
     assert bool(others) == (column == "moi_title")
+
+
+def test_a_provenance_field_is_compared_with_its_gencc_record(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    path = out / "variant_catalogue.provenance.json"
+    provenance = json.loads(path.read_text(encoding="utf-8"))
+    record = next(r for r in provenance["rows"] if r["variation_id"] == 21)
+    record["inheritance_records"][0]["disease_title"] = "SYNTHETIC disease 9990023"
+    path.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    assert verify(script, sources, out) == [
+        "VariationID 21, condition row SGC-999004: provenance disease_title is not the "
+        "value of its record"
+    ]
+
+
+@pytest.mark.parametrize(
+    "sgc_id",
+    [
+        "SGC-999007",  # another gene and another disease
+        "SGC-999009",  # the right gene, a disease the variant does not have
+        "SGC-999010",  # a disease of the variant, another gene
+    ],
+)
+def test_a_real_gencc_record_of_another_gene_or_disease_is_reported(
+    script: ModuleType, tmp_path: Path, sgc_id: str
+) -> None:
+    import hashlib
+
+    kept = [record for record in GENCC_RECORDS if record[0] != "SGC-999005"]
+    sources = write_sources(tmp_path / "one", CLINVAR_LINES, kept)
+    out = tmp_path / "out"
+    build(script, sources, out)
+    # Point the only condition row of variant 21 at a record that exists in
+    # the file but does not belong to the variant, and make every file agree.
+    other = next(r for r in script.read_gencc(sources["gencc"]) if r.fields["sgc_id"] == sgc_id)
+    catalogue = importlib.import_module("ehr_strata.data.variants.catalogue")
+    for column, source in catalogue.GENCC_SOURCE_COLUMNS.items():
+        rewrite_keeping_the_hashes_consistent(
+            out, "variant_conditions.csv", 21, column, other.fields[source]
+        )
+    rewrite_keeping_the_hashes_consistent(
+        out, "variant_catalogue.csv", 21, "mode_of_inheritance", "X-linked"
+    )
+    rewrite_keeping_the_hashes_consistent(
+        out, "variant_catalogue.csv", 21, "inheritance_source", sgc_id
+    )
+    path = out / "variant_catalogue.provenance.json"
+    provenance = json.loads(path.read_text(encoding="utf-8"))
+    record = next(r for r in provenance["rows"] if r["variation_id"] == 21)
+    (item,) = record["inheritance_records"]
+    for name in item:
+        item[name] = other.record_sha256 if name == "source_record_sha256" else other.fields[name]
+    provenance["conditions"]["sha256"] = hashlib.sha256(
+        (out / "variant_conditions.csv").read_bytes()
+    ).hexdigest()
+    path.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    assert verify(script, sources, out) == [
+        f"VariationID 21, condition row {sgc_id}: the GenCC record is for another gene or disease"
+    ]
+
+
+def test_a_row_hash_that_does_not_match_the_row_is_reported(
+    script: ModuleType, sources: dict[str, Path], tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    build(script, sources, out)
+    path = out / "variant_catalogue.provenance.json"
+    provenance = json.loads(path.read_text(encoding="utf-8"))
+    rows = provenance["rows"]
+    rows[0]["catalogue_row_sha256"] = rows[1]["catalogue_row_sha256"]
+    path.write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    assert verify(script, sources, out) == [
+        "VariationID 9: the catalogue row differs from the row that was built"
+    ]
 
 
 def test_a_file_changed_after_the_build_is_reported_by_its_checksum(
