@@ -234,7 +234,8 @@ Keep a Changelog; the project has not made a release yet.
   as evidence) and `RelativeLinkSource` (`patient_to_relative`, from the
   proband entries a relative link names to the relative's own Tier 2 records,
   only while every link of the pair has `disclosure_allowed` exactly `True`;
-  anything malformed closes its link ID and pair). `RelativeLink` and
+  anything malformed closes its link ID and pair, and an entry named by
+  links to two relatives closes both). `RelativeLink` and
   `EntryRef` are new contracts in `ehr_strata.contracts`; the ADR-0012
   amendment records them, the variant naming convention (also referenced in
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.

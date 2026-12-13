@@ -449,7 +449,8 @@ class RelativeLinkSource:
     EHR, has a relative as its subject and carries the link's relationship
     code, to each record of the relative's EHR that is in Tier 2 and whose
     subject is the relative themself (``subject_is_relative`` false): the
-    relative's own variant results, never the relative's family history
+    relative's own Tier 2 records (in practice their variant results), never
+    the relative's family history
     about third people, and nothing outside Tier 2. The relationship code is
     a guard, not a selector: two siblings with the same code are told apart
     by the entries each link names. Evidence: ``{"relative_link": <link_id>,
@@ -465,6 +466,8 @@ class RelativeLinkSource:
       (a non-blank string), every entry with that link ID is closed; if it
       names a proband and a relative EHR, every link for that pair is closed;
     * a link ID given twice with different content is closed;
+    * every link that names an entry also named by a link of the same
+      proband to another relative's EHR is closed, whatever the flags;
     * every link for a (proband, relative) pair is closed if any link for
       that pair has ``disclosure_allowed`` other than ``True``.
 
@@ -486,6 +489,7 @@ class RelativeLinkSource:
         seen: dict[str, RelativeLink] = {}
         closed_ids: set[str] = set()
         closed_pairs: set[tuple[UUID, UUID]] = set()
+        relatives_of_entry: dict[tuple[UUID, EntryRef], set[UUID]] = defaultdict(set)
         for index, entry in enumerate(relative_links):
             link = _parse_link(entry)
             if link is None:
@@ -499,11 +503,19 @@ class RelativeLinkSource:
                 continue
             if link.disclosure_allowed is not True:
                 closed_pairs.add((link.proband_ehr_id, link.relative_ehr_id))
+            for ref in link.proband_entries:
+                relatives_of_entry[(link.proband_ehr_id, ref)].add(link.relative_ehr_id)
             earlier = seen.setdefault(link.link_id, link)
             if earlier != link:
                 closed_ids.add(link.link_id)
+        # One entry of the proband is about one relative: an entry named by
+        # links to two relatives closes every link that names it.
+        ambiguous = {key for key, relatives in relatives_of_entry.items() if len(relatives) > 1}
+        for link_id, link in seen.items():
+            if any((link.proband_ehr_id, ref) in ambiguous for ref in link.proband_entries):
+                closed_ids.add(link_id)
         for link_id in sorted(closed_ids & set(seen)):
-            _LOG.warning("relative link %s is closed: given twice with other content", link_id)
+            _LOG.warning("relative link %s is closed", link_id)
         self._links: tuple[RelativeLink, ...] = tuple(
             link
             for link_id, link in sorted(seen.items())

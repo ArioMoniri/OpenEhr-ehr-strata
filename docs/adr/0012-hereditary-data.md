@@ -86,7 +86,8 @@ proband's entries are about that relative.
   a named entry with another code gives no edge.
 - **Destinations:** the records of the relative's EHR that are in Tier 2
   and whose subject is the relative themself (`subject_is_relative` false).
-  These are the relative's own variant results. The relative's own family
+  These are the relative's own Tier 2 records (in practice their variant
+  results). The relative's own family
   history about third people is never reached, and neither is anything
   outside Tier 2.
 - **Closed by default:**
@@ -95,6 +96,9 @@ proband's entries are about that relative.
     closed, and if it names a proband and a relative EHR, every link for
     that pair is closed;
   - a link ID given twice with different content is closed;
+  - every link that names an `EntryRef` also named by a link of the same
+    proband to a different relative's EHR is closed, whatever the flags: one
+    entry is about one relative;
   - if any link for a (proband, relative) pair has `disclosure_allowed`
     other than `True`, the whole pair is closed;
   - a `RelativeLink` object is validated again from its dump, so one built
