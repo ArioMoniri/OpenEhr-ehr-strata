@@ -292,6 +292,22 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
   EHRbase's internal node index as a string (`c0.`, `c1.`, `c10.`, `c11.`,
   `c2.`, ...): document order for at most ten entries in `content`, not
   beyond (pinned by `test_flatten_roundtrip.py`).
+- **Whole compositions and entry archetypes (issue 36, checked 2026-12-13).**
+  `SELECT c/uid/value AS uid, v/commit_audit/time_committed AS committed,
+  c AS composition FROM EHR e CONTAINS VERSION v CONTAINS COMPOSITION c
+  WHERE e/ehr_id/value = $ehr_id ORDER BY v/commit_audit/time_committed
+  ASC, c/uid/value ASC` works with `offset` and `fetch`; the `c` of each
+  row is the same canonical JSON as `GET` of that version (document order
+  included). `CONTAINS ENTRY en` (the abstract class) matches entries of
+  any entry class, and `WHERE en/archetype_node_id = $archetype_id` takes
+  the archetype ID as a parameter. Without `DISTINCT` such a query gives a
+  row per matching entry, the composition repeated; `SELECT DISTINCT`, with
+  `c` in the list, the `ORDER BY` above and `fetch` of 1, gives each
+  composition once. Query text over several lines is accepted. Pinned by
+  `tests/integration/test_flat_aql.py`. `WHERE … EXISTS` is 400 "Not
+  implemented: WHERE: EXISTS operator is not supported" (probed once).
+  An entry inside a SECTION was not tried: the repository has no template
+  with sections that accepts content.
 - RM `links`: `SELECT o/links` and `o/links/target/value` work for an ENTRY
   and for the composition. Each link is a row of its own: an entry with two
   links gives two rows, an entry without links one row with `null`. This is

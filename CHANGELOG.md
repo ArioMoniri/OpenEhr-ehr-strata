@@ -308,3 +308,15 @@ Keep a Changelog; the project has not made a release yet.
   The resolver does no tier filtering and also returns entries without a
   record; callers check tier and scope first. Ordinals have at most 18 digits.
   Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).
+- Flat AQL mode, `ehr_strata.retrieval.flat_aql.FlatAqlRetriever`: the
+  baseline against EHRbase alone. Two AQL queries
+  (`ehr_strata.retrieval.aql_library`, chosen by the archetype filter) read
+  the requested EHR's compositions with UID and commit time; each is
+  flattened (entry paths in document order), tiered with the rule file and
+  overrides at the request's or the configured `as_of`, filtered on the
+  flattened values (numbers as numbers), matched to the question by shared
+  words, and listed newest first, at most `k_per_tier` per tier. No index is
+  read; Tier 2 records are dropped before anything else is read from them
+  for a caller without the scope. Passes the conformance suite in memory and
+  on EHRbase 2.40.0, also with the index database stopped. ADR-0022 amended;
+  new AQL facts in `docs/openehr-client.md` (#36).

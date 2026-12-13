@@ -501,12 +501,12 @@ async def test_time_and_code_filters_are_applied_to_the_flattened_records() -> N
 
 
 async def test_tiers_are_assigned_at_the_requests_as_of_or_the_configured_instant() -> None:
-    # An entry of an archetype the rule file does not know is in Tier 0 while
-    # it is recent (UNKNOWN-ARCHETYPE-RECENT, 30 days) and unassigned after.
+    # A recent observation of an archetype the rule file does not know is in
+    # Tier 0 (both rules read 30 days back from as_of) and unassigned after.
     retriever, _ = real(stored(1, [entry("SYNTHETIC alpha", "2026-11-21T10:00:00Z")]))
     configured = await retriever.retrieve(ask(), scope())
     (item,) = configured.tier0
-    assert item.rules_fired == ("UNKNOWN-ARCHETYPE-RECENT",)
+    assert item.rules_fired == ("T0-RECENT-OBSERVATION-OR-INSTRUCTION", "UNKNOWN-ARCHETYPE-RECENT")
     assert configured.index_version.as_of == AS_OF
     assert configured.index_version.rules_version == RULES.version
     later = AS_OF + timedelta(days=60)
@@ -644,7 +644,26 @@ def test_the_assignment_instant_must_carry_an_offset() -> None:
         FlatAqlRetriever(FakeCdr([]), RuleTiering(RULES), as_of=datetime(2026, 12, 1))
 
 
-def test_rule_tiering_uses_the_rule_file_and_overrides() -> None:
+def test_the_page_size_is_at_least_one() -> None:
+    with pytest.raises(ValueError, match="page_size"):
+        FlatAqlRetriever(FakeCdr([]), RuleTiering(RULES), as_of=AS_OF, page_size=0)
+
+
+async def test_a_result_without_the_librarys_columns_is_an_error() -> None:
+    class Renamed(_RowsCdr):
+        async def query_all(
+            self, q: str, parameters: Mapping[str, Any] | None = None, *, page_size: int = 1000
+        ) -> AqlResult:
+            result = await super().query_all(q, parameters, page_size=page_size)
+            columns = (AqlColumn(name="#0"), *result.columns[1:])
+            return AqlResult(columns=columns, rows=result.rows)
+
+    retriever = FlatAqlRetriever(Renamed([]), RuleTiering(RULES), as_of=AS_OF)
+    with pytest.raises(RuntimeError, match="columns"):
+        await retriever.retrieve(ask(), scope())
+
+
+def test_rule_tiering_names_and_uses_the_rule_file() -> None:
     tiering = RuleTiering(RULES)
     assert tiering.rules_version == RULES.version
     record = make_record(1)

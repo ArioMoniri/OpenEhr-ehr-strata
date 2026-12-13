@@ -402,6 +402,13 @@ async def test_a_tier2_entry_in_a_shared_composition_leaks_nothing(
         MinimalEntry("SYNTHETIC alpha relative", text_value(SECRET), "2026-11-28T10:00:00Z", True),
     ]
     uid = await _commit(client, ehr, entries)
+    # Two entries of the archetype: CONTAINS ENTRY gives a row for each, and
+    # DISTINCT, which the library's query has, one for the composition.
+    params = {"ehr_id": str(ehr), "archetype_id": OBSERVATION}
+    with_entry = await client.query_all(COMPOSITIONS_WITH_ENTRY.text, params, page_size=1)
+    assert [row[0] for row in with_entry.rows] == [uid]
+    per_entry = COMPOSITIONS_WITH_ENTRY.text.replace("SELECT DISTINCT", "SELECT", 1)
+    assert [row[0] for row in (await client.query_all(per_entry, params)).rows] == [uid, uid]
     retriever = FlatAqlRetriever(client, RuleTiering(RULES), as_of=AS_OF)
     req = RetrievalRequest(ehr_id=ehr, question="alpha", mode="flat_aql")
     whole = await retriever.retrieve(
