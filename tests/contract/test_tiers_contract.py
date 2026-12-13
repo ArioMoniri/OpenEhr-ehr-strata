@@ -146,7 +146,8 @@ def test_tiers_reject_non_tier_members_in_any_container(
     container: Callable[[Iterable[object]], object], bad: object
 ) -> None:
     with pytest.raises(ValidationError) as excinfo:
-        TierAssignment(**assignment_kwargs(tiers=container([1, bad]), band=None))
+        # 2 as the companion: a set would merge True into 1 and False into 0.
+        TierAssignment(**assignment_kwargs(tiers=container([2, bad]), band=None))
     assert {error["loc"][0] for error in excinfo.value.errors()} == {"tiers"}
 
 

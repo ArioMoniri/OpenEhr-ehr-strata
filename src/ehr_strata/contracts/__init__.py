@@ -13,6 +13,7 @@ from ehr_strata.contracts.tiers import (
     RuleDocumentError,
     Tier,
     TierAssignment,
+    combine_bands,
     load_rule_schema,
     validate_rule_document,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "RuleDocumentError",
     "Tier",
     "TierAssignment",
+    "combine_bands",
     "load_rule_schema",
     "validate_rule_document",
 ]

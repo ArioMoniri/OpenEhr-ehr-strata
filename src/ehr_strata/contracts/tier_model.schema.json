@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ehr-strata tier rule file",
-  "description": "Schema of rules/tier_model.yaml. Tier rules are data: each rule has a condition over the fields of a canonical record and the set of tiers it assigns. The condition language is closed; an unknown key anywhere is an error. Rule ids must also be unique, which ehr_strata.contracts.validate_rule_document checks because JSON Schema cannot.",
+  "description": "Schema of rules/tier_model.yaml. Tier rules are data: each rule has a condition over the fields of a canonical record and the set of tiers it assigns. The condition language is closed; an unknown key anywhere is an error. The outcome of a rule set never depends on the order of its rules. ehr_strata.contracts.validate_rule_document applies this schema and the checks JSON Schema cannot make: rule ids are unique, an integer is not written as a float (1.0), and a referenced setting is defined.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "rules"],
@@ -41,7 +41,7 @@
       "required": ["id", "description", "assign", "when"],
       "properties": {
         "id": {
-          "description": "Unique within the file; reported in TierAssignment.rules_fired.",
+          "description": "Unique within the file; reported in TierAssignment.rules_fired. The whole string must match the pattern. Validators whose '$' also matches before a final newline (Python) need the extra check that ehr_strata.contracts.validate_rule_document makes.",
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9_-]*$"
         },
@@ -53,20 +53,16 @@
           "description": "Tiers the rule adds to the membership set. Empty only for a rule that reports a record as unassigned (report: true).",
           "type": "array",
           "uniqueItems": true,
-          "items": {"type": "integer", "enum": [0, 1, 2]}
+          "items": {"enum": [0, 1, 2]}
         },
         "band": {
-          "description": "Tier 0 band (ADR-0013) the rule gives the record. Only on a rule that assigns tier 0.",
+          "description": "Tier 0 band (ADR-0013) this rule votes for. Required on a rule that assigns tier 0 and forbidden on any other. When several tier 0 rules fire for a record, its band is current if any of them says current, otherwise past.",
           "type": "string",
           "enum": ["current", "past"]
         },
         "report": {
           "description": "List the records this rule matches in the unassigned report.",
           "type": "boolean"
-        },
-        "priority": {
-          "description": "Integer used by the rules engine to order rules.",
-          "type": "integer"
         },
         "when": {"$ref": "#/$defs/condition"}
       },
@@ -76,8 +72,9 @@
           "then": {"properties": {"report": {"const": true}}, "required": ["report"]}
         },
         {
-          "if": {"required": ["band"]},
-          "then": {"properties": {"assign": {"contains": {"const": 0}}}}
+          "if": {"properties": {"assign": {"type": "array", "contains": {"const": 0}}}, "required": ["assign"]},
+          "then": {"required": ["band"]},
+          "else": {"properties": {"band": {"not": {}}}}
         }
       ]
     },

@@ -7,22 +7,64 @@ pins them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime
-from types import MappingProxyType
-from typing import Literal, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 
 # OBJECT_VERSION_ID (openEHR RM, base types): object id, creating system id and
-# version tree id joined by "::". The object id is a UUID here; the version tree
-# id is a trunk version, optionally followed by branch number and branch version.
+# version tree id joined by "::". The object id is a UUID here. The system id
+# is non-empty, has no whitespace and no "::"; single colons are allowed inside
+# it ("host:8080"), not at its ends. The version tree id is a trunk version,
+# optionally followed by branch number and branch version.
 OBJECT_VERSION_ID_PATTERN = (
     r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-    r"::[^:\s]+"
+    r"::[^\s:]+(?::[^\s:]+)*"
     r"::[1-9][0-9]*(?:\.[1-9][0-9]*\.[1-9][0-9]*)?$"
 )
+
+
+class _FrozenDict(Mapping[str, str]):
+    """A read-only, hashable mapping that pickles and copies like a value.
+
+    ``types.MappingProxyType`` is read-only but can be neither pickled, deep
+    copied nor hashed, which would make every model holding one unusable in a
+    set, a cache key or a worker process.
+    """
+
+    __slots__ = ("_data",)
+    _data: dict[str, str]
+
+    def __init__(self, data: Mapping[str, str]) -> None:
+        object.__setattr__(self, "_data", dict(data))
+
+    def __getitem__(self, key: str) -> str:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Mapping):
+            return dict(other) == self._data
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash(frozenset(self._data.items()))
+
+    def __repr__(self) -> str:
+        return repr(self._data)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"{type(self).__name__} is read-only")
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (dict(self._data),))
 
 
 def ensure_aware(value: datetime) -> datetime:
@@ -128,7 +170,7 @@ class CanonicalRecord(BaseModel, frozen=True, extra="forbid"):
     @classmethod
     def _freeze_qualifiers(cls, value: Mapping[str, str]) -> Mapping[str, str]:
         # A frozen model with a mutable dict inside would not be immutable.
-        return MappingProxyType(dict(value))
+        return _FrozenDict(value)
 
     @field_serializer("qualifiers")
     def _plain_qualifiers(self, value: Mapping[str, str]) -> dict[str, str]:

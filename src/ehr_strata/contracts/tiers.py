@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime
 from functools import cache
 from importlib import resources
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, get_args
 
 # jsonschema ships no type information; the stub package would be a second
 # dependency, so its validator is treated as Any here.
@@ -28,6 +28,8 @@ Band = Literal["current", "past"]
 
 RULE_SCHEMA_RESOURCE = "tier_model.schema.json"
 # The same pattern is in the schema; a contract test keeps the two in step.
+# Python's "$" also matches before a final newline, so in Python the schema
+# pattern is advisory: the checks here match the whole string instead.
 RULE_ID_PATTERN = r"^[A-Z][A-Z0-9_-]*$"
 _RULE_ID = re.compile(RULE_ID_PATTERN.removeprefix("^").removesuffix("$"))
 _SETTING_REFERENCES = {
@@ -70,13 +72,17 @@ class TierAssignment(BaseModel, frozen=True, extra="forbid"):
 
     @field_validator("tiers", mode="before")
     @classmethod
-    def _no_booleans(cls, value: object) -> object:
-        # True == 1 in Python, so it would pass as tier 1 and serialise as "true".
-        if isinstance(value, (set, frozenset, list, tuple)) and any(
-            isinstance(item, bool) for item in value
-        ):
-            raise ValueError("tiers must be the integers 0, 1 or 2, not booleans")
-        return value
+    def _only_tiers(cls, value: object) -> object:
+        # Lax validation would take True as tier 1 (True == 1 in Python). The
+        # members are checked here for every kind of iterable, including ones
+        # that can be read only once.
+        if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, Iterable):
+            return value
+        members = list(value)
+        for member in members:
+            if isinstance(member, bool) or (isinstance(member, float) and not member.is_integer()):
+                raise ValueError(f"tiers must be the integers 0, 1 or 2, not {member!r}")
+        return members
 
     @field_validator("rules_fired")
     @classmethod
@@ -102,6 +108,26 @@ class TierAssignment(BaseModel, frozen=True, extra="forbid"):
     def _tiers_in_order(self, value: frozenset[Tier]) -> list[Tier]:
         # A set has no order; a fixed one keeps stored JSON and diffs stable.
         return sorted(value)
+
+
+def combine_bands(bands: Iterable[Band]) -> Band | None:
+    """Combine the bands of the tier 0 rules that fired for one record.
+
+    Every rule that assigns tier 0 states a band. When several fire, the
+    record is ``current`` if any of them says ``current``, otherwise ``past``.
+    With no tier 0 rule there is no band. The result does not depend on the
+    order of ``bands`` or on how often a band occurs.
+
+    Raises:
+        ValueError: if an element is not a band.
+    """
+    seen = set(bands)
+    unknown = seen - set(get_args(Band))
+    if unknown:
+        raise ValueError(f"not a band: {sorted(map(repr, unknown))}")
+    if "current" in seen:
+        return "current"
+    return "past" if seen else None
 
 
 class RuleDocumentError(ValueError):
@@ -153,60 +179,105 @@ def _location(path: Sequence[str | int]) -> str:
     return text or "(document)"
 
 
-def _duplicate_ids(document: Any) -> Iterator[str]:
+def _rules(document: Any) -> Iterator[tuple[int, Mapping[str, Any]]]:
+    """Yield (index, rule) for every rule that is at least a mapping."""
     rules = document.get("rules") if isinstance(document, Mapping) else None
-    if not isinstance(rules, list):
-        return
+    if isinstance(rules, list):
+        for index, rule in enumerate(rules):
+            if isinstance(rule, Mapping):
+                yield index, rule
+
+
+def _rule_id_problems(document: Any) -> Iterator[str]:
+    """Report ids the Python pattern match lets through wrongly, and duplicates."""
     first_seen: dict[str, int] = {}
-    for index, rule in enumerate(rules):
-        rule_id = rule.get("id") if isinstance(rule, Mapping) else None
+    for index, rule in _rules(document):
+        rule_id = rule.get("id")
         if not isinstance(rule_id, str):
             continue
-        if rule_id in first_seen:
+        here = _location(("rules", index, "id"))
+        if not _RULE_ID.fullmatch(rule_id):
+            if re.search(RULE_ID_PATTERN, rule_id):
+                # Otherwise the schema has reported it already.
+                yield f"{here}: {rule_id!r} does not match {RULE_ID_PATTERN!r}"
+        elif rule_id in first_seen:
             first = _location(("rules", first_seen[rule_id]))
-            here = _location(("rules", index, "id"))
             yield f"{here}: duplicate rule id {rule_id!r} (first used at {first})"
         else:
             first_seen[rule_id] = index
 
 
-def _setting_references(node: Any, path: tuple[str | int, ...]) -> Iterator[tuple[str, str]]:
-    """Yield (location, reference) for every ``$setting`` used under ``node``."""
+def _integral_float(value: object, path: tuple[str | int, ...]) -> Iterator[str]:
+    # JSON Schema counts 1.0 as an integer. A float that is not integral is
+    # reported by the schema, so only the integral ones are reported here.
+    if isinstance(value, float) and value.is_integer():
+        yield f"{_location(path)}: {value!r} is a float; an integer is required"
+
+
+def _within_days(
+    node: Any, path: tuple[str | int, ...]
+) -> Iterator[tuple[tuple[str | int, ...], Any]]:
+    """Yield (path, value) of every ``within_days.days`` under ``node``."""
     if isinstance(node, list):
         for index, child in enumerate(node):
-            yield from _setting_references(child, (*path, index))
+            yield from _within_days(child, (*path, index))
     elif isinstance(node, Mapping):
         for key, child in node.items():
             if key == "within_days" and isinstance(child, Mapping):
-                days = child.get("days")
-                if isinstance(days, str) and days in _SETTING_REFERENCES:
-                    yield _location((*path, key, "days")), days
+                yield (*path, key, "days"), child.get("days")
             else:
-                yield from _setting_references(child, (*path, key))
+                yield from _within_days(child, (*path, key))
+
+
+def _float_integers(document: Any) -> Iterator[str]:
+    settings = document.get("settings") if isinstance(document, Mapping) else None
+    if isinstance(settings, Mapping):
+        for name in _SETTING_REFERENCES.values():
+            yield from _integral_float(settings.get(name), ("settings", name))
+    for index, rule in _rules(document):
+        assign = rule.get("assign")
+        if isinstance(assign, list):
+            for position, tier in enumerate(assign):
+                yield from _integral_float(tier, ("rules", index, "assign", position))
+        for path, days in _within_days(rule.get("when"), ("rules", index, "when")):
+            yield from _integral_float(days, path)
 
 
 def _missing_settings(document: Any) -> Iterator[str]:
-    rules = document.get("rules") if isinstance(document, Mapping) else None
-    if not isinstance(rules, list):
-        return
-    settings = document.get("settings")
+    settings = document.get("settings") if isinstance(document, Mapping) else None
     defined = settings.keys() if isinstance(settings, Mapping) else set()
-    for index, rule in enumerate(rules):
-        if not isinstance(rule, Mapping):
-            continue
-        for location, reference in _setting_references(rule.get("when"), ("rules", index, "when")):
-            name = _SETTING_REFERENCES[reference]
-            if name not in defined:
-                yield f"{location}: {reference!r} is used but settings.{name} is not defined"
+    for index, rule in _rules(document):
+        for path, days in _within_days(rule.get("when"), ("rules", index, "when")):
+            name = _SETTING_REFERENCES.get(days) if isinstance(days, str) else None
+            if name is not None and name not in defined:
+                yield f"{_location(path)}: {days!r} is used but settings.{name} is not defined"
+
+
+def _message(error: Any) -> str:
+    # The schema forbids `band` with a subschema nothing can satisfy, whose
+    # own message ("should not be valid under {}") says nothing to an author.
+    schema_path = list(error.absolute_schema_path)
+    if schema_path[-4:] == ["else", "properties", "band", "not"]:
+        return "band is only allowed on a rule that assigns tier 0"
+    message: str = error.message
+    return message
 
 
 def validate_rule_document(doc: dict[str, Any]) -> None:
     """Check that ``doc`` is a well-formed tier rule document.
 
     ``doc`` is the parsed content of a rule file. It is checked against the
-    schema returned by :func:`load_rule_schema` and against two rules the
-    schema cannot express: rule ids are unique, and a setting that a
-    condition refers to (``"$recent_days"``) is defined under ``settings``.
+    schema returned by :func:`load_rule_schema` and against four rules the
+    schema cannot express, or cannot express reliably in Python:
+
+    - rule ids are unique;
+    - a rule id matches the id pattern as a whole string (the schema pattern
+      alone would accept an id that ends in a newline);
+    - where an integer is meant (``assign``, ``days``, the settings), a float
+      such as ``1.0`` is rejected;
+    - a setting that a condition refers to (``"$recent_days"``) is defined
+      under ``settings``.
+
     The document is not modified and no rule is evaluated.
 
     Raises:
@@ -214,10 +285,11 @@ def validate_rule_document(doc: dict[str, Any]) -> None:
             problem found, not only the first.
     """
     problems = {
-        f"{_location(tuple(error.absolute_path))}: {error.message}"
+        f"{_location(tuple(error.absolute_path))}: {_message(error)}"
         for error in _validator().iter_errors(doc)
     }
-    problems.update(_duplicate_ids(doc))
+    problems.update(_rule_id_problems(doc))
+    problems.update(_float_integers(doc))
     problems.update(_missing_settings(doc))
     if problems:
         raise RuleDocumentError(sorted(problems))
