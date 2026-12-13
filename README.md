@@ -1,0 +1,50 @@
+# ehr-strata
+
+A tiered context index over openEHR records. It sits on top of an openEHR
+clinical data repository (EHRbase), organises each patient's entries into three
+linked tiers (Tier 0 acute, Tier 1 chronic, Tier 2 hereditary) and returns them
+in the order a clinician reads a record. It is a fellowship project for openEHR
+International.
+
+**Status: early development.** This repository currently holds the planning
+documents and the package skeleton. Nothing here is ready for use.
+
+## Scope and non-goals
+
+- In scope: a tier model written as data, a derived index that can be dropped
+  and rebuilt from EHRbase through the openEHR REST API and AQL, retrieval
+  behind a REST service and an MCP server, and an evaluation harness.
+- Retrieval support only: no diagnosis, no treatment recommendation and no
+  decision-support logic.
+- Not a clinical data repository and not a production deployment.
+- Every returned item carries its composition UID and the path within it.
+
+The full specification is in [`docs/SPEC.md`](docs/SPEC.md); decisions are
+recorded in [`docs/adr/`](docs/adr/).
+
+## Data
+
+No real patient data is used, including de-identified real datasets. All data
+in this project is synthetic.
+
+## Development
+
+Requirements: Python 3.12 or later, [uv](https://docs.astral.sh/uv/) and make.
+
+```bash
+make setup      # install the locked dependencies into .venv
+make lint       # ruff check, ruff format --check, skip-marker check
+make typecheck  # mypy --strict src
+make test       # unit, contract and property tests (no services)
+```
+
+Or in one go: `make setup lint typecheck test`. `make format` applies
+formatting and safe lint fixes.
+
+Every dependency is pinned to an exact version in `pyproject.toml` and locked
+in `uv.lock`. A skipped or expected-to-fail test must name an issue (`#123`) in
+its reason; `scripts/check_skips.py` enforces this as part of `make lint`.
+
+## Licence
+
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
