@@ -1,40 +1,53 @@
-"""The v0.1 rule file, rule by rule (issue 17, SPEC section 6).
+"""The shipped rule file, rule by rule (issues 17 and 69, SPEC section 6).
 
 Criterion 1: each rule in ``rules/tier_model.yaml`` has at least one test in
 which it fires and one in which it does not.
 Criterion 2: membership is a set; Acute-on-chronic is in tiers {0, 1}.
 Criterion 3: an unknown archetype is Tier 0 if recent, otherwise unassigned,
 and never dropped.
+Issue 69: a hereditary entry is in Tier 2 only, whatever the version or
+specialisation of its archetype and wherever the variant result sits in it;
+the rule file has one list of known archetypes.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 from tier_factory import (
     ACTIVE,
     ACUTE,
     ACUTE_ON_CHRONIC,
     ADVERSE_REACTION,
+    ANALYTE_CLUSTER,
     AS_OF,
     BLOOD_PRESSURE,
     CHRONIC,
-    CONTAINS_VARIANT,
     FAMILY_HISTORY,
+    FAMILY_HISTORY_OTHER_VERSIONS,
+    FAMILY_HISTORY_SPECIALISED,
     INACTIVE,
     LAB_RESULT,
     MEDICATION_ACTION,
     MEDICATION_ORDER,
     NEW,
+    OLD_CONTAINS_QUALIFIER,
     ONGOING,
     PROBLEM,
+    QUALIFIER_CLUSTER,
+    SPECIMEN_CLUSTER,
     UNKNOWN,
+    VARIANT_CLUSTER,
+    VARIANT_CLUSTER_OTHER_VERSION,
+    VARIANT_CLUSTER_SPECIALISED,
     make_record,
 )
 
-from ehr_strata.contracts import CanonicalRecord, TierAssignment
+from ehr_strata.contracts import CanonicalRecord, RuleDocumentError, TierAssignment
 from ehr_strata.tiers import RuleSet, assign, load_rules
 
 
@@ -114,10 +127,21 @@ FIRES: dict[str, list[Case]] = {
         case(archetype="openEHR-EHR-EVALUATION.family_history.v1"),
         case(archetype="openEHR-EHR-EVALUATION.family_history.v3", age_days=900),
         case(archetype=FAMILY_HISTORY, composition_category="persistent", age_days=5000),
+        # Any specialisation.
+        case(archetype=FAMILY_HISTORY_SPECIALISED),
     ],
     "T2-GENOMIC-VARIANT": [
-        case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "true"}),
-        case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "true"}, age_days=4000),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER,)),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER,), age_days=4000),
+        # Among other clusters, in another version, or specialised.
+        case(
+            archetype=LAB_RESULT,
+            contained_archetypes=(ANALYTE_CLUSTER, SPECIMEN_CLUSTER, VARIANT_CLUSTER),
+        ),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER_OTHER_VERSION,)),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER_SPECIALISED,)),
+        # Inside an entry of any archetype.
+        case(archetype=UNKNOWN, contained_archetypes=(VARIANT_CLUSTER,), age_days=900),
     ],
     "T2-RELATIVE-SUBJECT": [
         case(subject_is_relative=True),
@@ -146,7 +170,7 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
         case(age_days=15),
         case(subject_is_relative=True),
         case(archetype=FAMILY_HISTORY),
-        case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "true"}),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER,)),
         case(composition_category="persistent"),
         case(composition_category="episodic"),
         case(archetype=UNKNOWN),
@@ -167,7 +191,7 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
         # An action is neither an observation nor an instruction.
         case(archetype=MEDICATION_ACTION),
         case(subject_is_relative=True),
-        case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "true"}),
+        case(archetype=LAB_RESULT, contained_archetypes=(VARIANT_CLUSTER,)),
         case(archetype=PROBLEM),
         case(entry_time=None),
     ],
@@ -216,7 +240,11 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
     ],
     "T2-GENOMIC-VARIANT": [
         case(archetype=LAB_RESULT),
-        case(archetype=LAB_RESULT, qualifiers={CONTAINS_VARIANT: "false"}),
+        case(archetype=LAB_RESULT, contained_archetypes=(ANALYTE_CLUSTER, SPECIMEN_CLUSTER)),
+        # The qualifier convention of rule file 0.1 has no meaning any more.
+        case(archetype=LAB_RESULT, qualifiers={OLD_CONTAINS_QUALIFIER: "true"}),
+        # The entry's own archetype is not contained in it.
+        case(archetype="openEHR-EHR-CLUSTER.genomic_variant_result.v1"),
     ],
     "T2-RELATIVE-SUBJECT": [case()],
     "EPISODIC-COMPOSITION-NO-RULE": [
@@ -267,8 +295,8 @@ def test_every_rule_in_the_file_has_both_kinds_of_case(rules: RuleSet) -> None:
     assert all(FIRES[rule_id] and DOES_NOT_FIRE[rule_id] for rule_id in in_file)
 
 
-def test_rule_file_is_version_0_1_with_both_windows(rules: RuleSet) -> None:
-    assert rules.version == "0.1"
+def test_rule_file_is_version_0_2_with_both_windows(rules: RuleSet) -> None:
+    assert rules.version == "0.2"
     assert rules.settings.recent_days == 30
     assert rules.settings.episode_window_days == 14
     assert all(rule.description for rule in rules.rules)
@@ -387,8 +415,18 @@ def test_recent_long_term_medication_order_is_in_0_and_1(rules: RuleSet) -> None
             "archetype": "openEHR-EHR-EVALUATION.family_history.v0",
             "composition_category": "persistent",
         },
-        {"archetype": LAB_RESULT, "qualifiers": {CONTAINS_VARIANT: "true"}},
-        {"archetype": LAB_RESULT, "qualifiers": {CONTAINS_VARIANT: "true"}, "age_days": 4000},
+        *({"archetype": archetype, "age_days": 900} for archetype in FAMILY_HISTORY_OTHER_VERSIONS),
+        {"archetype": FAMILY_HISTORY_SPECIALISED},
+        {"archetype": FAMILY_HISTORY_SPECIALISED, "composition_category": "persistent"},
+        {"archetype": LAB_RESULT, "contained_archetypes": (VARIANT_CLUSTER,)},
+        {"archetype": LAB_RESULT, "contained_archetypes": (VARIANT_CLUSTER,), "age_days": 4000},
+        {
+            "archetype": LAB_RESULT,
+            "contained_archetypes": (QUALIFIER_CLUSTER, VARIANT_CLUSTER_OTHER_VERSION),
+            "composition_category": "persistent",
+        },
+        {"archetype": PROBLEM, "contained_archetypes": (VARIANT_CLUSTER_SPECIALISED,)},
+        {"archetype": UNKNOWN, "contained_archetypes": (VARIANT_CLUSTER,)},
         {"subject_is_relative": True},
         {
             "archetype": PROBLEM,
@@ -407,6 +445,21 @@ def test_hereditary_entries_are_in_tier_2_only(rules: RuleSet, changes: dict[str
     assert all(rule_id.startswith("T2-") for rule_id in result.rules_fired)
 
 
+def _named_patterns(node: Any) -> set[str]:
+    """Every ``archetype`` and ``contains_archetype`` value under ``node``."""
+    if isinstance(node, list):
+        return set().union(*map(_named_patterns, node)) if node else set()
+    if isinstance(node, dict):
+        found: set[str] = set()
+        for key, value in node.items():
+            if key in ("archetype", "contains_archetype"):
+                found.add(value)
+            else:
+                found |= _named_patterns(value)
+        return found
+    return set()
+
+
 def test_every_archetype_the_rules_name_is_listed_in_the_spec_or_adr_0005(
     rules: RuleSet, repo_root: Path
 ) -> None:
@@ -416,12 +469,17 @@ def test_every_archetype_the_rules_name_is_listed_in_the_spec_or_adr_0005(
     documented = (repo_root / "docs" / "SPEC.md").read_text(encoding="utf-8") + (
         repo_root / "docs" / "adr" / "0005-templates.md"
     ).read_text(encoding="utf-8")
-    assert rules.known_archetypes, "the rule file names no archetype"
-    for pattern in rules.known_archetypes:
+    document = yaml.safe_load((repo_root / "rules" / "tier_model.yaml").read_text("utf-8"))
+    patterns = set(rules.known_archetypes) | _named_patterns(document["rules"])
+    assert set(rules.known_archetypes) == set(document["known_archetypes"])
+    assert len(patterns) > len(rules.known_archetypes)
+    for pattern in patterns:
         assert pattern.startswith("openEHR-EHR-"), pattern
         rm_type, concept, version = pattern.removeprefix("openEHR-EHR-").split(".")
-        assert "*" not in rm_type + concept, f"{pattern}: only the version may be a wildcard"
-        # "v*" is any version of a documented archetype.
+        # "-*" after the concept is any specialisation, "v*" any version, of
+        # a documented archetype; no other wildcard is used.
+        concept = concept.removesuffix("-*")
+        assert "*" not in rm_type + concept, f"{pattern}: only version and specialisation"
         version = version.removesuffix("*")
         assert f"{rm_type}.{concept}.{version}" in documented or (
             # ADR-0005 lists the vital signs by concept and version only.
@@ -547,13 +605,50 @@ def test_old_entry_of_a_known_archetype_in_a_persistent_composition_is_tier_1(
     assert "T1-PERSISTENT" in result.rules_fired
 
 
-def test_the_rule_file_knows_exactly_the_listed_archetypes_and_family_history(
-    rules: RuleSet,
+def test_the_rule_file_knows_exactly_the_listed_archetypes(rules: RuleSet) -> None:
+    # One list, read by the unknown-archetype rules and the composition rules
+    # alike. Family history is not in it: a Tier 2 rule names it, and naming
+    # does not make an archetype known.
+    assert rules.known_archetypes == tuple(sorted(KNOWN_ENTRY_ARCHETYPES))
+    assert not rules.knows(FAMILY_HISTORY)
+
+
+def test_a_rule_naming_an_archetype_missing_from_the_list_is_refused(
+    rules: RuleSet, tmp_path: Path, repo_root: Path
 ) -> None:
-    assert set(rules.known_archetypes) == {
-        *KNOWN_ENTRY_ARCHETYPES,
-        "openEHR-EHR-EVALUATION.family_history.v*",
-    }
+    # The hole found in review of rule file 0.1: a rule named
+    # ACTION.procedure.v1 (in the CKM mirror, not in the list), which made it
+    # "known", so the unknown-archetype rules passed its entries by, and an
+    # old one came out with no tier and no rule fired.
+    procedure = "openEHR-EHR-ACTION.procedure.v1"
+    text = (repo_root / "rules" / "tier_model.yaml").read_text(encoding="utf-8")
+    extra = f"""
+  - id: T1-PROCEDURE
+    description: A procedure.
+    assign: [1]
+    when:
+      all:
+        - archetype: {procedure}
+        - *not_hereditary
+"""
+    path = tmp_path / "rules.yaml"
+    path.write_text(text + extra, encoding="utf-8")
+    with pytest.raises(RuleDocumentError) as caught:
+        load_rules(path)
+    (problem,) = caught.value.problems
+    assert procedure in problem and "known_archetypes" in problem
+    # Listed, it is known, and its old entries are tiered by the composition
+    # rules and by the new rule.
+    listed = text.replace("known_archetypes:\n", f"known_archetypes:\n  - {procedure}\n")
+    path.write_text(listed + extra, encoding="utf-8")
+    widened = load_rules(path)
+    result = assign(make_record(archetype=procedure, age_days=400), widened, AS_OF)
+    assert result.tiers == frozenset({0, 1})
+    assert result.rules_fired == ("T0-PAST-EVENT", "T1-PROCEDURE")
+    # Not listed and named by no rule, it is unknown, and reported when old.
+    unknown = assign(make_record(archetype=procedure, age_days=400), rules, AS_OF)
+    assert unknown.tiers == frozenset()
+    assert unknown.rules_fired == ("UNKNOWN-ARCHETYPE-OLD",)
 
 
 @pytest.mark.parametrize("category", ["event", "persistent", "episodic"])
