@@ -284,5 +284,101 @@ of these on every run, so a pgvector upgrade that changes them fails a test.
 - A new edge type or a change of the full-text configuration is a new
   migration.
 
+## Amendment (issue #22): the asyncpg store
+
+`ehr_strata.index.store.PostgresIndexStore` implements the protocol on this
+schema and passes the conformance suite. What it settled:
+
+- **The scope comes from the database.** When the store opens it asks the
+  server whether its role may use schema `tier2` and select from its four
+  tables (`has_schema_privilege`, `has_table_privilege`). There is no
+  constructor flag. Should the store get the scope wrong anyway, the database
+  refuses, and the refusal (`InsufficientPrivilegeError`) is raised as
+  `TierAccessError` when Tier 2 was being read. Without the scope the store
+  reads only `public.edges`. Writing (`upsert`, `replace_edges`,
+  `delete_composition`) and `fingerprint` need every tier and raise
+  `TierAccessError` without the scope; a role with the scope but without
+  write privileges gets a `PermissionError` from the database.
+- **The three needs listed under "Left to later issues" are met outside the
+  protocol**, as methods of the concrete class: `meta()` (reads
+  `public.meta`), `update_meta(rules_version=, as_of=, ingestion_watermark=)`
+  (the only columns the writer may change; a value left at `KEEP` is not
+  touched), `get_record(record_id)` and `iter_records(ehr_id=, tier=)`. The
+  last two return a `StoredRecord`: the `CanonicalRecord`, the embedded text,
+  the vector as stored and a `Hit` per tier the caller may see, which is what
+  retier needs to upsert again without the CDR or the embedder. The
+  `IndexStore` protocol is unchanged. Making these part of the contract, so
+  that another implementation must offer them, is still a contract change
+  for a later ADR.
+- **Hits are built from the stored JSON.** Codes, quantities, entry time and
+  provenance come from `record`; band, text, `rules_fired` and `as_of` from
+  the columns. The child tables are there for filtering.
+- **Ordering.** A vector query orders by `distance, record_id`; the planner
+  runs the HNSW index scan and an incremental sort on `record_id` for ties
+  (checked with `EXPLAIN` in the integration tests). As everywhere with HNSW,
+  results on a large table are approximate.
+- **Lexical search has the meaning of the reference.** A question is words,
+  never operators. The store splits the query into `[a-z0-9]+` after
+  `str.lower()`, as `MemoryIndexStore` does, and joins the words with AND
+  through `plainto_tsquery(meta.fts_config, ...)`. The stored text is split
+  the same way on the server, `regexp_replace(lower(text COLLATE
+  pg_unicode_fast), '[^a-z0-9]+', ' ', 'g')`, before `to_tsvector`. A query
+  with no word matches nothing. Rank is `ts_rank_cd`. The generated `fts`
+  column splits differently: the default parser keeps "mmol/L", "7.5",
+  "type-2" and "e.coli" as single tokens. So the store does not use that
+  column or its GIN index. The match is computed per row and bounded by
+  `ehr_id`. Using an index again needs a migration with a generated column
+  that splits the same way.
+
+  The review of pull request 75 found these divergences with
+  `websearch_to_tsquery` on the `fts` column. The texts were "metformin 500
+  mg", "insulin glargine", "HbA1c 7.5 mmol/L", "type-2 diabetes",
+  "non-smoker" and "e.coli infection":
+
+  | query | websearch on `fts` | reference | now |
+  |---|---|---|---|
+  | `metformin or insulin` | 2 | 0 | 0 |
+  | `-metformin` | 5 | 1 | 1 |
+  | `mmol`, `l`, `7`, `2`, `coli` | 0 each | 1 each | 1 each |
+
+  `test_lexical_search_selects_what_the_reference_selects` compares 36
+  queries with the reference on a `simple` index, including operator
+  characters, units, decimals, hyphens and dotted words. All select the same
+  records.
+
+  What still differs:
+  - **Order.** The reference gives every match the same rank and orders by
+    `record_id`. The store orders by `ts_rank_cd`, then `record_id`. The sets
+    are the same.
+  - **`english`.** Words are stemmed, so "infections" finds "infection" and
+    "smokers" finds "smoker"; the reference finds neither. Stop words are
+    dropped, so "the" finds nothing and "the insulin" finds "insulin
+    glargine". `test_english_lexical_search_as_it_behaves` pins this.
+  - **Words the parser still splits.** After the split, PostgreSQL's parser
+    reads some `[a-z0-9]+` words as scientific notation. "3e3e3" becomes
+    "3e3" and "e3", so a query "e3" finds it, which the reference does not.
+    Words longer than 2,047 characters are not indexed.
+  - **"7.5" is two words.** As in the reference, a query "7.5" finds any
+    text that has the words "7" and "5", in any order. Decimals, units and
+    phrases are not matched as such. Numeric lab values are meant to be
+    found by a `QuantityPredicate`, not by text.
+
+  Lexical-query semantics are not written down in the contract; only the
+  reference store defines them. Pinning them in `TierQuery` is a contract
+  change for a later ADR.
+- **Fingerprint.** SHA-256 over what the index was built with and every row
+  of the records, codes, quantities and both edge tables, read from one
+  repeatable-read snapshot in key order with the `C` collation and hashed as
+  it streams.
+- **Vectors** are checked against the storage type before the database
+  sees them. Each component is rounded to a 4-byte float (`vector`) or a
+  2-byte float (`halfvec`, at most 65504). A component out of range, or a
+  vector that would be all zeros once rounded, raises `ValueError`.
+- **Child rows** are upserted by `(record_id, ordinal)` and the ordinals
+  beyond the new length deleted, so a kept membership is never deleted and
+  inserted again. `replace_edges` locks the rows of both ends `FOR SHARE`
+  until it commits, so no end can leave a tier between the check and the
+  insert.
+
 ## Status
 Proposed.
