@@ -186,3 +186,14 @@ Keep a Changelog; the project has not made a release yet.
   `main()`. ADR-0018 records the limit, `docker/setup-docker-action` as a
   rejected candidate, and what the artefact of a forced failure contained
   (#74).
+- Hereditary link sources in `ehr_strata.links.hereditary`:
+  `FamilyHistoryLinkSource` (`condition_to_family_history`, a problem and a
+  family history entry of the same EHR that carry the same code),
+  `ConditionVariantLinkSource` (`condition_to_variant`, a problem whose MONDO
+  code, or a code mapped to MONDO by a map given as data, is a GenCC condition
+  of the gene of a catalogue variant named by HGVS in a Tier 2 result of the
+  same EHR; one edge per GenCC submission row, identifiers only as evidence)
+  and `RelativeLinkSource` (`patient_to_relative`, only for relative links
+  whose `disclosure_allowed` is exactly `True`; anything else gives no edge).
+  `drug_to_variant` is not proposed: the catalogue names drugs only in
+  free text (#30).

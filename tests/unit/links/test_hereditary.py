@@ -510,6 +510,9 @@ def test_the_catalogue_is_checked_at_construction() -> None:
         ConditionVariantLinkSource(catalogue=CATALOGUE, conditions=[orphan])
     with pytest.raises(ValueError, match="name"):
         ConditionVariantLinkSource(catalogue=[BRCA1, BRCA1], conditions=[])
+    renamed = BRCA1.model_copy(update={"name": BRCA1.name + " copy"})
+    with pytest.raises(ValueError, match="VariationID"):
+        ConditionVariantLinkSource(catalogue=[BRCA1, renamed], conditions=[])
 
 
 @pytest.mark.parametrize(
