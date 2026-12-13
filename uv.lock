@@ -310,6 +310,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "jsonschema" },
     { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
@@ -320,7 +321,6 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "pyyaml" },
     { name = "ruff" },
 ]
 
@@ -330,6 +330,7 @@ requires-dist = [
     { name = "httpx2", specifier = "==2.18.1" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "pydantic", specifier = "==2.14.4" },
+    { name = "pyyaml", specifier = "==6.0.4" },
 ]
 
 [package.metadata.requires-dev]
@@ -340,7 +341,6 @@ dev = [
     { name = "pre-commit", specifier = "==4.7.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },
-    { name = "pyyaml", specifier = "==6.0.4" },
     { name = "ruff", specifier = "==0.17.7" },
 ]
 

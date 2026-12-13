@@ -139,7 +139,15 @@ Version 0.1 of the rules is in `rules/tier_model.yaml` (issue T3). Summary:
 - **Tier 2:** family history entries; genomic variant results; any entry whose
   subject is a relative (`PARTY_RELATED`).
 - Membership is a set. An acute flare of a chronic disease is in {0, 1}.
+  An entry matched by a Tier 2 rule is in Tier 2 only; the Tier 0, Tier 1 and
+  unknown-archetype rules do not apply to it (I4, ADR-0016).
 - Unknown archetype: Tier 0 if recent, otherwise unassigned and reported.
+- Compositions of category `episodic` have no tier rule in v0.1: an entry
+  there gets a tier only from a rule that reads the entry itself, and is
+  otherwise unassigned and reported.
+- The two windows live in the rule file's `settings` and nowhere else:
+  `recent_days` is 30 and `episode_window_days` is 14 (accepted by the fellow
+  on 2026-12-13, subject to clinical review with the supervisor).
 
 openEHR signals the rules read (archetype IDs and at-codes verified against the
 CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
@@ -380,8 +388,10 @@ failure mode for agents over health records (EHR-MCP, 2025).
 
 One file, `config/strata.yaml`, overridable by environment variables. Secrets
 only through the environment. Key settings: EHRbase URL, index DSNs per role,
-embedding backend and model, `tier0.recent_days`, `tier0.episode_window`,
-`index.merge_tier2`, `openehr.item_tags_enabled`, token-to-scope map.
+embedding backend and model, `index.merge_tier2`,
+`openehr.item_tags_enabled`, token-to-scope map. The recent and episode
+windows of Tier 0 are not configuration: they are `settings` of the rule file
+(section 6), so that a tier assignment depends on the rule file alone.
 
 ## 10. Pinned versions
 
