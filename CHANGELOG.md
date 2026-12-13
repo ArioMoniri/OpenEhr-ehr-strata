@@ -326,3 +326,10 @@ Keep a Changelog; the project has not made a release yet.
   The resolver does no tier filtering and also returns entries without a
   record; callers check tier and scope first. Ordinals have at most 18 digits.
   Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).
+- Flat vector mode, `ehr_strata.retrieval.flat_vector.FlatVectorRetriever`: one
+  nearest-neighbour search per searched tier, Tier 2 only through a store with
+  the Tier 2 scope, the lists merged by distance (score = negative cosine
+  distance), at most `k_per_tier` per tier, the index's embedder enforced
+  (`EmbedderMismatchError`), past-band records only with a filter or primacy,
+  look-ups of a page run concurrently; passes the retriever conformance suite
+  in memory and on PostgreSQL. ADR-0022 amended (#35).
