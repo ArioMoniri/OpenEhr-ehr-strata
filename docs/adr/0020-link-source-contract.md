@@ -271,5 +271,51 @@ million and some 12 GB. This is a known limit, left for a follow-up issue
 (a cap per group, or one edge to a group node, are the candidates); #31
 must not give a source a batch with groups of that size until then.
 
+## Amendment of 2026-12-13: conventions of the RM LINK and shared-code sources (#28)
+
+Issue #28 implements `rm_link` and `shared_code`
+(`ehr_strata.links.rm_link`, `.shared_code`). These conventions are now part
+of this contract; #9, #12 and #13 (generators and loader) and #31 (wiring)
+must follow them.
+
+**LINK targets.** A target is read in the form of the openEHR Architecture
+Overview (BASE, section 11.3, EHR URIs): `ehr:/<ehr_id>/compositions/<locator><path>`
+or `ehr://<system_id>/<ehr_id>/compositions/<locator><path>`. `<locator>`
+is the versioned object ID or an `OBJECT_VERSION_ID`; `<path>` starts with
+`/`. It resolves to the record of that EHR and versioned object whose
+`entry_path` equals the path or is followed in it by `/` (the rule of tag
+target paths above). The path is compared literally, so a generator that
+writes a LINK must write the entry path as the flattener does (ADR-0021).
+System ID and version are not compared: the index holds one version per
+composition, as an override names an entry for every version (ADR-0019).
+UUIDs are compared as UUIDs. The `ehr://<ehr_id>/<composition uid>` form some
+of the client's integration tests send is not this form (the Architecture
+Overview reads its first segment as a system ID) and gives no edge.
+
+**What gives no `rm_link` edge**, each logged with the carrier's record ID,
+the link's position and a reason, never its meaning or type: a blank
+meaning or type; a target not in the form above; a target in another EHR
+than the carrier's; a target that names a whole composition, a section, the
+context or no given record; a path that names two given records; a target
+that is unassigned or is the carrier itself. A LINK given twice gives one
+edge. The flattener puts a composition's LINKs on every entry of it without
+marking them, so a composition-level LINK gives an edge from each entry of
+the composition (but the target) to the target. Evidence is `{"meaning",
+"type", "target"}`, copied verbatim; meaning text is public for edges with no
+end in Tier 2, so LINK meanings must not encode hereditary information.
+
+**Shared codes.** Codes are `CanonicalRecord.codes` only (not quantity
+codes), matched on terminology and code exactly; one edge per shared code
+and direction, evidence `{"terminology", "code"}`. Codes of terminology
+`local` (archetype at-codes, which are local to their archetype) are ignored
+by default (`ignored_terminologies`). The common-code stop list is given as
+`common_codes`, `(terminology, code)` pairs; the default
+(`DEFAULT_COMMON_CODES`) is empty because no list has been sourced, and #31
+passes the configured one. Only entries of one EHR are linked.
+
+**Size of a group.** A code shared by `n` entries of one EHR in different
+tier sets gives up to `n * (n - 1)` edges, the growth recorded above for
+the context sources. The stop list is the only bound until issue #86.
+
 ## Status
 Proposed.

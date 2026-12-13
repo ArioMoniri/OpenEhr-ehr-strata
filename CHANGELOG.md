@@ -241,3 +241,8 @@ Keep a Changelog; the project has not made a release yet.
   `docs/templates/TEMPLATE_SPEC.md`) and the matching rules.
   `drug_to_variant` is not proposed: the catalogue names drugs only in
   free text (#30).
+- `RmLinkSource` (`rm_link` edges from RM LINKs whose EHR URI target resolves
+  to a given entry of the same EHR) and `SharedCodeSource` (`shared_code`
+  edges between entries of one EHR in different tiers that carry the same
+  terminology and code, with a configurable common-code stop list) in
+  `ehr_strata.links`; conventions in an amendment to ADR-0020 (#28).
