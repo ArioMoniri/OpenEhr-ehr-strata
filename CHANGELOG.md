@@ -291,3 +291,11 @@ Keep a Changelog; the project has not made a release yet.
   byte-identical and change nothing, and that a filtered search below Tier
   2 never depends on Tier 2 rows. Recorded in an amendment to ADR-0022
   (#33).
+- `resolve_entry`, `fetch_entry`, `parse_entry_path` and `entry_nodes` in
+  `ehr_strata.canonical`: the one supported way to read an entry back by its
+  entry path, with `#<n>` counted in canonical JSON document order and named
+  errors for malformed, ambiguous and unmatched paths. EHRbase 2.40.0 returns
+  AQL rows of repeated siblings in heap order, so the round-trip test no
+  longer picks the n-th AQL row; it checks the row set and resolves the
+  entry, and pins that `ORDER BY` on an entry path is not document order.
+  Recorded in an amendment to ADR-0021 and in `docs/openehr-client.md` (#95).

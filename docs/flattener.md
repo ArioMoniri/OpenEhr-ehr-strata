@@ -7,14 +7,16 @@ fetching the composition, its commit time and its folder paths is the
 caller's job. Decisions and their evidence are in ADR-0021.
 
 ```python
-from ehr_strata.canonical import flatten, split_entry_path
+from ehr_strata.canonical import fetch_entry, flatten, resolve_entry
 
 version = await client.get_version(ehr_id, version_uid)
 result = flatten(version.data, ehr_id=ehr_id, time_committed=version.time_committed)
 for record in result.records:
-    aql_path, ordinal = split_entry_path(record.provenance.entry_path)
+    entry = resolve_entry(version.data, record.provenance.entry_path)  # this entry
 for diagnostic in result.diagnostics:
     log.warning("flattener: %s", diagnostic.problem)   # never log the composition
+
+entry = await fetch_entry(client, record.provenance)  # later, from the provenance alone
 ```
 
 ## What a record holds
@@ -22,9 +24,14 @@ for diagnostic in result.diagnostics:
 - `provenance.entry_path`: an AQL path from the composition to the entry,
   `/content[<archetype ID>]/items[<archetype ID>]`, with `[<node id>,'<name>']`
   where siblings share a node id and `#<n>` at the end where the path still
-  matches more than one entry (the n-th in document order).
-  `SELECT c<aql path> FROM EHR e CONTAINS COMPOSITION c WHERE c/uid/value = $uid`
-  returns the entry, or the candidates in document order.
+  matches more than one entry: the n-th of them **in canonical JSON document
+  order**. Read an entry back with `resolve_entry` (or `fetch_entry`), never
+  by AQL row position. `SELECT c<aql path> FROM EHR e CONTAINS COMPOSITION c
+  WHERE c/uid/value = $uid`, with the part before `#` (`split_entry_path`),
+  returns the entry for a path without `#<n>`, and otherwise the entries that
+  share the path **in no guaranteed order**: EHRbase 2.40.0 returns repeated
+  siblings in PostgreSQL heap order, which after deletes or updates on the
+  server is not document order (ADR-0021, amendment of issue 95).
 - `record_id`: `sha256(versioned_object_id + entry_path)`, lower-case hex; the
   same for every version of the composition as long as the entry path is the
   same.
@@ -49,6 +56,24 @@ for diagnostic in result.diagnostics:
 What decides Tier 2 fails closed: an entry whose subject is not PARTY_SELF,
 PARTY_IDENTIFIED or PARTY_RELATED, or whose archetype is unclear (a node code,
 or a node id that differs from `archetype_details`), gives no record.
+
+## Reading an entry back
+
+`resolve_entry(composition, entry_path)` returns the ENTRY node at a path the
+flattener wrote, in the composition's canonical JSON (as `GET` or
+`SELECT c` returns it). It lists entries with the flattener's own functions,
+so it accepts exactly the paths the flattener writes for that composition,
+and it fails closed: `MalformedEntryPathError` for a path in another form,
+`AmbiguousEntryPathError` for a shared path without its `#<n>`,
+`EntryNotFoundError` for a path that selects nothing (an ordinal beyond the
+entries that share the path, or one where only one entry has it), and
+`NotACompositionError`. All are `EntryPathError`, a `ValueError`, with a fixed
+text; the path is in the error's `entry_path` attribute. `parse_entry_path`
+splits a path into its steps and ordinal; `entry_nodes` lists every entry the
+flattener finds with its path. `fetch_entry(client, provenance)` reads the
+composition version that `provenance.composition_uid` names through the REST
+API and resolves the path in it. An ordinal is a position: in a later version
+that reorders entries it names whatever entry stands there now.
 
 ## Diagnostics
 
