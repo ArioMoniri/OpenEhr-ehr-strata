@@ -72,7 +72,8 @@ watermark is not written, so the next cycle retries.
 Edges. With an ``edges`` hook (the link builder, ``run_linked_cycle`` in
 ``ehr_strata.links.builder``), the hook is awaited after every record write
 of the cycle and before the watermark, with the EHRs of the change window
-and every EHR read, written or deleted (``CycleReport.linked_ehrs``). The
+and every EHR written or deleted (``CycleReport.linked_ehrs``); compositions
+that are no longer live are removed after it, not before (``EdgeHook``). The
 store removes an edge row when either of its records leaves the row's tier,
 so a crash between the record writes and the edge writes leaves edges that
 are stale, never wider than the tiers of the records now stored, and none
@@ -135,14 +136,21 @@ FolderPaths = Callable[[UUID], Awaitable[Mapping[UUID, Sequence[str]]]]
 ``ehr_strata.links.folder.folder_paths_by_composition`` over the EHR's
 directory is the intended source (#31)."""
 
-EdgeHook = Callable[[frozenset[UUID]], Awaitable[object]]
+EdgeHook = Callable[[frozenset[UUID], frozenset[str]], Awaitable[object]]
 """Brings the edges of the given EHRs in step with the records stored (#31).
 
 Called once per cycle, after every record write and before the watermark is
-written, with :attr:`CycleReport.linked_ehrs`. If it raises, the cycle stops
-there and the watermark is not written, as for any failure of the store, so
-the next cycle reads the same window again. ``LinkBuilder.update`` of
-``ehr_strata.links.builder`` is the hook (ADR-0008, amendment for #31)."""
+written, with :attr:`CycleReport.linked_ehrs` and the versioned object IDs of
+the compositions that are no longer live, whose records it must leave out.
+Those compositions are removed after the hook returns: a deletion can give
+edges (a group that shrinks under the bound of ADR-0020), and a deleted
+composition is not in the next change window, so were it removed before a
+crash in the hook, nothing would bring the edges in step; removed after, it
+is still in the index, the next cycle finds it again and hands its EHR over.
+If the hook raises, the cycle stops there and the watermark is not written,
+as for any failure of the store, so the next cycle reads the same window
+again. ``LinkBuilder.update`` of ``ehr_strata.links.builder`` is the hook
+(ADR-0008, amendment for #31)."""
 
 
 class CompositionSource(AqlSource, Protocol):
@@ -229,7 +237,7 @@ class CycleReport:
     """EHRs whose records changed: the ones whose edges need rebuilding (#31)."""
     linked_ehrs: frozenset[UUID] = frozenset()
     """EHRs handed to the edge hook: those with a composition in the change
-    window, or read, written or deleted in this cycle. Empty without a hook."""
+    window, or written or deleted in this cycle. Empty without a hook."""
 
     @property
     def writes(self) -> int:
@@ -247,7 +255,6 @@ class _Tally:
     partial: list[CompositionProblem] = field(default_factory=list)
     failed: list[CompositionProblem] = field(default_factory=list)
     touched: set[UUID] = field(default_factory=set)
-    read: set[UUID] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +354,9 @@ class _Cycle:
         self.watermark_before = watermark
         """The watermark as it was in ``meta`` when the cycle started."""
         self.meta_written = False
+        self.gone: dict[str, Mapping[str, StoredRecord]] = {}
+        """Compositions no longer live whose removal waits for the edge hook."""
+        self.defer_deletes = False
 
     async def indexed(self) -> dict[str, dict[str, StoredRecord]]:
         """The stored records, by versioned object ID and record ID."""
@@ -375,7 +385,23 @@ class _Cycle:
         )
 
     async def delete(self, object_id: str, stored: Mapping[str, StoredRecord]) -> None:
-        """Remove every record of a composition that is no longer live."""
+        """Remove every record of a composition that is no longer live.
+
+        With ``defer_deletes`` (an edge hook is given) it is only noted in
+        ``gone``, and :meth:`flush_deletes` removes it after the hook.
+        """
+        if self.defer_deletes:
+            self.gone[object_id] = stored
+            return
+        await self._remove(object_id, stored)
+
+    async def flush_deletes(self) -> None:
+        """Remove the compositions noted in ``gone``."""
+        for object_id, stored in self.gone.items():
+            await self._remove(object_id, stored)
+        self.gone.clear()
+
+    async def _remove(self, object_id: str, stored: Mapping[str, StoredRecord]) -> None:
         removed = await self.store.delete_composition(object_id)
         self.tally.compositions_deleted += 1
         self.tally.records_removed += removed
@@ -389,7 +415,6 @@ class _Cycle:
         :meth:`_fail`); the caller keeps it for retry.
         """
         object_id = version.versioned_object_id
-        self.tally.read.add(version.ehr_id)
         try:
             fetched = await self.cdr.get_composition(version.ehr_id, version.uid)
         except CompositionDeletedError:
@@ -693,6 +718,9 @@ async def run_cycle(
         version = live.get(object_id)
         return (EPOCH if version is None else version.committed, object_id)
 
+    # With an edge hook, a composition that is no longer live is removed after
+    # the edges: see ``EdgeHook``.
+    cycle.defer_deletes = edges is not None
     for object_id in sorted(changed | set(indexed), key=commit_order):
         stored = indexed.get(object_id, {})
         version = live.get(object_id)
@@ -713,9 +741,15 @@ async def run_cycle(
         # The window, not only what was written: a cycle that stopped between
         # its record writes and its edge writes left its watermark behind, so
         # the next cycle reads the same window and the hook sees those EHRs
-        # again (ADR-0008, amendment for #31).
-        linked = frozenset({row.ehr_id for row in changes} | tally.read | tally.touched)
-        await edges(linked)
+        # again (ADR-0008, amendment for #31). Every composition read is in
+        # the window or was read for a version other than the stored one; the
+        # latter is always written or withdrawn, so it is in ``touched``.
+        leaving = {
+            s.record.provenance.ehr_id for stored in cycle.gone.values() for s in stored.values()
+        }
+        linked = frozenset({row.ehr_id for row in changes} | tally.touched | leaving)
+        await edges(linked, frozenset(cycle.gone))
+        await cycle.flush_deletes()
 
     watermark = meta.ingestion_watermark
     if changes:

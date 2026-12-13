@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from ehr_strata.contracts import CanonicalRecord, Edge, EdgeType, Tier, TierAssignment
+from ehr_strata.contracts import CanonicalRecord, Edge, Tier, TierAssignment
 from ehr_strata.index.migrations import IndexMeta
 from ehr_strata.index.store import StoredEdge, StoredRecord
 from ehr_strata.openehr import (
@@ -247,21 +247,6 @@ class RecordingStore(MemoryIndexStore):
         self.writes += 1
         self.edge_calls.append(ehr_id)
         await super().replace_edges(ehr_id, edges)
-
-    async def iter_edges(
-        self,
-        *,
-        ehr_id: UUID | None = None,
-        edge_types: Collection[EdgeType] | None = None,
-        batch_size: int = 1000,
-    ) -> AsyncIterator[StoredEdge]:
-        """Yield the stored edge rows, as ``PostgresIndexStore.iter_edges`` does."""
-        for row in list(self._state.edges):
-            if ehr_id is not None and row.ehr_id != ehr_id:
-                continue
-            if edge_types is not None and row.edge.edge_type not in edge_types:
-                continue
-            yield StoredEdge(row.ehr_id, row.edge, row.src_tier, row.dst_tier)
 
     def edge_rows(self) -> list[StoredEdge]:
         """Every stored edge row (synchronously)."""

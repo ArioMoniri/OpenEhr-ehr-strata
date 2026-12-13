@@ -54,31 +54,49 @@ builder refuses an edge of another type whose ends are in two EHRs.
 What a cycle recomputes
 -----------------------
 For every EHR in the set the worker hands over (an EHR with a composition in
-the change window, or one read, written or deleted in the cycle), the
-builder reads its records from the index, runs every source over them, and
-compares the edge rows that would be stored, tier pair by tier pair, with
-the rows stored (``iter_edges``). Only an EHR whose rows differ is written,
-so an idle cycle writes no edge. Every source but ``hereditary_relative``
-links records of one EHR, so recomputing the whole EHR covers every edge a
-change of one of its compositions can create, change or remove, including
-edges to its other compositions (a shared code, a folder, a LINK).
+the change window, or one written or deleted in the cycle), the builder
+reads its records from the index, runs every source over them, and compares
+the edge rows that would be stored, tier pair by tier pair, with the rows
+stored (``iter_edges``). Only an EHR whose rows differ is written, so an idle
+cycle writes no edge. Every source but ``hereditary_relative`` links records
+of one EHR, so recomputing the whole EHR covers every edge a change of one
+of its compositions can create, change or remove, including edges to its
+other compositions (a shared code, a folder, a LINK). Compositions that are
+no longer live are left out, and the worker removes them after the edges
+(``ehr_strata.ingest.worker.EdgeHook``).
 
 ``patient_to_relative`` edges depend on records of two EHRs and on the
-relative links. On every cycle the builder reads every Tier 2 record,
-computes these edges from them and compares them with the stored ones
-(``iter_edges`` of that type alone); every proband whose rows differ is
-recomputed too. So a new Tier 2 record of a relative, a link whose
+relative links. On every cycle the builder reads every Tier 2 record of the
+whole index, computes these edges from them and compares them with the
+stored ones (``iter_edges`` of that type alone); every proband whose rows
+differ is recomputed too. So a new Tier 2 record of a relative, a link whose
 disclosure is withdrawn, and a link taken out of the configuration all reach
 the index in the next cycle, without a change in EHRbase and without a
 rebuild.
 
-Cost per cycle: one read of the Tier 2 records and of the stored
-``patient_to_relative`` rows; then, per EHR handed over, one read of its
-records and of its edge rows, and a ``replace_edges`` if they differ. The
-edges of one EHR grow with the square of its largest group (one code, one
-episode folder, one composition, one tag; ADR-0020 and issue #86 have the
-measurements); nothing bounds that yet, and an EHR with more edge rows than
-``edge_warning`` is logged at WARNING with the count only.
+The bound on group size
+-----------------------
+``same_composition``, ``same_folder``, ``shared_code`` and ``item_tag`` link
+every pair of a group, so a group of ``n`` members gives up to
+``n * (n - 1)`` edges. Each is built with ``LinkConfig.max_group_size``
+(default :data:`DEFAULT_MAX_GROUP_SIZE`, 64, provisional until #86): a group
+with more members than that outside Tier 2 gives no edge; a group within it
+outside Tier 2 but over it with its Tier 2 members gives only the edges
+between its members outside Tier 2 (``ehr_strata.links.groups``). An
+oversized group is skipped in linear work, never paired. The decision is a
+function of the EHR's records and the configuration only, so incremental
+cycles and a rebuild agree; it never lets a Tier 2 record add or remove an
+edge with no end in Tier 2 (project rule 6). The groups held back are
+counted per source in :attr:`LinkReport.limited` and logged at WARNING with
+counts only.
+
+Cost per cycle: one read of every Tier 2 record of the index and of every
+stored ``patient_to_relative`` row, whatever changed (global); then, per EHR
+handed over, one read of its records and of its edge rows, the sources'
+work, which the bound keeps within ``max_group_size ** 2`` pairs per group
+(linear in the members otherwise), and a ``replace_edges`` if the rows
+differ. An EHR with more edge rows than ``edge_warning`` is logged at WARNING
+with the count only.
 
 Crashes and failures
 --------------------
@@ -86,54 +104,77 @@ The worker writes records first; an edge row exists only while both its end
 records are stored in its two tiers (the store's trigger removes the rows of
 a record that leaves a tier, ADR-0017). So whenever a cycle stops, no edge
 leads to or from a record in a tier its stored version is not in, and a
-record the worker withdrew or deleted has no edge. A cycle that stops after
-some record writes and before its edge writes leaves edges that are stale
-(the evidence of the earlier version, or rows missing for a tier a record
-has newly joined), never wider: and since the watermark is written after the
-edges, the next cycle reads the same window, hands over the same EHRs and
-writes their edges. A deleted composition needs no edge write: every source
-proposes an edge from its two ends alone, so removing a record removes only
-its own edges, which the trigger has done.
+record the worker withdrew has no edge. A cycle that stops after some record
+writes and before its edge writes leaves edges that are stale (the evidence
+of the earlier version, rows missing for a tier a record has newly joined,
+or edges a group under the bound again has not been given yet), never
+wider: and since the watermark is written after the edges, the next cycle
+reads the same window, hands over the same EHRs and writes their edges. A
+composition that is no longer live is not in any later window, so the
+worker removes it after the edges: a crash before that leaves it in the
+index, where the next cycle finds it again.
 
 Checks
 ------
-Every edge is checked before it is written: it names its source, has two
-distinct ends among the records given, each stored in a tier, has no blank
-evidence key or value, joins two EHRs only if it is ``patient_to_relative``,
-has an end in Tier 2 if its type is hereditary, and is not proposed twice.
-An edge that fails a check is not written. The count of refused edges per
-source and reason is logged at WARNING and reported in
-:attr:`LinkReport.refused`, never their content. ``shared_code`` proposes
-blank evidence for a code that is only white space (the flattener keeps such
-a code), which is refused this way.
+Every proposed edge is checked before it is written. An edge that breaks the
+source's contract (ADR-0020) means a bug in the source, and the builder
+raises :class:`LinkSourceError`, which stops the cycle before its watermark:
+the wrong source name, an edge from a record to itself, an end that was not
+given (which covers an end in no tier: every stored record is in one), two
+EHRs joined by an edge other than ``patient_to_relative``, a hereditary edge
+with no end in Tier 2, and an edge proposed twice. Two checks refuse the
+edge instead, count it per source and reason, log the count at WARNING and
+report it in :attr:`LinkReport.refused`: blank evidence (``shared_code``
+proposes it for a code that is only white space, which the flattener keeps:
+a gap of the data, not of the source), and a hereditary edge with an end
+that is in Tier 2 and also another tier (never written by the worker, whose
+Tier 2 records are in Tier 2 only; refused so that a hereditary row can never
+reach ``public.edges``).
 
 What only a rebuild repairs
 ---------------------------
-* A change of the directory alone (a composition filed into another folder
-  without a new version of it): the records keep the folder paths they were
-  flattened with until the composition changes. EHRbase 2.40.0 refuses
+None of these widens a tier: each leaves edges that are missing or stale,
+and every edge row is still stored in the tiers of its two records.
+
+* A change of the directory alone (a composition filed into another folder,
+  or taken out of one, without a new version of it): the records keep the
+  folder paths they were flattened with, so a ``same_folder`` edge stays
+  after a composition leaves its folder. EHRbase 2.40.0 refuses
   ``CONTAINS FOLDER`` in AQL ("an experimental feature and currently
-  disabled"), so no change query sees directory versions.
-* A change of an ITEM_TAG: tags are not versions of the composition, so the
-  change window does not show them.
-* A change of :class:`LinkConfig` or of the catalogue for any source but
-  ``hereditary_relative``.
-* Tiers changed outside the worker (retier, #25) until the EHR is handed
-  over again; retier must call :meth:`LinkBuilder.update` for what it moved.
+  disabled"), so no change query sees directory versions. Folder paths are
+  part of the stored records, so only a rebuild of the index from EHRbase,
+  or a new version of the composition, repairs it; :meth:`LinkBuilder.rebuild`
+  does not.
+* A change of an ITEM_TAG, including a removed one: tags are not versions of
+  the composition, so the change window does not show them.
+* A change of :class:`LinkConfig` (``max_group_size`` included) or of the
+  catalogue, for any source but ``hereditary_relative``.
+* Tiers changed outside the worker (retier, #25; a record moved from Tier 1
+  to Tiers 0 and 1, say, lacks the rows of its new tier) until the EHR is
+  handed over again; retier must call :meth:`LinkBuilder.update` for what it
+  moved.
 
 :meth:`LinkBuilder.rebuild` recomputes the edges of every EHR in the index
-without a CDR cycle: it repairs the last three. Folder paths are part of the
-stored records (the worker flattens them in), so a directory change is
-repaired only by rebuilding the index from EHRbase, or by a new version of
-each composition concerned.
+without a CDR cycle and repairs the last three.
+
+Evidence of ``patient_to_relative`` edges carries the relative link's ID
+(``link_id``), stored in ``tier2.edges``: link IDs must not encode an
+identity.
 
 Logging
 -------
-Counts, source names, edge types and reasons only; never an EHR ID, a record
-ID, a code or any evidence. The client's HTTP libraries write every URL, with
-EHR IDs, at ``INFO``: :func:`run_linked_cycle` raises the logger ``httpx2``
-to ``WARNING`` and the loggers under ``httpcore2`` to ``INFO`` when they are
-lower (:func:`quiet_http_logging`).
+The builder logs counts, source names, edge types and reasons only; never an
+EHR ID, a code, a folder name or any evidence. The sources log on their own:
+``rm_link`` logs the carrier's record ID with a LINK that gives no edge, at
+WARNING (ADR-0020), and ``hereditary_relative`` the ID of a relative link it
+closes; the others log counts only. The client's
+HTTP libraries write every URL, with EHR IDs, at ``INFO``:
+:func:`run_linked_cycle` calls :func:`quiet_http_logging`, which raises the
+logger ``httpx2`` to ``WARNING`` and the loggers under ``httpcore2`` to
+``INFO`` when they are lower. These are process-wide logger levels, set on
+every linked cycle and never lowered again; an application that wants the
+request lines must lower them after each cycle, or run the worker in a
+process of its own. ``ehr_strata.cli`` raises ``httpx2`` too.
 """
 
 from __future__ import annotations
@@ -142,7 +183,7 @@ import json
 import logging
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final, Protocol
 from uuid import UUID
@@ -178,6 +219,7 @@ from ehr_strata.tiers import EMPTY, OverrideSet, RuleSet
 
 __all__ = [
     "DEFAULT_EDGE_WARNING",
+    "DEFAULT_MAX_GROUP_SIZE",
     "HTTP_LOGGERS",
     "ConditionMapping",
     "DirectoryReader",
@@ -185,6 +227,7 @@ __all__ = [
     "LinkBuilder",
     "LinkConfig",
     "LinkReport",
+    "LinkSourceError",
     "LinkedCycleReport",
     "LinkedStore",
     "quiet_http_logging",
@@ -195,6 +238,40 @@ logger = logging.getLogger("ehr_strata.links")
 
 DEFAULT_EDGE_WARNING: Final = 10_000
 """Edge rows of one EHR above which a warning is logged (issue #86)."""
+
+DEFAULT_MAX_GROUP_SIZE: Final = 64
+"""The most members of a group that are linked (ADR-0020 amendment for #31).
+Provisional: #86 fixes the value from the cohort."""
+
+FATAL: Final = frozenset(
+    {
+        "wrong_source",
+        "self_edge",
+        "end_not_given",
+        "crosses_ehrs",
+        "hereditary_outside_tier2",
+        "duplicate",
+    }
+)
+"""Reasons that mean a source broke its contract (ADR-0020): the builder raises."""
+
+
+class LinkSourceError(RuntimeError):
+    """A link source proposed an edge that breaks its contract (ADR-0020).
+
+    A bug in the source: the cycle stops before its watermark, nothing more
+    is written, and the next cycle tries again. The message names the source
+    and the reason only.
+    """
+
+    def __init__(self, source: str, reason: str) -> None:
+        """Name the source and the reason, nothing of the edge."""
+        super().__init__(
+            f"link source {source!r} proposed an edge that breaks its contract: {reason}"
+        )
+        self.source = source
+        self.reason = reason
+
 
 HTTP_LOGGERS: Final[Mapping[str, int]] = {"httpx2": logging.WARNING, "httpcore2": logging.INFO}
 """The client's HTTP loggers and the lowest level each may have in the worker:
@@ -248,6 +325,10 @@ class LinkConfig(BaseModel, frozen=True, extra="forbid"):
     Empty by default: no map is in the repository."""
     edge_warning: int = Field(default=DEFAULT_EDGE_WARNING, ge=1)
     """Edge rows of one EHR above which a warning is logged."""
+    max_group_size: int = Field(default=DEFAULT_MAX_GROUP_SIZE, ge=1, strict=True)
+    """The most members of one group (a composition, an episode folder, a
+    code, a tag) that are linked; a bigger group is held back
+    (``ehr_strata.links.groups``). Provisional until #86."""
 
 
 class EdgeStore(Protocol):
@@ -302,6 +383,8 @@ class LinkReport:
     """The most edge rows of one EHR checked."""
     refused: Mapping[tuple[str, str], int]
     """Edges not written, by (source, reason)."""
+    limited: Mapping[str, int] = field(default_factory=dict)
+    """Groups over ``max_group_size`` whose edges were held back, by source."""
 
     @property
     def edges(self) -> int:
@@ -396,7 +479,12 @@ class _Batch:
         return self.stored[record_id].tiers
 
     def problem(self, source: LinkSource, edge: Edge) -> str | None:
-        """Why ``edge`` from ``source`` must not be written, or ``None``."""
+        """Why ``edge`` from ``source`` must not be written, or ``None``.
+
+        A reason in :data:`FATAL` means the source broke its contract. An end
+        that is not given covers an end in no tier too: every stored record
+        is in a tier.
+        """
         if edge.source != source.name:
             return "wrong_source"
         if edge.src_record_id == edge.dst_record_id:
@@ -405,15 +493,18 @@ class _Batch:
         dst = self.stored.get(edge.dst_record_id)
         if src is None or dst is None:
             return "end_not_given"
-        if not src.tiers or not dst.tiers:
-            return "end_unassigned"
-        if _blank(edge.evidence):
-            return "blank_evidence"
         crosses = src.record.provenance.ehr_id != dst.record.provenance.ehr_id
         if crosses and edge.edge_type != RELATIVE_EDGE_TYPE:
             return "crosses_ehrs"
-        if edge.edge_type in HEREDITARY_EDGE_TYPES and 2 not in src.tiers | dst.tiers:
+        hereditary = edge.edge_type in HEREDITARY_EDGE_TYPES
+        if hereditary and 2 not in src.tiers | dst.tiers:
             return "hereditary_outside_tier2"
+        if _blank(edge.evidence):
+            return "blank_evidence"
+        # A Tier 2 record is in Tier 2 only (ADR-0020); were one also in
+        # another tier, a hereditary edge would get a row in public.edges.
+        if hereditary and any(2 in t and len(t) > 1 for t in (src.tiers, dst.tiers)):
+            return "tier2_end_in_other_tier"
         return None
 
 
@@ -421,6 +512,7 @@ class _Tally:
     def __init__(self) -> None:
         self.by_source: Counter[str] = Counter()
         self.refused: Counter[tuple[str, str]] = Counter()
+        self.limited: Counter[str] = Counter()
         self.rows = 0
         self.largest = 0
 
@@ -470,13 +562,19 @@ class LinkBuilder:
             SharedCodeSource(
                 common_codes=self.config.common_codes,
                 ignored_terminologies=self.config.ignored_terminologies,
+                max_group_size=self.config.max_group_size,
             ),
-            SameCompositionSource(),
+            SameCompositionSource(max_group_size=self.config.max_group_size),
             FamilyHistoryLinkSource(),
             ConditionVariantLinkSource(rows, conditions, condition_map),
         ]
         if self.config.episode_parent is not None:
-            sources.append(SameFolderSource(episode_parent=self.config.episode_parent))
+            sources.append(
+                SameFolderSource(
+                    episode_parent=self.config.episode_parent,
+                    max_group_size=self.config.max_group_size,
+                )
+            )
         self._sources: tuple[LinkSource, ...] = tuple(sources)
         self._relative = RelativeLinkSource(relative_links)
         self._no_tags = ItemTagSource(None)
@@ -514,7 +612,9 @@ class LinkBuilder:
         if self._tags is None:
             return self._no_tags
         tags = await read_item_tags(self._tags, records)
-        return self._no_tags if tags is None else ItemTagSource(tags)
+        if tags is None:
+            return self._no_tags
+        return ItemTagSource(tags, max_group_size=self.config.max_group_size)
 
     def _admit(
         self,
@@ -523,15 +623,27 @@ class LinkBuilder:
         tally: _Tally,
         seen: dict[tuple[str, str, str, str, str], Edge],
     ) -> None:
-        """Run ``source`` over ``batch`` and keep, in ``seen``, the edges that pass."""
+        """Run ``source`` over ``batch`` and keep, in ``seen``, the edges that pass.
+
+        Raises:
+            LinkSourceError: if an edge breaks the source's contract.
+        """
+        own: set[tuple[str, str, str, str, str]] = set()
         for edge in source.propose(batch.records, batch.assignments):
             problem = batch.problem(source, edge)
-            if problem is None and _identity(edge) in seen:
+            identity = _identity(edge)
+            if problem is None and identity in own:
                 problem = "duplicate"
+            if problem in FATAL:
+                raise LinkSourceError(source.name, problem)
             if problem is not None:
                 tally.refused[(source.name, problem)] += 1
                 continue
-            seen[_identity(edge)] = edge
+            own.add(identity)
+            seen[identity] = edge
+        limited = getattr(source, "limited", None)
+        if limited is not None:
+            tally.limited[source.name] += limited(batch.records, batch.assignments)
 
     @staticmethod
     def _rows(ehr_id: UUID, edges: Iterable[Edge], *batches: _Batch) -> set[_RowKey]:
@@ -548,7 +660,12 @@ class LinkBuilder:
             for dst_tier in tiers(edge.dst_record_id)
         }
 
-    async def update(self, store: EdgeStore, ehrs: Collection[UUID]) -> LinkReport:
+    async def update(
+        self,
+        store: EdgeStore,
+        ehrs: Collection[UUID],
+        excluded: Collection[str] = frozenset(),
+    ) -> LinkReport:
         """Bring the edges of ``ehrs``, and of every proband whose relative edges changed, in step.
 
         The edge hook of the worker (``run_cycle(edges=...)``). Writes an EHR's
@@ -558,6 +675,9 @@ class LinkBuilder:
             store: the index, with the Tier 2 scope (a ``strata_writer`` login).
             ehrs: the EHRs to recompute; others are recomputed when their
                 ``patient_to_relative`` rows differ.
+            excluded: versioned object IDs of compositions whose records are
+                left out: those the worker removes after the edges, because
+                they are no longer live (``EdgeHook``).
 
         Raises:
             TierAccessError: if the store may not read Tier 2.
@@ -565,7 +685,12 @@ class LinkBuilder:
                 is written then; the worker does not write its watermark.
         """
         tally = _Tally()
-        tier2 = _Batch([s async for s in store.iter_records(tier=2)])
+        gone = frozenset(excluded)
+
+        def kept(stored: StoredRecord) -> bool:
+            return stored.record.provenance.composition_uid.split("::", 1)[0] not in gone
+
+        tier2 = _Batch([s async for s in store.iter_records(tier=2) if kept(s)])
         relative: dict[tuple[str, str, str, str, str], Edge] = {}
         self._admit(self._relative, tier2, tally, relative)
         by_proband: dict[UUID, list[Edge]] = defaultdict(list)
@@ -586,7 +711,7 @@ class LinkBuilder:
             # Every source but the relative one links records of one EHR, so
             # the EHR's own records are all they need; its relative edges were
             # computed above, from every Tier 2 record.
-            batch = _Batch([s async for s in store.iter_records(ehr_id=ehr_id)])
+            batch = _Batch([s async for s in store.iter_records(ehr_id=ehr_id) if kept(s)])
             seen: dict[tuple[str, str, str, str, str], Edge] = {}
             for source in (*self._sources, await self._tag_source(batch.records)):
                 self._admit(source, batch, tally, seen)
@@ -610,6 +735,14 @@ class LinkBuilder:
                 replaced.add(ehr_id)
         for (source_name, reason), count in sorted(tally.refused.items()):
             logger.warning("%s: %d edges refused (%s)", source_name, count, reason)
+        limited = {name: n for name, n in sorted(tally.limited.items()) if n}
+        for source_name, count in limited.items():
+            logger.warning(
+                "%s: groups over the bound of %d members held back: %d (issue #86)",
+                source_name,
+                self.config.max_group_size,
+                count,
+            )
         report = LinkReport(
             checked=frozenset(candidates),
             replaced=frozenset(replaced),
@@ -617,6 +750,7 @@ class LinkBuilder:
             rows=tally.rows,
             largest=tally.largest,
             refused=dict(sorted(tally.refused.items())),
+            limited=limited,
         )
         logger.info(
             "edges: %d EHRs checked, %d written, %d edges in %d rows",
@@ -663,8 +797,8 @@ async def run_linked_cycle(
     quiet_http_logging()
     reports: list[LinkReport] = []
 
-    async def hook(ehrs: frozenset[UUID]) -> None:
-        reports.append(await builder.update(store, ehrs))
+    async def hook(ehrs: frozenset[UUID], excluded: frozenset[str]) -> None:
+        reports.append(await builder.update(store, ehrs, excluded))
 
     cycle = await run_cycle(
         cdr,

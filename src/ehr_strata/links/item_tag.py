@@ -39,11 +39,12 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Protocol
 from uuid import UUID
 
 from ehr_strata.contracts import CanonicalRecord, Edge, TierAssignment
+from ehr_strata.links.groups import bounded, check_bound
 from ehr_strata.openehr import ItemTag, ItemTagsDisabledError
 
 __all__ = ["ItemTagSource", "TagReader", "read_item_tags"]
@@ -134,6 +135,7 @@ class ItemTagSource:
         *,
         name: str = "item_tag",
         weight: float = 1.0,
+        max_group_size: int | None = None,
     ) -> None:
         """Configure the source with the tags read beforehand.
 
@@ -144,9 +146,12 @@ class ItemTagSource:
                 copied.
             name: names the source in every edge; distinct between sources.
             weight: the weight of every edge; finite.
+            max_group_size: the most entries carrying one tag that are
+                linked (``ehr_strata.links.groups``); ``None``: no bound.
 
         Raises:
-            ValueError: if ``name`` is blank or ``weight`` is not finite.
+            ValueError: if ``name`` is blank, ``weight`` is not finite or
+                ``max_group_size`` is not a positive int.
         """
         if not name.strip():
             raise ValueError("name must not be blank")
@@ -154,6 +159,7 @@ class ItemTagSource:
             raise ValueError("weight must be finite")
         self.name = name
         self._weight = float(weight)
+        self._bound = check_bound(max_group_size)
         self._tags: dict[UUID, tuple[tuple[str, str | None, str | None], ...]] | None = None
         if tags is not None:
             self._tags = {
@@ -174,6 +180,29 @@ class ItemTagSource:
     def enabled(self) -> bool:
         """Whether the source was given tags; without them it proposes nothing."""
         return self._tags is not None
+
+    def _groups(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[tuple[str, str | None, list[str], bool]]:
+        if self._tags is None:
+            return
+        carriers: dict[tuple[UUID, str, str | None], dict[str, CanonicalRecord]] = defaultdict(dict)
+        for record in records:
+            object_id = _versioned_object_id(record)
+            if object_id is None or not assignments[record.record_id].tiers:
+                continue
+            for key, value, target_path in self._tags.get(object_id, ()):
+                if _applies(target_path, record.provenance.entry_path):
+                    carriers[(record.provenance.ehr_id, key, value)][record.record_id] = record
+        for (_, key, value), tagged in carriers.items():
+            kept, held = bounded(list(tagged), lambda rid: 2 in assignments[rid].tiers, self._bound)
+            yield key, value, kept, held
+
+    def limited(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> int:
+        """The tags whose edges the bound held back, in whole or in part."""
+        return sum(held for _, _, _, held in self._groups(records, assignments))
 
     def propose(
         self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
@@ -196,16 +225,8 @@ class ItemTagSource:
                     self.name,
                 )
             return []
-        carriers: dict[tuple[UUID, str, str | None], dict[str, CanonicalRecord]] = defaultdict(dict)
-        for record in records:
-            object_id = _versioned_object_id(record)
-            if object_id is None or not assignments[record.record_id].tiers:
-                continue
-            for key, value, target_path in self._tags.get(object_id, ()):
-                if _applies(target_path, record.provenance.entry_path):
-                    carriers[(record.provenance.ehr_id, key, value)][record.record_id] = record
         edges: list[Edge] = []
-        for (_, key, value), tagged in carriers.items():
+        for key, value, tagged, _ in self._groups(records, assignments):
             evidence = {"tag_key": key} if value is None else {"tag_key": key, "tag_value": value}
             for src in tagged:
                 for dst in tagged:

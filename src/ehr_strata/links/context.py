@@ -26,10 +26,11 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from uuid import UUID
 
 from ehr_strata.contracts import CanonicalRecord, Edge, TierAssignment
+from ehr_strata.links.groups import bounded, check_bound
 
 __all__ = ["SameCompositionSource"]
 
@@ -43,15 +44,24 @@ class SameCompositionSource:
     depend on the Tier 2 entries beside it (project rule 6).
     """
 
-    def __init__(self, *, name: str = "same_composition", weight: float = 1.0) -> None:
+    def __init__(
+        self,
+        *,
+        name: str = "same_composition",
+        weight: float = 1.0,
+        max_group_size: int | None = None,
+    ) -> None:
         """Configure the source.
 
         Args:
             name: names the source in every edge; distinct between sources.
             weight: the weight of every edge; finite.
+            max_group_size: the most entries of one composition that are
+                linked (``ehr_strata.links.groups``); ``None``: no bound.
 
         Raises:
-            ValueError: if ``name`` is blank or ``weight`` is not finite.
+            ValueError: if ``name`` is blank, ``weight`` is not finite or
+                ``max_group_size`` is not a positive int.
         """
         if not name.strip():
             raise ValueError("name must not be blank")
@@ -59,6 +69,27 @@ class SameCompositionSource:
             raise ValueError("weight must be finite")
         self.name = name
         self._weight = float(weight)
+        self._bound = check_bound(max_group_size)
+
+    def _groups(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[tuple[str, list[CanonicalRecord], bool]]:
+        compositions: dict[tuple[UUID, str], list[CanonicalRecord]] = defaultdict(list)
+        for record in records:
+            if assignments[record.record_id].tiers:
+                key = (record.provenance.ehr_id, record.provenance.composition_uid)
+                compositions[key].append(record)
+        for (_, composition_uid), entries in compositions.items():
+            kept, held = bounded(
+                entries, lambda r: 2 in assignments[r.record_id].tiers, self._bound
+            )
+            yield composition_uid, kept, held
+
+    def limited(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> int:
+        """The compositions whose edges the bound held back, in whole or in part."""
+        return sum(held for _, _, held in self._groups(records, assignments))
 
     def propose(
         self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
@@ -70,13 +101,8 @@ class SameCompositionSource:
             assignments: The tier assignment of every record, keyed by record
                 ID. A record with no tiers is the end of no edge.
         """
-        compositions: dict[tuple[UUID, str], list[CanonicalRecord]] = defaultdict(list)
-        for record in records:
-            if assignments[record.record_id].tiers:
-                key = (record.provenance.ehr_id, record.provenance.composition_uid)
-                compositions[key].append(record)
         edges: list[Edge] = []
-        for (_, composition_uid), entries in compositions.items():
+        for composition_uid, entries, _ in self._groups(records, assignments):
             for src in entries:
                 src_tiers = assignments[src.record_id].tiers
                 for dst in entries:
