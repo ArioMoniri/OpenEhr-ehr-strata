@@ -41,6 +41,10 @@ Keep a Changelog; the project has not made a release yet.
   CLINVAR=<file> GENCC=<file>` checks the committed files against the
   downloaded sources (new pytest marker `source_data`, excluded from
   `make test`) (#11).
+- Licence decisions recorded: pathspec approved as a development-only
+  MPL-2.0 exception (ADR-0010); ClinVar fields kept verbatim with an OMIM
+  notice, and NCBI's general data-usage policy verified; the ClinVar-specific
+  page could not be read (ADR-0012) (#67).
 - openEHR REST client `ehr_strata.openehr`: an async, typed `OpenEhrClient`
   for EHR, template, composition (canonical JSON and FLAT), revision history,
   AQL with paging, directory and, behind `item_tags_enabled`, the experimental
