@@ -149,3 +149,14 @@ Keep a Changelog; the project has not made a release yet.
   expand to more than 100,000 values, quickly; before, such a file hung both
   loaders. Decisions, including why ITEM_TAG is deferred, are in ADR-0019;
   SPEC sections 6, 7 and 9 updated (#18).
+- CI hardening: the rules for every workflow refuse a `${{ }}` expression in
+  a `run:` line unless it reads only `matrix`, `runner`, `strategy` or a
+  fixed set of `github` values (`run_id`, `run_number`, `run_attempt`,
+  `workflow`, `sha`, `event_name`); anything a contributor can set, such as
+  `github.event.*` or `github.head_ref`, has to go through `env:`. The
+  integration workflow test fixes the one command that writes to
+  `compose-logs/`. `scripts/pull_images.py` gives every docker command a
+  120 second time limit and has a test that an image without a digest fails
+  `main()`. ADR-0018 records the limit, `docker/setup-docker-action` as a
+  rejected candidate, and what the artefact of a forced failure contained
+  (#74).

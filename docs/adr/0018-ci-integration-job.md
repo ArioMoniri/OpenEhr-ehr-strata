@@ -38,6 +38,21 @@ The mirror is only ever asked for a digest, never a tag, and Docker checks
 the content against the digest it asked for, so the mirror cannot substitute
 an image; trust is not widened. An image outside Docker Hub gets no fallback.
 `--mirror-first` reverses the order for a machine known to be rate limited.
+An image that `docker compose config --images` lists without a tag and a
+digest makes the script fail before anything is pulled.
+
+Every docker command the script runs has a time limit of 120 seconds
+(`COMMAND_TIMEOUT_SECONDS`); a command that reaches it is killed and counts as
+a failed attempt, so a pull that hangs is retried and then goes to the mirror
+instead of using up the job's 20 minutes. The number: in the 17 Integration
+runs on hosted runners up to 2026-12-13 (run 49111806829 to run 49119492951),
+a cold pull of the EHRbase image took between 2.2 and 5.4 seconds, and the
+slowest cold pull of any of the three images took 6.5 seconds (PostgreSQL 16,
+run 49111806829). 120 seconds is about twenty times the slowest of these, so
+a slow registry still finishes, while one hung command costs two minutes and
+not the whole job. The job's `timeout-minutes` remains the outer bound: if
+every command hung, the limit per command alone would not stop the job in
+time.
 
 ### Containerd image store on the runner
 The job turns on Docker's `containerd-snapshotter` feature
@@ -76,6 +91,18 @@ the repository's cache quota, for at most the 12 to 15 seconds above; that
 was not measured, because the saving it could bring is too small to matter.
 If Docker Hub rate limits become frequent, the mirror is the fallback, not a
 cache.
+
+### What the artefact contains
+Checked with one forced failure on 2026-12-13: a temporary commit (588a6a4,
+pull request #79, reverted in the next commit) added an integration test that
+always fails. In Integration run 49120373665 only `make test-int` failed
+(1 failed, 261 passed); the six `ci.yml` checks passed. The steps after it ran
+as intended: container state, service logs, the write to `compose-logs/`, the
+upload and `make down`. The run had one artefact, `compose-logs-1`, 53,907
+bytes as a zip, kept until 2026-12-20. Downloaded through the REST API and
+listed by name, the zip held exactly one file, `services.log` (474,350 bytes
+uncompressed), the output of `docker compose logs`: no volume, no workspace
+file, nothing else.
 
 ### What the job does not run
 Tests marked `source_data` and anything that needs a downloaded model are not
@@ -116,6 +143,18 @@ the runner image is the pin.
   the image does not resolve under the name `compose.yaml` uses.
 - **GitHub service containers.** Would not use the product's `compose.yaml`,
   which the acceptance criteria require.
+- **`docker/setup-docker-action`.** Its README (v5.7.0) describes it as an
+  action to "set up (download and install) Docker CE": it downloads a Docker
+  release on every run, by default from download.docker.com, or with
+  `type=image` from the Docker Hub repositories `moby/moby-bin` and
+  `dockereng/cli-bin`, which would add Docker Hub pulls to the job that this
+  ADR is trying to keep down. Its `daemon-config` input can turn on the
+  containerd image store, which is the one thing this job needs, and the
+  README itself says that on GitHub-hosted Linux runners "Docker is already up
+  and running, so it might not be necessary to use this action". The job
+  instead changes the configuration of the Docker the runner already has with
+  a standard-library script, which with the restart took under 6 seconds
+  (above), and adds no third-party action to pin.
 
 ## Consequences
 - The job does not depend on any account, secret or cache.
