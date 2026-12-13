@@ -340,3 +340,21 @@ Keep a Changelog; the project has not made a release yet.
   (`EmbedderMismatchError`), past-band records only with a filter or primacy,
   look-ups of a page run concurrently; passes the retriever conformance suite
   in memory and on PostgreSQL. ADR-0022 amended (#35).
+- Flat AQL mode, `ehr_strata.retrieval.flat_aql.FlatAqlRetriever`: the
+  baseline against EHRbase alone. Two AQL queries
+  (`ehr_strata.retrieval.aql_library`, chosen by the archetype filter) read
+  the requested EHR's compositions with EHR ID, UID and commit time, each
+  row checked against the requested EHR and the composition's own UID; each
+  is flattened (entry paths in document order), tiered with the rule file
+  and overrides at the request's or the configured `as_of`, filtered on the
+  flattened values (numbers as numbers), matched to the question by shared
+  words, and listed newest first, at most `k_per_tier` per tier. An archetype
+  filter EHRbase would answer 400 reads nothing and gives an empty result. A
+  composition with an override that cannot be applied gives no item at all,
+  for every caller, with one warning naming its version UID and the error
+  class (as the ingestion worker withholds it). No index is read; Tier 2
+  records are dropped before their text is built for a caller without the
+  scope. Passes the conformance suite in memory and on EHRbase 2.40.0, also
+  with the index database stopped. ADR-0022 amended; new AQL facts, among
+  them which archetype node ids AQL takes, in `docs/openehr-client.md`
+  (#36).
