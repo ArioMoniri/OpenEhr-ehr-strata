@@ -1,0 +1,61 @@
+# Selection of the variant catalogue (issue 11, ADR-0012).
+#
+# scripts/build_variant_catalogue.py reads this file. Its SHA-256 is stored in
+# data/variant_catalogue.provenance.json, so a change here without a rebuild
+# fails the tests.
+#
+# Gene symbols below are selection criteria only. Which condition a variant
+# belongs to, how it is classified and how the condition is inherited is read
+# from the source files, never stated here. The classification and review
+# status strings are the exact values found in the ClinVar file.
+
+[sources.clinvar]
+url = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz"
+md5_url = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/variant_summary.txt.gz.md5"
+
+[sources.gencc]
+# The export format with sgc_id and version_number as the first two columns.
+url = "https://thegencc.org/download/action/submissions-export-tsv?format=new"
+
+[clinvar]
+# Each variant has one line per assembly; only this one is read.
+assembly = "GRCh38"
+# Exact values of the OriginSimple column.
+origin_simple = ["germline"]
+
+# A rule selects lines whose GeneSymbol, ClinicalSignificance and ReviewStatus
+# are each exactly one of the listed values. Per gene the first `per_gene`
+# lines by ascending VariationID are kept. A line matching two rules belongs
+# to the first.
+#
+# join_inheritance says whether the mode of inheritance is joined from GenCC
+# for the rule's rows. It is false for drug-response rows: GenCC curates
+# gene-disease relationships, so a match there would attach the inheritance of
+# a disease of the same gene to a drug response.
+
+[rules.disease]
+genes = ["BRCA1", "BRCA2", "MLH1", "MSH2", "LDLR", "CFTR", "HBB", "HFE", "PAH", "DMD", "F8"]
+clinical_significance = ["Pathogenic", "Pathogenic/Likely pathogenic"]
+review_status = [
+    "criteria provided, multiple submitters, no conflicts",
+    "reviewed by expert panel",
+    "practice guideline",
+]
+per_gene = 3
+join_inheritance = true
+
+[rules.pharmacogenomic]
+genes = ["CYP2C19", "CYP2D6", "DPYD", "TPMT", "SLCO1B1", "VKORC1"]
+clinical_significance = ["drug response"]
+review_status = [
+    "criteria provided, multiple submitters, no conflicts",
+    "reviewed by expert panel",
+    "practice guideline",
+]
+per_gene = 3
+join_inheritance = false
+
+[inheritance]
+# GenCC submissions with one of these classification_title values are used
+# for the mode of inheritance.
+classification_title = ["Definitive", "Strong"]

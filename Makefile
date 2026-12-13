@@ -1,8 +1,9 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test licences format
+.PHONY: help setup lint typecheck test licences verify-catalogue format
 
-# Tests that need the running compose stack are excluded from `make test`.
-UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke
+# Tests that need the running compose stack are excluded from `make test`, and
+# so is the check that needs the downloaded ClinVar and GenCC files.
+UNIT_MARKERS := not integration and not golden and not smoke and not eval_smoke and not source_data
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/'
@@ -23,6 +24,10 @@ test: ## Run unit, contract and property tests (no services)
 
 licences: ## Check dependency licences against ADR-0010
 	uv run --frozen python scripts/check_licences.py
+
+verify-catalogue: ## Check the variant catalogue against its sources: CLINVAR=file GENCC=file
+	EHR_STRATA_CLINVAR_VARIANT_SUMMARY="$(CLINVAR)" EHR_STRATA_GENCC_SUBMISSIONS="$(GENCC)" \
+		uv run --frozen pytest -m source_data
 
 format: ## Apply formatting and safe lint fixes
 	uv run --frozen ruff format .
