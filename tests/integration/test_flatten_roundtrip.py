@@ -21,6 +21,7 @@ import hashlib
 import re
 import uuid
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -165,3 +166,61 @@ async def test_record_id_is_stable_from_version_1_to_version_2(
         assert re.fullmatch(r"[0-9a-f]{64}", record.record_id)
     # The commit times come from the versions, and differ.
     assert first.records[0].provenance.time_committed < second.records[0].provenance.time_committed
+
+
+async def test_subject_links_category_and_times_of_a_stored_composition(
+    client: OpenEhrClient, ehr: Ehr, template_id: str
+) -> None:
+    """What the flattener reads besides values, on what EHRbase really returns."""
+    target = await client.create_composition(
+        ehr.ehr_id, await _composition(client, [("Minimal", _text(_marker("target")))])
+    )
+    entries = [("Minimal", _text(_marker("self"))), ("SYNTHETIC relative", _text(_marker("r")))]
+    composition = await _composition(client, entries)
+    composition["content"][1]["subject"] = {
+        "_type": "PARTY_RELATED",
+        "name": "SYNTHETIC relative",
+        "relationship": {
+            "_type": "DV_CODED_TEXT",
+            "value": "mother",
+            "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {"_type": "TERMINOLOGY_ID", "value": "openehr"},
+                "code_string": "10",
+            },
+        },
+    }
+    link = {
+        "_type": "LINK",
+        "meaning": {"_type": "DV_TEXT", "value": "SYNTHETIC link"},
+        "type": {"_type": "DV_TEXT", "value": "issue"},
+        "target": {"_type": "DV_EHR_URI", "value": f"ehr://{ehr.ehr_id}/{target.uid}"},
+    }
+    composition["content"][0]["links"] = [link]
+    created = await client.create_composition(ehr.ehr_id, composition)
+    stored, result = await _flatten_version(client, ehr, created.uid)
+
+    self_entry, relative = result.records
+    assert (self_entry.subject_is_relative, self_entry.relationship) == (False, None)
+    assert relative.subject_is_relative is True
+    assert relative.relationship is not None
+    assert (relative.relationship.terminology, relative.relationship.code) == ("openehr", "10")
+    # EHRbase drops "_type": "LINK"; the link is read all the same.
+    assert [(x.meaning, x.type, x.target) for x in self_entry.links] == [
+        ("SYNTHETIC link", "issue", f"ehr://{ehr.ehr_id}/{target.uid}")
+    ]
+    assert relative.links == ()
+    assert {r.composition_category for r in result.records} == {"event"}
+    assert {r.provenance.archetype_node_id for r in result.records} == {OBSERVATION}
+    assert {r.contained_archetypes for r in result.records} == {()}
+    # The example's times have no UTC offset; they are read as UTC and kept as written.
+    start_text = stored["context"]["start_time"]["value"]
+    assert self_entry.composition_start is not None
+    assert self_entry.composition_start.utcoffset() == timedelta(0)
+    assert ("composition_start", start_text) in self_entry.text_items
+    event_text = stored["content"][0]["data"]["events"][0]["time"]["value"]
+    assert ("entry_time", event_text) in self_entry.text_items
+    assert self_entry.entry_time is not None
+    assert self_entry.entry_time.utcoffset() == timedelta(0)
+    # Nothing in the stored composition was unreadable.
+    assert result.diagnostics == ()

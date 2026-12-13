@@ -27,3 +27,4 @@ by the issue that pins the version.
 | 0017 | Index store contract and schema: `TierQuery`, `Hit`, `EdgeHit`, filter semantics, one model per index, the record in every row, Tier 2 edges, checked group roles | Proposed |
 | 0018 | CI integration job: image pulls without an account (Docker Hub, then `mirror.gcr.io` by digest), containerd image store on the runner, no image cache, `actions/upload-artifact` v7.0.2 | Proposed |
 | 0019 | Clinician overrides: a YAML file under version control, keyed on versioned object ID and entry path, duplicates refused, never out of Tier 2; ITEM_TAG deferred | Proposed |
+| 0021 | Flattener: AQL entry paths with name predicates and `#n` ordinals, `record_id` encoding, data value mapping, date completion, entry times, qualifier sources as data (`extraction.yaml`), diagnostics instead of exceptions | Proposed |
