@@ -42,7 +42,9 @@ Checked on 2026-12-13 (issue #21).
   the difference between the two letters. Nothing has been indexed with the
   first form of the algorithm, so the id is still `v1`; any later change
   needs a new version in the model id.
-- **Library: not pinned yet, blocked by ADR-0010.** The extra would pin
+- **Library: not pinned yet.** (This paragraph describes the state until the
+  ADR-0010 amendment of 2026-12-14, which approved both points it names; see
+  Pending decision for what remains to be done.) The extra would pin
   `model2vec==0.13.0` (MIT, released 2026-12-12; 0.12.1 of 2026-12-05 is the
   fallback) and `huggingface-hub==2.7.0` (Apache-2.0, 2026-12-10), which
   fetches the files at the pinned commit because `StaticModel.from_pretrained`
@@ -68,8 +70,11 @@ libraries being importable (`tests/support/model2vec.py`), not a blanket
 skip: with them installed the tests run, and a model that cannot be loaded
 fails them. Issue #21 stays open for this backend.
 
-To enable it, the project owner has to decide two changes to ADR-0010, and
-neither is made or assumed here:
+**Update 2026-12-14:** both changes below were approved by the project
+owner and are recorded in the ADR-0010 amendment of that date; the backend
+stays inactive until the steps after the list are carried out.
+
+To enable it, the project owner had to decide two changes to ADR-0010:
 
 1. approve `tqdm` (4.70.1 declares `MPL-2.0 AND MIT`) as a runtime exception
    limited to the optional embedding extra, recorded in ADR-0010 with the

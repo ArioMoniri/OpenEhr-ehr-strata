@@ -576,6 +576,16 @@ applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
   `PUBLIC`. The flat vector mode queries each tier index and merges the
   results, so Tier 2 is never copied into a shared index. A config flag
   `index.merge_tier2` exists and is off.
+- Residual of tier access (#105, accepted 2026-12-14): an entry path
+  carries a name predicate or a `#<n>` ordinal only when the composition holds
+  a sibling of the same archetype (ADR-0021). The `entry_path` and
+  `record_id` of a Tier 0 or Tier 1 record can therefore show a caller
+  without the Tier 2 scope that the composition holds another entry of that
+  archetype, a Tier 2 one included, which they cannot see; an ordinal also
+  reveals how many hidden same-archetype entries precede it. No content is
+  revealed. Paths stay as ADR-0021 defines them; the exposure is listed in
+  the threat notes of the evaluation protocol (#46) and is revisited if a
+  deployment needs it.
 
 ## 9. Configuration
 
