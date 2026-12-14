@@ -26,6 +26,7 @@ from ehr_strata.cli import build_parser
 from ehr_strata.data.cohort import (
     DEFAULT_OUTPUT_ROOT,
     CohortDesign,
+    patient_rng,
     Recipe,
     design_cohort,
     load_recipe,
@@ -73,10 +74,14 @@ def test_the_evaluation_recipe_yields_500_with_50_family_variant_trio_probands(
 def test_a_recipe_fixes_seed_synthea_version_and_reference_instant(repo_root: Path) -> None:
     recipe = load_recipe(repo_root / CI50)
     assert recipe.seed == 14050
-    assert recipe.synthea_version == "4.0.0"
+    # No Synthea patient until issue 10: the version is fixed as unset, and
+    # the generator actually used is recorded.
+    assert recipe.synthea_version is None
+    assert recipe.generator == "ips-builder"
+    assert recipe.synthea_patients == 0
     assert recipe.reference_instant == datetime(2026, 12, 1, 12, tzinfo=UTC)
     raw = (repo_root / CI50).read_text(encoding="utf-8")
-    for key in ("seed", "synthea_version", "reference_instant"):
+    for key in ("seed", "synthea_version", "generator", "reference_instant"):
         stripped = "\n".join(line for line in raw.splitlines() if not line.startswith(key))
         with pytest.raises(ValueError):
             Recipe.from_yaml(stripped)
@@ -123,3 +128,16 @@ def test_no_generated_cohort_data_is_committed(repo_root: Path) -> None:
         ["git", "check-ignore", "-q", str(out)], cwd=repo_root, check=False
     ).returncode
     assert ignored == 0, f"{out} is not ignored by git"
+
+
+def test_per_patient_randomness_is_a_function_of_the_recipe_and_patient(repo_root: Path) -> None:
+    recipe = load_recipe(repo_root / CI50)
+    draws = [patient_rng(recipe, "patient-0001").random() for _ in range(2)]
+    assert draws[0] == draws[1]
+    assert patient_rng(recipe, "patient-0002").random() != draws[0]
+
+
+def test_the_recipe_cannot_claim_synthea_patients(repo_root: Path) -> None:
+    raw = (repo_root / CI50).read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        Recipe.from_yaml(raw.replace("synthea_patients: 0", "synthea_patients: 5"))
