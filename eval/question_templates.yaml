@@ -1,0 +1,88 @@
+# Question templates of the evaluation (issue 47).
+#
+# Read by ehr_strata.eval.questions. Each question type asks what the record
+# says about one generated patient at the cohort's reference instant (as_of).
+# None asks for a diagnosis, a judgement or a treatment (project rule 4).
+#
+# The relevant entries of a question come from how the patient was generated,
+# never from a retrieval run: each type names roles, and a role is a kind of
+# generated entry the cohort plan put in the patient's record (the vocabulary
+# is ROLES in ehr_strata.eval.questions). Filler entries, which only fill the
+# template's mandatory sections, have no role and are never relevant.
+#
+# Grades: 3 essential, 2 relevant, 1 partly relevant; an entry with no grade
+# is not relevant.
+#
+# These templates are frozen before the first evaluation run and are not
+# edited after it: tests/unit/eval/test_questions.py checks the commit order.
+version: "1"
+
+split:
+  # Share of the units (a family with all its members, or an unrelated
+  # patient) that go to the development split. Assigned from the cohort and
+  # the unit IDs alone, before any question exists or any run is made.
+  development_fraction: 0.3
+
+selection:
+  # At most this many questions per type and split, drawn by a seeded hash of
+  # the question ID, never by looking at a run.
+  evaluation_per_type: 15
+  development_per_type: 6
+  # Evaluation questions that go to the clinician raters, spread over types.
+  rating_subset: 30
+
+types:
+  - id: current_problems
+    text: "What current problems are recorded for this patient?"
+    relevant:
+      - {role: problem.recent, grade: 3}
+
+  - id: problem_list
+    text: "Which problems were on the problem list before the current episode?"
+    relevant:
+      - {role: problem.problem_list, grade: 3}
+
+  - id: past_history
+    text: "What past illnesses are recorded in this patient's history?"
+    relevant:
+      - {role: problem.past_history, grade: 3}
+
+  - id: allergies
+    text: "What allergies or intolerances are recorded for this patient?"
+    relevant:
+      - {role: allergy, grade: 3}
+
+  - id: latest_weight
+    text: "What is the most recently recorded body weight?"
+    relevant:
+      - {role: weight.latest, grade: 3}
+
+  - id: weight_history
+    text: "Which body weights have been recorded for this patient, and when?"
+    relevant:
+      - {role: weight.latest, grade: 3}
+      - {role: weight.earlier, grade: 3}
+
+  - id: weight_above
+    # {threshold} lies between two recorded weights; which weights exceed it
+    # is decided by comparing magnitudes as numbers (project rule 5).
+    text: "Which recorded body weights are above {threshold} kg?"
+    relevant:
+      - {role: weight.above_threshold, grade: 3}
+
+  - id: recent_summary
+    text: "What has been recorded for this patient during the current episode?"
+    relevant:
+      - {role: problem.recent, grade: 3}
+      - {role: weight.recent, grade: 2}
+
+  - id: family_history
+    text: "What family history is recorded for this patient?"
+    relevant:
+      - {role: family_history, grade: 3}
+
+  - id: relative_history
+    # One question per relative the patient's record has an entry about.
+    text: "What is recorded about this patient's {relationship}?"
+    relevant:
+      - {role: family_history.relative, grade: 3}
