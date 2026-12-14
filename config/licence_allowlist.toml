@@ -6,7 +6,8 @@
 
 [permissive]
 # Allowed for every dependency, runtime or development: the licences named in
-# ADR-0010 (MIT, BSD, Apache-2.0, PostgreSQL, PSF, ISC) as SPDX identifiers.
+# ADR-0010 (MIT, BSD, Apache-2.0, PostgreSQL, PSF, ISC, and since 2026-12-14
+# 0BSD, Zlib and CC0-1.0) as SPDX identifiers.
 # Python-2.0 and Python-2.0.1 are the SPDX names of the PSF licence stack that
 # CPython itself is released under.
 spdx = [
@@ -19,6 +20,9 @@ spdx = [
     "Python-2.0",
     "Python-2.0.1",
     "ISC",
+    "0BSD",
+    "Zlib",
+    "CC0-1.0",
 ]
 
 [legacy_names]
@@ -50,7 +54,7 @@ spdx = [
 # exception is for and the reason, and is recorded in ADR-0010. An
 # exception never applies to a distribution in the runtime closure of
 # `project.dependencies`, nor to the same distribution under another licence.
-# There is no runtime exception table, and the script rejects unknown tables.
+# The script rejects unknown tables.
 
 [[development_exception]]
 name = "hypothesis"
@@ -61,3 +65,17 @@ reason = "Test-only dependency, never imported by the package or shipped with it
 name = "pathspec"
 licence = "MPL-2.0"
 reason = "Pulled in by mypy, a development tool we invoke; never imported by the package or shipped with it. Approved 2026-12-13 (ADR-0010)."
+
+# Runtime exceptions. Each one is limited to one extra of the project: it
+# applies only to a distribution reached through that extra and through
+# nothing else (neither `project.dependencies` nor another extra), declaring
+# exactly the licence the exception was granted for. An extra that refers back
+# to the project itself (all = ["ehr-strata[model2vec]"]) counts as the content
+# of the extra it names, not as another route. Each is recorded in
+# ADR-0010.
+
+[[runtime_exception]]
+name = "tqdm"
+licence = "MPL-2.0 AND MIT"
+extra = "model2vec"
+reason = "Required by model2vec and huggingface-hub in the optional embedding extra only (ADR-0006). Approved 2026-12-14 (ADR-0010)."
