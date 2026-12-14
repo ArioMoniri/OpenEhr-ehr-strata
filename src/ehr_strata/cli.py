@@ -8,9 +8,8 @@ It uploads every ``.opt`` file in ``DIR`` (default ``third_party/ckm/templates``
 relative to the current directory, so run it from the repository root) to
 EHRbase and prints one line per file::
 
-    uploaded: IPS Problem List (ips_problem_list.opt)
-    already present: IPS Allergies and Intolerances (ips_allergies_and_intolerances.opt)
-    2 templates: 1 uploaded, 1 already present, 0 conflicts
+    uploaded: International Patient Summary (international_patient_summary.opt)
+    1 templates: 1 uploaded, 0 already present, 0 conflicts
 
 It is idempotent: a second run reports every template as already present and
 succeeds. A different template under an ID the server already has is reported
