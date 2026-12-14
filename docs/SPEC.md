@@ -107,7 +107,10 @@ Components and their package paths:
    templates. The loader creates one EHR per synthetic person, commits
    compositions through `POST /ehr/{ehr_id}/composition`, files event
    compositions into per-episode FOLDERs through the directory API, and writes
-   a manifest mapping generator IDs to the composition UIDs EHRbase assigned.
+   a manifest mapping generator IDs to EHR IDs and composition UIDs. The
+   loader chooses those IDs deterministically from the recipe, seed and
+   generator IDs, under a fixed UUID namespace and with the server's system
+   ID, so a load can be repeated or resumed (ADR-0025).
 2. **Detect.** The worker polls AQL over `VERSION` for compositions whose
    `commit_audit/time_committed` is `>= watermark − overlap` (ADR-0008). A
    reconciliation pass compares live composition UIDs with indexed ones to

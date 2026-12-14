@@ -32,3 +32,4 @@ by the issue that pins the version.
 | 0022 | Retrieval contract: scope as an argument, searched, withheld and not-requested tiers, no counts for withheld tiers, provenance and the edge path on every item, filters on entry items, one ranking per result, one tier rule for every mode | Proposed |
 | 0023 | Evaluation file formats: split and content hash on question sets, ground truth by generator ID, run files with provenance and protocol, pilot versus final, "not rated" as a status | Proposed |
 | 0024 | Templates: the 2020 IPS draft composition template (CKM 1013.26.376) for now, on superseded archetypes recorded against the CKM mirror's history | Accepted 2026-12-14 by the owner |
+| 0025 | Loader IDs: uuid5 of kind, recipe, seed and generator IDs under a fixed namespace; IDs restricted to the contract pattern; the server's system ID on composition UIDs | Proposed |
