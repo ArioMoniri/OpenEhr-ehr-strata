@@ -1,0 +1,66 @@
+# The 50-patient evaluation smoke run (issue 50). It starts the Compose stack
+# as the integration workflow does (same image pulls, same containerd image
+# store, ADR-0018), then runs `make eval-smoke`: build the ci50 cohort,
+# generate its questions, ingest it, run every arm and ablation of the pilot
+# protocol with the harness, and check that results.csv passes its schema
+# and that every run file holds every question. A mode or ablation that
+# errors fails the step and the job.
+#
+# It proves that the harness runs end to end. It asserts no score: no
+# metric is compared with any value, so the job cannot be used to tune. The
+# outputs are not uploaded or committed (docs/eval/PILOT_PROTOCOL.md).
+#
+# The measured duration of the run is written to the job summary. The job
+# timeout is well within the 360 minutes a hosted runner allows.
+#
+# Pins (CLAUDE.md rule 8): checkout, setup-uv and uv are the versions ci.yml
+# and integration.yml use, recorded in ADR-0018. Written in the same YAML
+# subset as ci.yml (no block scalars), read by tests/unit/test_ci_workflow.py
+# and tests/unit/test_eval_smoke_workflow.py.
+name: Evaluation smoke
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  eval-smoke:
+    name: Evaluation smoke run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.14"
+          enable-cache: true
+      - run: make setup
+      - name: Use the containerd image store
+        run: sudo python3 scripts/use_containerd_image_store.py /etc/docker/daemon.json && sudo systemctl restart docker
+      - name: Check that the containerd image store is in use
+        run: docker info --format '{{.DriverStatus}}' | grep -F io.containerd.snapshotter
+      - name: Pull the images (Docker Hub, then the mirror, by digest)
+        run: uv run --frozen python scripts/pull_images.py
+      - run: make up
+      - run: make eval-smoke
+      - name: Record the measured duration
+        if: always()
+        run: echo "Evaluation smoke run duration (seconds) $(cat cohorts/out/eval-smoke/duration_seconds.txt 2>/dev/null || echo 'not recorded')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps
+      # Removes the containers and their volumes.
+      - if: always()
+        run: make down

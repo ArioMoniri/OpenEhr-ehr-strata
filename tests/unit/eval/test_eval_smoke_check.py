@@ -18,23 +18,23 @@ import ast
 from pathlib import Path
 
 import pytest
-from support.eval_smoke import (
-    DURATION_FILE,
-    SmokeCheckError,
-    check_smoke_outputs,
-    record_duration,
-)
 from test_harness_offline import (
     Tier2Records,
+    _git,
     _load,
     _questions,
     _retrievers,
     _truth,
     _write,
 )
-from test_harness_offline import repo as _repo_fixture  # noqa: F401 - registers `repo`
 
 from ehr_strata.eval import harness
+from support.eval_smoke import (
+    DURATION_FILE,
+    SmokeCheckError,
+    check_smoke_outputs,
+    record_duration,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -47,6 +47,20 @@ METRICS = {
     "latency_ms_p50",
     "latency_ms_p95",
 }
+
+
+@pytest.fixture
+def repo(tmp_path: Path, repo_root: Path) -> Path:
+    """A clean git repository holding a copy of the pilot protocol, committed."""
+    root = tmp_path / "repo"
+    (root / "docs/eval").mkdir(parents=True)
+    (root / harness.PILOT_PROTOCOL).write_bytes((repo_root / harness.PILOT_PROTOCOL).read_bytes())
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "test@example.invalid")
+    _git(root, "config", "user.name", "Test")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "protocol")
+    return root
 
 
 async def _outputs(repo: Path, tmp_path: Path) -> Path:
@@ -83,7 +97,7 @@ async def test_a_missing_combination_fails(repo: Path, tmp_path: Path) -> None:
 async def test_a_results_csv_that_fails_its_schema_fails(repo: Path, tmp_path: Path) -> None:
     out = await _outputs(repo, tmp_path)
     text = (out / "results.csv").read_text(encoding="utf-8")
-    (out / "results.csv").write_text(text.replace(",pilot,", ",trial,", 1), encoding="utf-8")
+    (out / "results.csv").write_text(text.replace("\npilot,", "\ntrial,", 1), encoding="utf-8")
     with pytest.raises(SmokeCheckError, match="schema"):
         check_smoke_outputs(out, arms=ARMS, question_count=2)
 

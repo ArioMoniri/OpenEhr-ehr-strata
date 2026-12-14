@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup lint typecheck test test-model licences verify-catalogue format up down test-int
+.PHONY: help setup lint typecheck test test-model licences verify-catalogue format up down test-int eval-smoke
 
 # Tests that need the running compose stack or a model download are excluded
 # from `make test`, and so is the check that needs the downloaded ClinVar and
@@ -26,6 +26,12 @@ typecheck: ## Type-check the package in strict mode
 
 test: ## Run unit, contract and property tests (no services)
 	uv run --frozen pytest -m "$(UNIT_MARKERS)" --cov --cov-report=term-missing
+
+# Needs a clean commit: the harness refuses a dirty tree. Writes results.csv,
+# the run files and duration_seconds.txt to $STRATA_EVAL_SMOKE_OUT, by default
+# cohorts/out/eval-smoke/ (not committed). Asserts no score threshold.
+eval-smoke: ## Run the 50-patient evaluation smoke run against the running stack
+	uv run --frozen $(ENV_FILE) pytest -m "eval_smoke" -s
 
 # The model2vec backend is inactive until the licence decision in ADR-0006:
 # without its libraries these tests skip (#21); with them, they download the
