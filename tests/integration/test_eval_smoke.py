@@ -86,7 +86,7 @@ async def test_the_pilot_runs_end_to_end_over_ci50(
     questions_path.write_text(generated.development.questions.model_dump_json(), "utf-8")
     truth_path.write_text(generated.development.truth.model_dump_json(), "utf-8")
     load_path.write_text(manifest.load.model_dump_json(), "utf-8")
-    print(f"ci50 questions: {generated.counts()}")
+    print(f"ci50 development questions: {generated.counts()['development']}")
     rules = load_rules()
 
     async with index_databases(index_dsn, EMBEDDER) as make:

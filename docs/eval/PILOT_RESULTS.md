@@ -69,6 +69,10 @@ because of these results, and the pilot was not repeated.
 - There is no `flat_aql_order` arm (#108 is open), as the protocol states.
 - Filler is present: entries that only fill the template's mandatory
   sections are in the cohort; they are never relevant.
+- The embedder is the hashing embedder (`hashing-v1-256`), a word-hashing
+  stand-in rather than a semantic model, so the vector-based results
+  (flat_vector and the dense half of tiered entry) do not reflect semantic
+  retrieval (ADR-0006 pending).
 - One synthetic cohort of 50 patients, 50 development questions, automatic
   metrics against generator ground truth, no clinician ratings.
 
