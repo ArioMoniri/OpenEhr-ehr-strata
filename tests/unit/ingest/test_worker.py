@@ -1045,3 +1045,73 @@ async def test_a_failed_fetch_withdraws_when_the_stored_records_cannot_be_assign
 
     assert [f.composition_uid for f in report.failed] == [a]
     assert store.records_of(EHR) == {}
+
+
+# --- deletions and a failing edge hook (ADR-0008, amendment for #31) ----------------------
+
+
+class EdgeHookDown(RuntimeError):
+    """What a failing edge hook raises in these tests."""
+
+
+async def failing_hook(ehrs: frozenset[UUID], excluded: frozenset[str]) -> None:
+    raise EdgeHookDown("edge hook down")
+
+
+async def passing_hook(ehrs: frozenset[UUID], excluded: frozenset[str]) -> None:
+    return None
+
+
+async def test_a_deletion_reaches_the_index_while_the_edge_hook_keeps_failing(
+    cdr: FakeCdr, store: RecordingStore, rules: RuleSet, embedder: Embedder
+) -> None:
+    # A deletion narrows the index and must not wait for the edges: removed
+    # in the first failing cycle, with the error raised and the watermark held.
+    kept = cdr.commit(EHR, encounter(), T0)
+    gone = cdr.commit(OTHER_EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder, edges=passing_hook)
+    watermark = (await store.meta()).ingestion_watermark
+    assert store.records_of(OTHER_EHR)
+
+    cdr.delete(gone, T0 + timedelta(hours=2))
+    new = cdr.commit(EHR, without(encounter(), FAMILY), T0 + timedelta(hours=3))
+    for _ in range(3):
+        with pytest.raises(EdgeHookDown):
+            await cycle(cdr, store, rules, embedder, edges=failing_hook)
+        assert store.records_of(OTHER_EHR) == {}
+        assert (await store.meta()).ingestion_watermark == watermark
+    versions = {s.record.provenance.composition_uid for s in store.records_of(EHR).values()}
+    assert versions == {kept, new}
+
+
+@pytest.mark.parametrize("hook_fails", [True, False])
+async def test_a_removal_that_fails_after_the_edge_hook_is_raised_with_the_hook_error_behind_it(
+    cdr: FakeCdr,
+    store: RecordingStore,
+    rules: RuleSet,
+    embedder: Embedder,
+    monkeypatch: pytest.MonkeyPatch,
+    hook_fails: bool,
+) -> None:
+    gone = cdr.commit(OTHER_EHR, encounter(), T0)
+    await cycle(cdr, store, rules, embedder, edges=passing_hook)
+    watermark = (await store.meta()).ingestion_watermark
+    cdr.delete(gone, T0 + timedelta(hours=2))
+    cdr.commit(EHR, encounter(), T0 + timedelta(hours=3))
+
+    class RemovalFailed(RuntimeError):
+        pass
+
+    async def refuse(versioned_object_id: str) -> int:
+        raise RemovalFailed("removal failed")
+
+    monkeypatch.setattr(store, "delete_composition", refuse)
+    with pytest.raises(RemovalFailed) as caught:
+        await cycle(cdr, store, rules, embedder, edges=failing_hook if hook_fails else passing_hook)
+    # Neither error is lost: the removal's is raised, the hook's is its context.
+    if hook_fails:
+        assert isinstance(caught.value.__context__, EdgeHookDown)
+    else:
+        assert caught.value.__context__ is None
+    assert store.records_of(OTHER_EHR)
+    assert (await store.meta()).ingestion_watermark == watermark

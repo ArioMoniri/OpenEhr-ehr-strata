@@ -18,7 +18,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -36,6 +36,7 @@ from ehr_strata.contracts import (
     TierAssignment,
     TierQuery,
 )
+from ehr_strata.index.store import StoredEdge
 from ehr_strata.retrieval.filters import check_filters
 
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -269,6 +270,55 @@ class MemoryIndexStore:
             )
         )
         return found
+
+    async def iter_edges(
+        self,
+        *,
+        ehr_id: UUID | None = None,
+        edge_types: Collection[EdgeType] | None = None,
+        batch_size: int = 1000,
+    ) -> AsyncIterator[StoredEdge]:
+        """Yield every edge row, as ``PostgresIndexStore.iter_edges`` does.
+
+        Rows with no end in Tier 2 first, then the others, each in key order.
+        Refuses what that store refuses, the scope first.
+        """
+        if not self._tier2:
+            raise TierAccessError("iter_edges needs every tier, and this view has no Tier 2 scope")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError(f"batch_size must be an int of at least 1, not {batch_size!r}")
+        if ehr_id is not None and not isinstance(ehr_id, UUID):
+            raise ValueError("ehr_id must be a UUID or None")
+        if edge_types is not None:
+            if isinstance(edge_types, str | bytes | bytearray):
+                raise ValueError("edge_types must be a collection of edge types, not a string")
+            for edge_type in edge_types:
+                if not isinstance(edge_type, str):
+                    raise ValueError("edge_types: an edge type must be a string")
+                _check_storable("edge_types: an edge type", edge_type)
+
+        def key(row: _EdgeRow) -> tuple[object, ...]:
+            e = row.edge
+            evidence = json.dumps(dict(e.evidence), sort_keys=True)
+            return (
+                e.src_record_id,
+                row.src_tier,
+                e.dst_record_id,
+                row.dst_tier,
+                e.edge_type,
+                e.source,
+                evidence,
+            )
+
+        for in_tier2 in (False, True):
+            for row in sorted(self._state.edges, key=key):
+                if (2 in (row.src_tier, row.dst_tier)) != in_tier2:
+                    continue
+                if ehr_id is not None and row.ehr_id != ehr_id:
+                    continue
+                if edge_types is not None and row.edge.edge_type not in edge_types:
+                    continue
+                yield StoredEdge(row.ehr_id, row.edge, row.src_tier, row.dst_tier)
 
     async def fingerprint(self) -> str:
         rows = sorted(

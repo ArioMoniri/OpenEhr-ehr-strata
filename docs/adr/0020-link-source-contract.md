@@ -338,5 +338,162 @@ not a pair of strings (a tuple, or a list as YAML gives it), is refused with
 tier sets gives up to `n * (n - 1)` edges, the growth recorded above for
 the context sources. The stop list is the only bound until issue #86.
 
+## Amendment of 2026-12-13: the link builder (#31)
+
+Issue #31 wires the sources into ingestion (`ehr_strata.links.builder`).
+Settled here:
+
+**What runs.** `LinkBuilder` runs `rm_link`, `shared_code`,
+`same_composition`, `same_folder` (only with `episode_parent` set),
+`item_tag` (only with a tag reader that has tags enabled),
+`hereditary_family_history`, `hereditary_condition_variant` and
+`hereditary_relative`. Their settings are data, `LinkConfig`
+(`episode_parent`, `common_codes` default empty, `ignored_terminologies`
+default `("local",)`, `condition_map`, `edge_warning`); unknown keys are
+refused. Relative links are closed by default: without relative links given,
+no `patient_to_relative` edge exists. Folder paths reach the flattener
+through the worker's `folder_paths` hook (`LinkBuilder.folder_paths`, one
+directory read per EHR).
+
+**Which records are given together, and which EHR carries an edge.** A
+source is given the records of one EHR, as the index stores them, with the
+stored tiers as assignments; `hereditary_relative` is given every Tier 2
+record. An edge is carried by the EHR of its source record (`Edge.src_record_id`),
+on every cycle and every rebuild. Only `patient_to_relative` crosses EHRs,
+and its source is the proband's entry, so the proband carries it.
+
+**What a cycle recomputes.** The worker hands over the EHRs of its change
+window and every EHR whose records it wrote or deleted in the cycle
+(ADR-0008 amendment for #31). For each, the builder reads its records, runs
+the sources and compares the rows that would be stored, tier pair by tier
+pair, with the stored rows (`IndexStore.iter_edges`, ADR-0017 amendment for
+#31); it calls `replace_edges` only when they differ, so an idle cycle writes
+no edge. Every source but `hereditary_relative` links records of one EHR
+only, so recomputing the EHR covers every edge a change can make. For
+`patient_to_relative` the builder reads every Tier 2 record each cycle,
+computes these edges and compares them with the stored ones; a proband whose
+rows differ is recomputed. So a relative's new Tier 2 record or a changed or
+withdrawn relative link reaches the index in the next cycle.
+
+**Deletions come after the edges.** Removing a record can now create edges:
+a group that falls back within the bound (below) gives its edges again. So
+when the worker has an edge hook it removes compositions that are no longer
+live after the hook has run, and hands their object IDs to the builder,
+which leaves their records out. The removal runs whether the hook returned
+or raised (ADR-0008 amendment for #31): a deletion never waits for the
+edges. Since a deleted composition is in no later change window, the builder
+keeps the EHRs of an update that raised and recomputes them in its next
+update. (Found by the property test: with deletions first, a crash between
+them and the edge write left the regained edges missing for good.)
+
+**The bound on group size.** `same_composition`, `same_folder`,
+`shared_code` and `item_tag` link every pair of a group (same composition,
+same folder, same item tag, same shared code, per EHR), so a group of `n`
+gives up to `n(n - 1)` rows. Each is built with `LinkConfig.max_group_size`:
+a required positive int, default 64. **The value is provisional until #86**,
+which owns the choice. The rule, a pure function of the EHR's records and the
+configuration, so that incremental cycles and a rebuild agree:
+
+* a group with at most `max_group_size` members gives all its edges;
+* a group over the bound whose members outside Tier 2 are within it gives
+  only the edges between those members;
+* a group whose members outside Tier 2 are over the bound gives no edge.
+
+The middle case departs from "an oversized group gives no edge": counting a
+Tier 2 member towards a group's edges with no end in Tier 2 would let a
+Tier 2 record make `public.edges` rows vanish or reappear, and so make a
+public row depend on Tier 2 (project rule 6). Counted outside Tier 2, the
+public rows of a group never depend on its Tier 2 members. An oversized group
+is skipped with linear work: no pair of it is formed. The groups held back
+are counted per source (`LinkReport.limited`) and logged at WARNING with
+counts only, never an ID, a code or a folder name. The sources take the
+bound as a keyword argument and report it through a `limited()` method; the
+`LinkSource` protocol is unchanged.
+
+**Counts are for the Tier 2 scope.** `LinkReport.limited`, `rows`,
+`largest`, `edges_by_source` and `refused`, and the counts in the builder's
+WARNING lines (groups held back, rows over `edge_warning`, refused edges),
+are computed over every record, Tier 2 included: a Tier 2 record changes
+whether a group is held back and how many rows an EHR has. They therefore
+disclose something about Tier 2 and are for operators holding the Tier 2
+scope. The worker runs with it (a `strata_writer` login); these figures and
+its logs must not be shown to a caller without that scope.
+
+**Cost.** Per cycle, whatever changed: one read of every Tier 2 record of
+the whole index and of every stored `patient_to_relative` row. This is
+global, and grows with the index's Tier 2, not with the change. Per EHR
+handed over: one read of its records and of its edge rows, the sources'
+work, bounded by `max_group_size²` pairs per group and linear in the members
+otherwise, and at most one `replace_edges`. Measured on one EHR whose
+records come two to a composition, all in one folder and all with one code,
+half of them in Tier 1 (the review's harness on the in-memory store), first
+cycle:
+
+| records | before: rows, time, peak memory | after (bound 64): rows, time, peak memory |
+|---|---|---|
+| 200 | 59,800, 7 s, 135 MB | 200, 0.4 s, 2 MB |
+| 400 | 239,600, 30 s, 537 MB | 400, 0.7 s, 4 MB |
+| 1,000 | 1,499,000, 184 s, 3.4 GB | 1,000, 2.4 s, 10 MB |
+
+After the change the folder and the code are groups over the bound and give
+no edge; the rows left are `same_composition`'s, two per composition. An idle
+cycle afterwards takes at most 0.4 s and writes nothing.
+
+**What only a rebuild repairs.** None of these gaps widens a tier: each
+leaves edges missing or stale, and every edge row is still stored in the
+tiers of its two records.
+
+* A change of the directory alone. EHRbase 2.40.0 refuses `CONTAINS FOLDER`
+  in AQL ("Not implemented: CONTAINS FOLDER is an experimental feature and
+  currently disabled", pinned by an integration test and in
+  `docs/openehr-client.md`), so no change query sees directory versions.
+  Folder paths are part of the stored records, so a `same_folder` edge stays
+  after a composition leaves its folder until an index rebuild from EHRbase
+  or a new version of the composition; `LinkBuilder.rebuild` does not repair
+  it. The ADR-0008 amendment for #23 left directory-only changes to #31;
+  they are not detected, and this stays open.
+* A change of an ITEM_TAG, including a removed one.
+* A change of `LinkConfig` (`max_group_size` included) or of the catalogue.
+* Tiers changed outside the worker (retier, #25), for example a record moved
+  from Tier 1 to Tiers 0 and 1, which lacks the rows of its new tier.
+
+`LinkBuilder.rebuild` recomputes every EHR in the index and repairs the last
+three.
+
+**Evidence carries link IDs.** The evidence of a `patient_to_relative` edge
+holds the relative link's ID (`link_id`), stored in `tier2.edges`. Link IDs
+must therefore not encode an identity.
+
+**Checks.** Each proposed edge is checked before it is written. An edge that
+breaks this contract is a bug in the source: the builder raises
+`LinkSourceError`, the cycle fails and its watermark is held. These are the
+wrong source name, an edge from a record to itself, an end that was not given
+(this covers an end in no tier, since every stored record is in at least
+one), two EHRs joined by an edge other than `patient_to_relative`, a
+hereditary edge with no end in Tier 2, and an edge proposed twice by one
+source. A self edge and a duplicate are raised rather than dropped because
+no correct source proposes them, and dropping them would hide the bug. Two
+checks refuse the edge, count it per (source, reason), log the count at
+WARNING and report it (`LinkReport.refused`):
+
+* blank evidence: `shared_code` proposes it for a code that is only white
+  space, which the flattener keeps. This is a gap in the data, and the fix
+  belongs in the flattener or in `shared_code`.
+* a hereditary edge with an end in Tier 2 and also in another tier. The
+  worker never writes such a record; the check is defence in depth, so that
+  a hereditary row cannot reach `public.edges`.
+
+**Size, measured.** Rows per EHR are counted; the largest is reported
+(`LinkReport.largest`), and an EHR with more than `edge_warning` (10,000)
+rows is logged at WARNING with the count only. On the test data, the golden
+patients of `tests/golden/link_edges.yaml` give 18 rows for 3 EHRs and
+7 records (largest EHR 16 rows: shared_code 6, same_composition 4,
+same_folder 4, item_tag 2, rm_link 1, patient_to_relative 1). The unit
+scenario gives 16 rows for 2 EHRs and 6 records (shared_code 6,
+same_composition 4, same_folder 4, rm_link 1, patient_to_relative 1).
+`hereditary_family_history` and `hereditary_condition_variant` give no edge
+on this data: the test template has no family history or genetic result
+archetype, and the fixtures of #9 and #12 are not built yet.
+
 ## Status
 Proposed.

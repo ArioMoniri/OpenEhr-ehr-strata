@@ -44,11 +44,12 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
 from ehr_strata.contracts import CanonicalRecord, Edge, TierAssignment
+from ehr_strata.links.groups import bounded, check_bound
 
 __all__ = ["SameFolderSource", "folder_paths_by_composition"]
 
@@ -138,7 +139,12 @@ class SameFolderSource:
     """
 
     def __init__(
-        self, *, episode_parent: str, name: str = "same_folder", weight: float = 1.0
+        self,
+        *,
+        episode_parent: str,
+        name: str = "same_folder",
+        weight: float = 1.0,
+        max_group_size: int | None = None,
     ) -> None:
         """Configure the source.
 
@@ -147,10 +153,13 @@ class SameFolderSource:
                 sub-folders are the episode folders; ``""`` for the root.
             name: names the source in every edge; distinct between sources.
             weight: the weight of every edge; finite.
+            max_group_size: the most entries filed in one episode that are
+                linked (``ehr_strata.links.groups``); ``None``: no bound.
 
         Raises:
             ValueError: if ``episode_parent`` is not a folder path, ``name``
-                is blank or ``weight`` is not finite.
+                is blank, ``weight`` is not finite or ``max_group_size`` is
+                not a positive int.
         """
         _check_folder_path(episode_parent)
         if not name.strip():
@@ -161,6 +170,7 @@ class SameFolderSource:
         self.episode_parent = episode_parent
         self._prefix = f"{episode_parent}/" if episode_parent else ""
         self._weight = float(weight)
+        self._bound = check_bound(max_group_size)
 
     def episodes(self, record: CanonicalRecord) -> frozenset[str]:
         """Return the paths of the episode folders the record's composition is filed in."""
@@ -173,6 +183,24 @@ class SameFolderSource:
                 found.add(self._prefix + name)
         return frozenset(found)
 
+    def _groups(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[tuple[str, list[CanonicalRecord], bool]]:
+        members: dict[tuple[UUID, str], list[CanonicalRecord]] = defaultdict(list)
+        for record in records:
+            if assignments[record.record_id].tiers:
+                for episode in self.episodes(record):
+                    members[(record.provenance.ehr_id, episode)].append(record)
+        for (_, episode), filed in members.items():
+            kept, held = bounded(filed, lambda r: 2 in assignments[r.record_id].tiers, self._bound)
+            yield episode, kept, held
+
+    def limited(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> int:
+        """The episodes whose edges the bound held back, in whole or in part."""
+        return sum(held for _, _, held in self._groups(records, assignments))
+
     def propose(
         self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
     ) -> list[Edge]:
@@ -183,13 +211,8 @@ class SameFolderSource:
             assignments: The tier assignment of every record, keyed by record
                 ID. A record with no tiers is the end of no edge.
         """
-        members: dict[tuple[UUID, str], list[CanonicalRecord]] = defaultdict(list)
-        for record in records:
-            if assignments[record.record_id].tiers:
-                for episode in self.episodes(record):
-                    members[(record.provenance.ehr_id, episode)].append(record)
         edges: list[Edge] = []
-        for (_, episode), filed in members.items():
+        for episode, filed, _ in self._groups(records, assignments):
             for src in filed:
                 for dst in filed:
                     if _object_id(src) == _object_id(dst):

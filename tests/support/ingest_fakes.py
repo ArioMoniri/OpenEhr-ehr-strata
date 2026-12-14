@@ -12,24 +12,25 @@ UID. As in EHRbase 2.40.0, AQL sees only the latest version of each live
 composition, a deleted composition disappears from AQL, and every version
 that was not deleted stays readable by its version UID.
 
-``RecordingStore`` is the in-memory reference store with the three methods
-beyond the protocol that the worker uses, ``meta``, ``update_meta`` and
-``iter_records``, and a count of every write.
+``RecordingStore`` is the in-memory reference store with the methods beyond
+the protocol that the worker and the link builder use, ``meta``,
+``update_meta``, ``iter_records`` and ``iter_edges``, and a count of every
+write.
 """
 
 from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from ehr_strata.contracts import CanonicalRecord, Tier, TierAssignment
+from ehr_strata.contracts import CanonicalRecord, Edge, Tier, TierAssignment
 from ehr_strata.index.migrations import IndexMeta
-from ehr_strata.index.store import StoredRecord
+from ehr_strata.index.store import StoredEdge, StoredRecord
 from ehr_strata.openehr import (
     AqlColumn,
     AqlResult,
@@ -198,6 +199,9 @@ class RecordingStore(MemoryIndexStore):
     ``RuntimeError``, to stand for a crash between two writes. ``refused``
     holds record IDs whose upsert with tiers is refused with ``ValueError``,
     as the real store refuses a vector it cannot store.
+    ``fail_edges_after`` does for ``replace_edges`` what ``fail_upsert_after``
+    does for ``upsert``. ``edge_calls`` lists the EHR of every
+    ``replace_edges`` call that was made.
     """
 
     def __init__(self, dim: int, model_id: str) -> None:
@@ -213,7 +217,9 @@ class RecordingStore(MemoryIndexStore):
         )
         self.writes = 0
         self.fail_upsert_after: int | None = None
+        self.fail_edges_after: int | None = None
         self.refused: set[str] = set()
+        self.edge_calls: list[UUID] = []
 
     async def upsert(
         self, rec: CanonicalRecord, asg: TierAssignment, text: str, vector: Sequence[float]
@@ -231,6 +237,20 @@ class RecordingStore(MemoryIndexStore):
     async def delete_composition(self, versioned_object_id: str) -> int:
         self.writes += 1
         return await super().delete_composition(versioned_object_id)
+
+    async def replace_edges(self, ehr_id: UUID, edges: Iterable[Edge]) -> None:
+        if self.fail_edges_after is not None:
+            self.fail_edges_after -= 1
+            if self.fail_edges_after == 0:
+                self.fail_edges_after = None
+                raise RuntimeError("simulated crash")
+        self.writes += 1
+        self.edge_calls.append(ehr_id)
+        await super().replace_edges(ehr_id, edges)
+
+    def edge_rows(self) -> list[StoredEdge]:
+        """Every stored edge row (synchronously)."""
+        return [StoredEdge(r.ehr_id, r.edge, r.src_tier, r.dst_tier) for r in self._state.edges]
 
     async def meta(self) -> IndexMeta:
         return self._meta

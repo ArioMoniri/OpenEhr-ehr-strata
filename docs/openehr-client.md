@@ -338,6 +338,15 @@ tests, so that an EHRbase upgrade that changes any of it fails the build.
   links gives two rows, an entry without links one row with `null`. This is
   an observation; the flattener reads links from canonical JSON (ADR-0002)
   and nothing is built on the AQL form.
+- **`CONTAINS FOLDER` is refused**: `SELECT f/uid/value FROM EHR e CONTAINS
+  FOLDER f` is 400 "Not implemented: CONTAINS FOLDER is an experimental
+  feature and currently disabled" (`ValidationError`, the text in
+  `server_message`). So no AQL query sees the directory or its versions, and
+  a change of the directory alone makes no composition change; the link
+  builder's `same_folder` edges are repaired only by an index rebuild
+  (ADR-0020 amendment for #31). Pinned by
+  `test_ehrbase_refuses_contains_folder_in_aql` in
+  `tests/integration/test_link_builder.py`.
 
 **Versions and contributions**
 - `GET …/versioned_composition/{id}/version/{version UID}` returns an

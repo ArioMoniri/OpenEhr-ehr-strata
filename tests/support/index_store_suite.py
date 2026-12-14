@@ -812,6 +812,61 @@ class IndexStoreSuite:
         (hit,) = await stores.full.search(1, by_filter(StructuredFilter(code=ignored)))
         assert hit.record_id == record.record_id
 
+    # --- iter_edges (issue 31, review of PR #107) ---------------------------------------
+    # Not part of the IndexStore Protocol of SPEC section 7: a method of the
+    # asyncpg store and of the reference store (ADR-0017 amendment for #31).
+
+    async def test_iter_edges_reads_every_row_and_filters_by_ehr_and_type(
+        self, stores: StorePair
+    ) -> None:
+        source = make_record(1)
+        target = make_record(2)
+        other = make_record(3, ehr_id=EHR_B)
+        third = make_record(4, ehr_id=EHR_B)
+        for record, tiers in ((source, {0}), (target, {1, 2}), (other, {1}), (third, {0})):
+            await stores.full.upsert(record, make_assignment(record, tiers), "text", unit_vector(0))
+        await stores.full.replace_edges(EHR_A, [edge(source.record_id, target.record_id)])
+        await stores.full.replace_edges(
+            EHR_B, [edge(other.record_id, third.record_id, edge_type="same_folder")]
+        )
+        every = [e async for e in stores.full.iter_edges()]  # type: ignore[attr-defined]
+        assert sorted((e.ehr_id, e.src_tier, e.dst_tier) for e in every) == sorted(
+            [(EHR_A, 0, 1), (EHR_A, 0, 2), (EHR_B, 1, 0)]
+        )
+        by_ehr = [e async for e in stores.full.iter_edges(ehr_id=EHR_B)]  # type: ignore[attr-defined]
+        assert [e.edge.edge_type for e in by_ehr] == ["same_folder"]
+        typed = [
+            e
+            async for e in stores.full.iter_edges(edge_types=["shared_code"])  # type: ignore[attr-defined]
+        ]
+        assert {e.ehr_id for e in typed} == {EHR_A}
+        assert [e async for e in stores.full.iter_edges(edge_types=[])] == []  # type: ignore[attr-defined]
+
+    async def test_iter_edges_needs_the_tier2_scope(self, stores: StorePair) -> None:
+        for kwargs in ({}, {"ehr_id": EHR_A}, {"edge_types": ()}, {"batch_size": 0}):
+            with pytest.raises(TierAccessError):
+                [e async for e in stores.restricted.iter_edges(**kwargs)]  # type: ignore[attr-defined]
+
+    async def test_iter_edges_refuses_what_it_cannot_read(self, stores: StorePair) -> None:
+        refused: list[dict[str, object]] = [
+            {"batch_size": 0},
+            {"batch_size": True},
+            {"batch_size": 1.5},
+            {"edge_types": "shared_code"},
+            {"edge_types": ["shared_code", "x\x00"]},
+            {"edge_types": ["\ud800"]},
+            {"ehr_id": "not-a-uuid"},
+            {"ehr_id": str(EHR_A)},
+        ]
+        for kwargs in refused:
+            outcome = await _outcome(_drain_edges(stores.full, kwargs))
+            assert isinstance(outcome, ValueError), (kwargs, outcome)
+            assert not isinstance(outcome, ValidationError), (kwargs, outcome)
+
+
+async def _drain_edges(store: IndexStore, kwargs: dict[str, object]) -> list[object]:
+    return [e async for e in store.iter_edges(**kwargs)]  # type: ignore[attr-defined]
+
 
 __all__ = [
     "BAD_TIERS",

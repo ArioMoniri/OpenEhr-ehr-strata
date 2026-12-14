@@ -149,3 +149,51 @@ async def test_get_record_refuses_an_unstorable_record_id(bad: str) -> None:
     for scope in (True, False):
         with pytest.raises(ValueError, match="record_id"):
             await store(scope).get_record("r" + bad)
+
+
+# --- iter_edges (issue 31, review of PR #107) ------------------------------------------------
+
+
+async def _edges(s: PostgresIndexStore, **kwargs: Any) -> list[object]:
+    return [e async for e in s.iter_edges(**kwargs)]
+
+
+async def test_iter_edges_without_the_scope_is_refused_before_the_pool_is_touched() -> None:
+    # The pool fails the test when used: without the scope check, iter_edges
+    # would read public.edges and tier2.edges through it.
+    s = store(tier2_scope=False)
+    for kwargs in ({}, {"ehr_id": EHR_A}, {"edge_types": ("shared_code",)}, {"edge_types": ()}):
+        with pytest.raises(TierAccessError):
+            await _edges(s, **kwargs)
+    # The scope comes first: no other argument turns the refusal into a ValueError.
+    for kwargs in ({"batch_size": 0}, {"edge_types": "shared_code"}, {"ehr_id": "x"}):
+        with pytest.raises(TierAccessError):
+            await _edges(s, **kwargs)
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, 1.5, "10", None], ids=repr)
+async def test_iter_edges_refuses_a_batch_size_that_is_not_a_positive_int(bad: object) -> None:
+    with pytest.raises(ValueError, match="batch_size"):
+        await _edges(store(), batch_size=bad)
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+async def test_iter_edges_refuses_an_unstorable_edge_type(bad: str) -> None:
+    with pytest.raises(ValueError, match="edge_types"):
+        await _edges(store(), edge_types=["shared_code", "x" + bad])
+
+
+@pytest.mark.parametrize("bare", ["shared_code", b"shared_code", ""], ids=repr)
+async def test_iter_edges_refuses_edge_types_given_as_a_bare_string(bare: object) -> None:
+    # A string is a collection of its characters: it would match no type and
+    # read as "none of these" instead of failing.
+    with pytest.raises(ValueError, match="edge_types"):
+        await _edges(store(), edge_types=bare)
+
+
+@pytest.mark.parametrize(
+    "bad", ["not-a-uuid", str(EHR_A), 7, b"\x00" * 16], ids=["text", "uuid text", "int", "bytes"]
+)
+async def test_iter_edges_refuses_an_ehr_id_that_is_not_a_uuid(bad: object) -> None:
+    with pytest.raises(ValueError, match="ehr_id"):
+        await _edges(store(), ehr_id=bad)

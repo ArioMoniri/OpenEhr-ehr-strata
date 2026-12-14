@@ -1,0 +1,86 @@
+# Golden edges of the link builder (issue 31): synthetic patients and the
+# edges the index must hold for them after one ingestion cycle.
+#
+# Synthetic data only. Every composition is EHRbase's example for the test
+# template minimal_observation.en.v1 with OBSERVATIONs of the EHRbase test
+# archetype openEHR-EHR-OBSERVATION.minimal.v1 (third_party/ehrbase/). The
+# codes are SNOMED-CT 38341003 (the code of the client's own integration
+# tests) and codes of the test-only terminology LOCAL-TEST; the relationship
+# of an entry about a relative is openEHR terminology code 10 (mother). An
+# entry is in Tier 0 (recent, archetype unknown to the rules) unless it is
+# about a relative (Tier 2) or carries "tiers" (a clinician override).
+#
+# These are not the fixture patients of issue 9, which are not built yet:
+# when they are, their expected_edges.yaml replaces this file (issue 31).
+#
+# Expected edges are per carrier patient (the EHR whose edges they are, the
+# source record's, ADR-0020 amendment), as
+# [source entry, destination entry, edge type, link source, source tier,
+#  destination tier, table], one line per stored row.
+
+config:
+  episode_parent: episodes
+
+patients:
+  G1:
+    compositions:
+      G1-c1:
+        filed: episodes/e1
+        entries:
+          - {name: G1-acute, code: [SNOMED-CT, "38341003"]}
+          - {name: G1-mother, code: [SNOMED-CT, "38341003"], relative: true}
+      G1-c2:
+        filed: episodes/e1
+        tags: [{key: strata-test-episode, value: SYNTHETIC-golden}]
+        entries:
+          - {name: G1-chronic, code: [SNOMED-CT, "38341003"], tiers: [1], links: [G1-acute]}
+      G1-c3:
+        tags: [{key: strata-test-episode, value: SYNTHETIC-golden}]
+        entries:
+          - {name: G1-note, code: [LOCAL-TEST, T-1]}
+  G2:
+    compositions:
+      G2-c1:
+        entries:
+          - {name: G2-own, code: [LOCAL-TEST, T-1], tiers: [2]}
+          - {name: G2-other}
+  G3:
+    compositions:
+      G3-c1:
+        entries:
+          - {name: G3-alone, code: [SNOMED-CT, "38341003"]}
+
+relatives:
+  - {id: SYNTHETIC-L-G1-G2, proband: G1, relative: G2, entries: [G1-mother], disclosure: true}
+
+expected:
+  G1:
+    # shared_code: the three SNOMED CT entries of G1 in three tiers, both ways
+    # (G1-note's LOCAL-TEST code is G1's only one; G2 is another EHR).
+    - [G1-acute, G1-chronic, shared_code, shared_code, 0, 1, public]
+    - [G1-chronic, G1-acute, shared_code, shared_code, 1, 0, public]
+    - [G1-acute, G1-mother, shared_code, shared_code, 0, 2, tier2]
+    - [G1-mother, G1-acute, shared_code, shared_code, 2, 0, tier2]
+    - [G1-chronic, G1-mother, shared_code, shared_code, 1, 2, tier2]
+    - [G1-mother, G1-chronic, shared_code, shared_code, 2, 1, tier2]
+    # same_composition: the two entries of G1-c1.
+    - [G1-acute, G1-mother, same_composition, same_composition, 0, 2, tier2]
+    - [G1-mother, G1-acute, same_composition, same_composition, 2, 0, tier2]
+    # same_folder: G1-c1 and G1-c2 are filed in episodes/e1.
+    - [G1-acute, G1-chronic, same_folder, same_folder, 0, 1, public]
+    - [G1-chronic, G1-acute, same_folder, same_folder, 1, 0, public]
+    - [G1-chronic, G1-mother, same_folder, same_folder, 1, 2, tier2]
+    - [G1-mother, G1-chronic, same_folder, same_folder, 2, 1, tier2]
+    # rm_link: G1-chronic's LINK to G1-acute, one way.
+    - [G1-chronic, G1-acute, rm_link, rm_link, 1, 0, public]
+    # item_tag: G1-c2 and G1-c3 carry the same tag.
+    - [G1-chronic, G1-note, item_tag, item_tag, 1, 0, public]
+    - [G1-note, G1-chronic, item_tag, item_tag, 0, 1, public]
+    # patient_to_relative: the entry about the mother to the mother's own
+    # Tier 2 record (G2-other is in Tier 0), carried by the proband.
+    - [G1-mother, G2-own, patient_to_relative, hereditary_relative, 2, 2, tier2]
+  G2:
+    - [G2-own, G2-other, same_composition, same_composition, 2, 0, tier2]
+    - [G2-other, G2-own, same_composition, same_composition, 0, 2, tier2]
+  # G3's one entry has nothing to be linked to.
+  G3: []

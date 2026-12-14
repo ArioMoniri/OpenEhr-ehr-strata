@@ -57,11 +57,12 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final
 from uuid import UUID
 
 from ehr_strata.contracts import CanonicalRecord, Edge, TierAssignment
+from ehr_strata.links.groups import bounded, check_bound
 
 __all__ = ["DEFAULT_COMMON_CODES", "DEFAULT_IGNORED_TERMINOLOGIES", "SharedCodeSource"]
 
@@ -114,6 +115,7 @@ class SharedCodeSource:
         ignored_terminologies: Iterable[str] = DEFAULT_IGNORED_TERMINOLOGIES,
         name: str = "shared_code",
         weight: float = 1.0,
+        max_group_size: int | None = None,
     ) -> None:
         """Configure the source.
 
@@ -122,13 +124,16 @@ class SharedCodeSource:
             ignored_terminologies: terminologies whose codes are not compared.
             name: names the source in every edge; distinct between sources.
             weight: the weight of every edge; finite.
+            max_group_size: the most entries sharing one code that are
+                linked (``ehr_strata.links.groups``); ``None``: no bound.
 
         Raises:
             TypeError: if ``common_codes`` or ``ignored_terminologies`` is a
                 bare string, a common code is not a pair (a tuple or list of
                 two strings), or an ignored terminology is not a string.
             ValueError: if a common code, an ignored terminology or ``name`` is
-                blank, or ``weight`` is not finite.
+                blank, ``weight`` is not finite, or ``max_group_size`` is not
+                a positive int.
         """
         stop = _common_codes(common_codes)
         ignored = _terminologies(ignored_terminologies)
@@ -140,6 +145,35 @@ class SharedCodeSource:
         self._common = stop
         self._ignored = ignored
         self._weight = float(weight)
+        self._bound = check_bound(max_group_size)
+
+    def _groups(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> Iterator[tuple[str, str, list[str], bool]]:
+        groups: dict[tuple[UUID, str, str], dict[str, CanonicalRecord]] = defaultdict(dict)
+        in_tier2: set[str] = set()
+        for record in records:
+            tiers = assignments[record.record_id].tiers
+            if not tiers:
+                continue
+            if 2 in tiers:
+                in_tier2.add(record.record_id)
+            for coded in record.codes:
+                key = (coded.terminology, coded.code)
+                if coded.terminology in self._ignored or key in self._common:
+                    continue
+                groups[(record.provenance.ehr_id, *key)][record.record_id] = record
+        for (_, terminology, code), members in sorted(
+            groups.items(), key=lambda g: (str(g[0][0]), g[0][1], g[0][2])
+        ):
+            kept, held = bounded(sorted(members), in_tier2.__contains__, self._bound)
+            yield terminology, code, kept, held
+
+    def limited(
+        self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
+    ) -> int:
+        """The codes whose edges the bound held back, in whole or in part."""
+        return sum(held for _, _, _, held in self._groups(records, assignments))
 
     def propose(
         self, records: Sequence[CanonicalRecord], assignments: Mapping[str, TierAssignment]
@@ -151,20 +185,8 @@ class SharedCodeSource:
             assignments: The tier assignment of every record, keyed by record
                 ID. A record with no tiers is the end of no edge.
         """
-        groups: dict[tuple[UUID, str, str], dict[str, CanonicalRecord]] = defaultdict(dict)
-        for record in records:
-            if not assignments[record.record_id].tiers:
-                continue
-            for coded in record.codes:
-                key = (coded.terminology, coded.code)
-                if coded.terminology in self._ignored or key in self._common:
-                    continue
-                groups[(record.provenance.ehr_id, *key)][record.record_id] = record
         edges: list[Edge] = []
-        for (_, terminology, code), members in sorted(
-            groups.items(), key=lambda g: (str(g[0][0]), g[0][1], g[0][2])
-        ):
-            ordered = sorted(members)
+        for terminology, code, ordered, _ in self._groups(records, assignments):
             for src in ordered:
                 src_tiers = assignments[src].tiers
                 for dst in ordered:

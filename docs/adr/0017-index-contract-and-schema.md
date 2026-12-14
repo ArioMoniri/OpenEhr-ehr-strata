@@ -438,5 +438,28 @@ does not check" in ADR-0022 described the state before this amendment.
 `ehr_strata.index` now imports `ehr_strata.retrieval.filters`, which imports
 only `ehr_strata.contracts`, so there is no import cycle.
 
+## Amendment (issue #31): reading the stored edges
+
+`PostgresIndexStore.iter_edges(ehr_id=None, edge_types=None, batch_size=1000)`
+yields `StoredEdge(ehr_id, edge, src_tier, dst_tier)`, one per row of
+`public.edges` and then `tier2.edges`, in primary-key order (text compared
+with `COLLATE "C"`), paged by keyset, each page in a repeatable-read
+snapshot. It needs every tier (`TierAccessError` without the Tier 2 scope),
+like `fingerprint`, because the link builder compares all rows of an EHR; an
+empty `edge_types` yields nothing. It is not part of the `IndexStore`
+Protocol of SPEC section 7, which is unchanged: it is a method of the asyncpg
+store and of the test store, as `iter_records` is. The link builder needs it
+to write an EHR's edges only when they differ, so that an idle cycle writes
+nothing, and to find rows missing for a tier a record newly joined.
+
+Its arguments are checked before the pool is touched, in this order: the
+scope first (a reader gets `TierAccessError` without a connection being
+taken), then `check_edge_query`, which raises `ValueError` for a
+`batch_size` that is not an int of at least 1, an `ehr_id` that is not a
+UUID (rather than asyncpg's `DataError`), `edge_types` given as a bare
+string or bytes, and an edge type that is not a string or could not be
+stored (a NUL). The in-memory test store makes the same checks in the same
+order, and the store conformance suite tests both.
+
 ## Status
 Proposed.
