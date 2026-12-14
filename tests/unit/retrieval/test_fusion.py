@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 
 import pytest
+
 from ehr_strata.retrieval.fusion import (
     RRF_K,
     FusionConfig,

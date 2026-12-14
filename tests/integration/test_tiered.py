@@ -36,7 +36,6 @@ from typing import Any
 
 import asyncpg
 import pytest
-from ehr_strata.retrieval.tiered import TieredConfig, TieredRetriever
 
 from ehr_strata.contracts import Scope, Tier
 from ehr_strata.embed import HashingEmbedder
@@ -44,6 +43,7 @@ from ehr_strata.index import migrations
 from ehr_strata.index.store import PostgresIndexStore
 from ehr_strata.links.builder import LinkBuilder, LinkConfig, run_linked_cycle
 from ehr_strata.openehr import ConflictError, OpenEhrClient
+from ehr_strata.retrieval.tiered import TieredConfig, TieredRetriever
 from ehr_strata.tiers import load_rules
 from support.fake_retriever import (
     EHR_A,
@@ -490,7 +490,7 @@ async def test_a_tier2_reader_reaches_the_patients_tier2_entry_and_the_relative_
         (edge,) = own.reached_by
         assert edge.edge_type == "patient_to_relative"
         assert by_id[edge.src_record_id] == "P-mother"
-        assert edge.evidence["link_id"] == "SYNTHETIC-L-P-M"
+        assert edge.evidence["relative_link"] == "SYNTHETIC-L-P-M"
         # What the caller sees of the relative: the relative's own record, with
         # its provenance (the relative's EHR and composition), as stored.
         assert own.provenance.ehr_id == m

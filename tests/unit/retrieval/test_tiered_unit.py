@@ -23,8 +23,6 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from ehr_strata.retrieval.fusion import FusionConfig, fuse
-from ehr_strata.retrieval.tiered import TieredConfig, TieredRetriever
 
 from ehr_strata.contracts import (
     Edge,
@@ -40,6 +38,8 @@ from ehr_strata.contracts import (
 )
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.retrieval.flat_vector import EmbedderMismatchError
+from ehr_strata.retrieval.fusion import FusionConfig, fuse
+from ehr_strata.retrieval.tiered import TieredConfig, TieredRetriever
 from support.fake_retriever import (
     EHR_A,
     EHR_B,

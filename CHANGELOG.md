@@ -370,3 +370,17 @@ Keep a Changelog; the project has not made a release yet.
   with the index database stopped. ADR-0022 amended; new AQL facts, among
   them which archetype node ids AQL takes, in `docs/openehr-client.md`
   (#36).
+- Tiered mode, `ehr_strata.retrieval.tiered.TieredRetriever`: entry at Tier 0,
+  band `current` only, by a dense and a lexical search under the request's
+  filters fused by reciprocal rank fusion (`ehr_strata.retrieval.fusion`;
+  weighted fusion behind `FusionConfig`), then expansion along stored edges
+  into Tier 1 and Tier 2 with one batched `neighbours` call per hop, bounded
+  by hops, fan-out per source and edge type, and candidates per tier
+  (`TieredConfig`). An expanded item's relevance is its best source's
+  relevance times the edge weight times a decay; every tier is time weighted
+  within its own candidate set. Edges into other EHRs are not followed;
+  `patient_to_relative` edges are closed by default and, when opened, reach
+  only EHRs in the scope. `no_links`, `no_time` and `no_tier2` each switch off
+  exactly their part. Passes the conformance suite in memory and on
+  PostgreSQL, with relative edges closed and open; tested on edges built by
+  the link builder from compositions on EHRbase. ADR-0022 amended (#37).
