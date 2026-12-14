@@ -4,12 +4,14 @@ Criterion 2: ``third_party/ckm/`` has its own LICENSE (CC BY-SA 4.0) and an
     attribution file listing each archetype with the CKM-mirror commit it came
     from.
 Criterion 3: each OPT is parsed and every archetype ID it uses exists in the
-    pinned CKM mirror with the recorded revision. The one exception is the
-    2020 IPS draft composition template, chosen by the owner on 2026-12-14
+    pinned CKM mirror with the recorded revision. The template set is the 2020
+    IPS draft composition template alone, chosen by the owner on 2026-12-14
     although it is built on superseded archetypes (ADR-0024): its archetypes
     that are not in the mirror at the pinned commit are each recorded with the
     last mirror commit that held them, and its at-code drift is recorded
-    exactly.
+    exactly. The two SECTION-rooted IPS templates were dropped on 2026-12-14
+    (#121, ADR-0024): EHRbase 2.40.0 commits no clinical composition against
+    them.
 
 The mirror is not vendored. ``third_party/ckm/mirror_manifest.json``, written by
 ``scripts/build_ckm_manifest.py`` from the mirror at the pinned commit, holds
@@ -36,17 +38,17 @@ from support.ckm import (
 
 CKM = Path("third_party/ckm")
 TEMPLATES = CKM / "templates"
-# The two CKM section templates of the IPS project 1013.30.135 (ADR-0005,
-# amendment of 2026-12-13) pass the check at the pinned commit.
-SECTION_TEMPLATES = {
-    "ips_problem_list.opt": "IPS Problem List",
-    "ips_allergies_and_intolerances.opt": "IPS Allergies and Intolerances",
+# The two SECTION-rooted CKM IPS templates, dropped on 2026-12-14 (#121,
+# ADR-0024). Nothing of them may remain in the template set or its attribution.
+DROPPED_TEMPLATES = {
+    "ips_problem_list.opt": ("IPS Problem List", "1013.26.1363"),
+    "ips_allergies_and_intolerances.opt": ("IPS Allergies and Intolerances", "1013.26.1365"),
 }
 # The 2020 IPS draft composition template, CKM 1013.26.376, chosen by the owner
 # on 2026-12-14 although it is built on superseded archetypes (ADR-0024).
 IPS_FILE = "international_patient_summary.opt"
 IPS_ID = "International Patient Summary"
-EXPECTED_TEMPLATE_IDS = {**SECTION_TEMPLATES, IPS_FILE: IPS_ID}
+EXPECTED_TEMPLATE_IDS = {IPS_FILE: IPS_ID}
 # The archetypes of the IPS draft that are not in the mirror at the pinned
 # commit (ADR-0005 amendment of 2026-12-13, ADR-0024). Read from the OPT and
 # the mirror's history, not chosen.
@@ -93,30 +95,11 @@ def test_every_opt_and_only_those_are_attributed(repo_root: Path, opt_files: lis
     assert set(attribution) == {path.name for path in opt_files}
 
 
-def test_the_template_set_is_the_ips_section_templates_and_the_ips_draft(
+def test_the_template_set_is_the_ips_draft_alone(
     opt_files: list[Path],
 ) -> None:
     found = {path.name: parse_opt(path.read_bytes()).template_id for path in opt_files}
     assert found == EXPECTED_TEMPLATE_IDS
-
-
-@pytest.mark.parametrize("name", sorted(SECTION_TEMPLATES))
-def test_attribution_records_source_licence_and_checksum(repo_root: Path, name: str) -> None:
-    entry = load_attribution(repo_root)[name]
-    data = (repo_root / TEMPLATES / name).read_bytes()
-    template = parse_opt(data)
-    assert entry.fields["SHA-256"] == hashlib.sha256(data).hexdigest()
-    assert entry.fields["Template ID"] == template.template_id
-    assert entry.fields["Template UID"] == template.uid
-    assert entry.fields["Root archetype"] == template.root_archetype_id
-    assert entry.fields["Source"].startswith("https://ckm.openehr.org/ckm/rest/v1/templates/")
-    assert entry.fields["CKM ID"] in entry.fields["Source"]
-    assert entry.fields["Retrieved"] == "2026-12-13"
-    assert entry.fields["CKM status"] == "INITIAL"
-    assert entry.fields["sem_ver"] == template.other_details["sem_ver"]
-    # The licence the file itself states, quoted in the attribution.
-    assert "Creative Commons Attribution-ShareAlike 4.0" in template.other_details["licence"]
-    assert entry.fields["Licence"] == "CC BY-SA 4.0"
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED_TEMPLATE_IDS))
@@ -227,20 +210,6 @@ def test_every_archetype_of_the_opt_is_in_the_mirror_with_the_recorded_revision(
         assert recorded[archetype_id]["path"] == in_mirror["path"], archetype_id
 
 
-@pytest.mark.parametrize("name", sorted(SECTION_TEMPLATES))
-def test_every_at_code_of_the_opt_is_defined_by_the_archetype_at_the_pinned_commit(
-    repo_root: Path, manifest: dict[str, Any], name: str
-) -> None:
-    # An OPT does not state archetype revisions. That every at-code it uses is
-    # defined by the archetype at the pinned commit is the evidence that it was
-    # built from a revision compatible with the recorded one.
-    template = parse_opt((repo_root / TEMPLATES / name).read_bytes())
-    for archetype_id, codes in template.archetypes.items():
-        assert codes, f"{archetype_id}: no term definitions in the OPT"
-        defined = set(manifest["archetypes"][archetype_id]["term_codes"])
-        assert codes <= defined, f"{archetype_id}: {sorted(codes - defined)}"
-
-
 def test_ehrbase_test_template_is_not_ckm_content(repo_root: Path) -> None:
     # The EHRbase test template stays outside third_party/ckm/: its archetypes
     # are not in the mirror.
@@ -248,3 +217,35 @@ def test_ehrbase_test_template_is_not_ckm_content(repo_root: Path) -> None:
     path = repo_root / "third_party/ehrbase/test-templates/minimal_observation.opt"
     template = parse_opt(path.read_bytes())
     assert not set(template.archetypes) & set(manifest["archetypes"])
+
+
+# --- #121: the SECTION templates are dropped -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "third_party/ckm/ATTRIBUTION.md",
+        "NOTICE",
+        "templates/README.md",
+    ],
+)
+def test_no_dropped_template_is_still_distributed_or_attributed(
+    repo_root: Path, document: str
+) -> None:
+    text = (repo_root / document).read_text(encoding="utf-8")
+    for name, (template_id, ckm_id) in DROPPED_TEMPLATES.items():
+        assert not (repo_root / TEMPLATES / name).exists(), name
+        assert name not in text, (document, name)
+        assert ckm_id not in text, (document, ckm_id)
+        assert f"`{template_id}`" not in text, (document, template_id)
+
+
+def test_the_drop_is_recorded_in_adr_0024_and_pointed_to_from_adr_0005(repo_root: Path) -> None:
+    adr = (repo_root / ADR).read_text(encoding="utf-8")
+    assert "#121" in adr
+    for _name, (template_id, ckm_id) in DROPPED_TEMPLATES.items():
+        assert ckm_id in adr, template_id
+    pointer = (repo_root / "docs/adr/0005-templates.md").read_text(encoding="utf-8")
+    assert "#121" in pointer
+    assert "ADR-0024" in pointer

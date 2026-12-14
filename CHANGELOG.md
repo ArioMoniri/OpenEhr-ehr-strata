@@ -6,6 +6,9 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Dropped the two SECTION-rooted CKM IPS templates (1013.26.1363,
+  1013.26.1365) from the template set, the upload, the builder registry and
+  the attribution; the IPS draft is the only template (#121, ADR-0024).
 - Rule file 0.4: `EVALUATION.adverse_reaction_risk.v1` of the IPS draft is a
   known archetype and Tier 1, so one committed IPS composition reaches Tiers
   0, 1 and 2; its problems cannot reach Tier 1, as the template has no course

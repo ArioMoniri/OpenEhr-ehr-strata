@@ -20,12 +20,12 @@ from typing import Any
 
 import pytest
 
+from ehr_strata.data import builders
 from ehr_strata.data.builders import (
     BUILDERS,
     Coded,
     CompositionDraft,
     DateTime,
-    NotCommittableTemplateError,
     NotSyntheticError,
     Quantity,
     Relative,
@@ -413,17 +413,23 @@ def test_a_coded_value_outside_the_list_raises() -> None:
 
 
 def test_every_project_template_has_a_builder_entry() -> None:
-    assert set(BUILDERS) == {
-        "International Patient Summary",
-        "IPS Problem List",
-        "IPS Allergies and Intolerances",
-    }
+    # The two SECTION-rooted IPS templates were dropped from the template set
+    # (#121, ADR-0024): EHRbase 2.40.0 commits no clinical composition
+    # against them, so the registry has only the composition template.
+    assert set(BUILDERS) == {"International Patient Summary"}
+    assert all(builder is not None for builder in BUILDERS.values())
+    assert builder_for("International Patient Summary") is BUILDERS["International Patient Summary"]
 
 
 @pytest.mark.parametrize("template_id", ["IPS Problem List", "IPS Allergies and Intolerances"])
-def test_the_section_templates_are_refused_with_the_reason(template_id: str) -> None:
-    with pytest.raises(NotCommittableTemplateError, match="SECTION"):
+def test_the_dropped_section_templates_are_not_project_templates(template_id: str) -> None:
+    with pytest.raises(KeyError):
         builder_for(template_id)
+
+
+def test_the_section_template_refusal_is_gone() -> None:
+    assert not hasattr(builders, "NotCommittableTemplateError")
+    assert "NotCommittableTemplateError" not in builders.__all__
 
 
 # --- review of PR 119: guards that had no test --------------------------------

@@ -25,7 +25,7 @@ from ehr_strata.openehr import ConflictError, ValidationError
 
 pytestmark = pytest.mark.anyio
 
-PROBLEM_LIST = Path("third_party/ckm/templates/ips_problem_list.opt")
+IPS_DRAFT = Path("third_party/ckm/templates/international_patient_summary.opt")
 MINIMAL = Path("third_party/ehrbase/test-templates/minimal_observation.opt")
 
 
@@ -83,20 +83,22 @@ class FakeServer:
 
 
 def test_parse_opt_reads_identity_root_and_archetypes(repo_root: Path) -> None:
-    template = parse_opt((repo_root / PROBLEM_LIST).read_bytes())
-    assert template.template_id == "IPS Problem List"
-    assert template.concept == "IPS Problem List"
-    assert template.uid == "77750679-e20d-4e8f-aa77-1ad957cb6874"
-    assert template.root_archetype_id == "openEHR-EHR-SECTION.adhoc.v1"
-    assert template.root_rm_type == "SECTION"
-    assert set(template.archetypes) == {
+    # Read from the CKM IPS draft, the one template of the set since the two
+    # SECTION templates were dropped (#121, ADR-0024).
+    template = parse_opt((repo_root / IPS_DRAFT).read_bytes())
+    assert template.template_id == "International Patient Summary"
+    assert template.concept == "International Patient Summary"
+    assert template.uid == "937fca6c-ec24-4c0f-8986-623843b6ebca"
+    assert template.root_archetype_id == "openEHR-EHR-COMPOSITION.health_summary.v1"
+    assert template.root_rm_type == "COMPOSITION"
+    assert len(template.archetypes) == 40
+    assert {
+        "openEHR-EHR-COMPOSITION.health_summary.v1",
         "openEHR-EHR-SECTION.adhoc.v1",
         "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
-        "openEHR-EHR-CLUSTER.problem_qualifier.v2",
-        "openEHR-EHR-CLUSTER.clinical_evidence.v1",
+        "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1",
         "openEHR-EHR-EVALUATION.absence.v2",
-        "openEHR-EHR-EVALUATION.exclusion_global.v1",
-    }
+    } <= set(template.archetypes)
     assert "at0002" in template.archetypes["openEHR-EHR-EVALUATION.problem_diagnosis.v1"]
 
 
@@ -138,7 +140,7 @@ def test_canonical_xml_of_the_stored_form_equals_the_file(repo_root: Path) -> No
     # Re-serialised as EHRbase does: declaration and comment gone, prefixes
     # changed (ElementTree writes ns0:). Text content, multi-line text included,
     # is kept as it is.
-    data = (repo_root / PROBLEM_LIST).read_bytes()
+    data = (repo_root / IPS_DRAFT).read_bytes()
     reserialised = ET.tostring(ET.fromstring(data), encoding="unicode")
     assert reserialised != data.decode("utf-8")
     assert "<!--" not in reserialised
