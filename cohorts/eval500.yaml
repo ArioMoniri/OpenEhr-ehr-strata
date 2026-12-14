@@ -1,0 +1,22 @@
+# Cohort recipe for evaluation: 500 synthetic patients (issue 14).
+#
+# Build it with `strata cohort build cohorts/eval500.yaml`. The manifest goes to
+# cohorts/out/eval500/, which is not committed: only this recipe is.
+#
+# Every patient is synthetic. Families come from the hereditary generator
+# (ehr_strata.data.families) and every composition from the IPS draft builder
+# (ADR-0024). synthea_version is fixed here so that the recipe stays the same
+# once the Synthea runner (issue 10) exists; until then no Synthea patient is
+# in the cohort.
+recipe: eval500
+seed: 14500
+size: 500
+reference_instant: "2026-12-01T12:00:00+00:00"
+territory: GB
+synthea_version: "4.0.0"
+families:
+  count: 60
+  children_min: 1
+  children_max: 3
+  de_novo_rate: 0.05
+  disclosure_rate: 0.7
