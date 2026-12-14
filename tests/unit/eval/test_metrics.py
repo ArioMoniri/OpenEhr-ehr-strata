@@ -182,7 +182,7 @@ def test_percentile_refuses_empty() -> None:
 
 
 def test_bootstrap_reproducible_with_seed() -> None:
-    values = [0.0, 0.5, 1.0, 0.25, 0.75, 1.0, 0.0]
+    values = [((i * 37) % 101) / 101 for i in range(23)]
     first = bootstrap_ci(values, seed=7, resamples=2000)
     assert first == bootstrap_ci(values, seed=7, resamples=2000)
     assert first != bootstrap_ci(values, seed=8, resamples=2000)
@@ -380,4 +380,5 @@ def test_percentile_monotonic_in_p(values: list[float], p: float, q: float) -> N
 @given(st.lists(st.floats(0, 1), min_size=1, max_size=20), st.integers(0, 2**32))
 def test_bootstrap_bounds_ordered_and_within_data(values: list[float], seed: int) -> None:
     low, high = bootstrap_ci(values, seed=seed, resamples=200)
-    assert min(values) <= low <= high <= max(values)
+    # The mean of resampled values carries one rounding step.
+    assert min(values) - 1e-12 <= low <= high <= max(values) + 1e-12
