@@ -139,3 +139,37 @@ proband's entries are about that relative.
 - `drug_to_variant` waits for data. The catalogue names drugs only in
   ClinVar's free-text phenotype list, and no map from drug codes to
   catalogue rows is in the repository.
+
+## Amendment of 2026-12-14: variant results deferred (#12, #125)
+
+### Problem
+The generator (#12) writes through the composition builders (#8). Their only
+committable template, the 2020 IPS draft (CKM `1013.26.376`, ADR-0024), holds
+neither `CLUSTER.genomic_variant_result` nor `EVALUATION.family_history`
+(checked against the archetype IDs in
+`third_party/ckm/templates/international_patient_summary.opt`).
+
+### Decision
+- No variant results are written. The rule above, that each member's variant
+  results are in their own EHR, is **not met yet**. The relatives' EHRs exist
+  and are empty, so `patient_to_relative` has no destinations, and
+  `condition_to_variant` has no data: no entry carries a catalogue name at
+  at0101. Who carries what is in the generator's ground truth only
+  (`Family.ground_truth()`).
+- The proband's family history entry is the IPS `problem_diagnosis` with a
+  `PARTY_RELATED` subject (Tier 2 by T2-RELATIVE-SUBJECT). All of a family's
+  such entries go in one composition, one per problem section (the template
+  allows one in "Problem List" and one in "Past History of Illnesses"), so a
+  third affected relative needs a second composition.
+- The template's mandatory sections are filled with the fixed medication
+  absence statement and an allergy whose substance is
+  `SYNTHETIC no allergy recorded` (`ehr_strata.data.families.load.NO_ALLERGY`).
+  These are about the proband: the allergy is in Tier 0 and Tier 1 (tier
+  model 0.4, #123), the medication absence statement in Tier 0 only. The loader returns them as
+  `LoadedFamily.filler_entries`. Ground truth, the question generator and the
+  evaluation must exclude them, preferably through `filler_entries` or by that
+  exact substance text and the medication absence entry.
+- Deferred to #125: variant results and `condition_to_variant` data, once a
+  project template on current archetypes with the genomic variant cluster
+  exists. That is option (c) of ADR-0005 and ADR-0024, which awaits the
+  owner's decision.
