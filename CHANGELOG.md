@@ -6,6 +6,12 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Evaluation smoke run (#50): `make eval-smoke` and the workflow
+  `.github/workflows/eval-smoke.yml` build ci50, run every arm and ablation of
+  the pilot protocol with the harness and fail if a mode errors or
+  `results.csv` or a run file fails its schema; no score threshold; the
+  measured duration goes to the job summary. Pilot results in
+  `docs/eval/PILOT_RESULTS.md`.
 - Evaluation harness `ehr_strata.eval.harness` and pilot protocol
   `docs/eval/PILOT_PROTOCOL.md` (#49): one call or command runs every arm and
   the three tiered ablations over a question set, stores per-question run
