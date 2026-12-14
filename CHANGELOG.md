@@ -370,3 +370,11 @@ Keep a Changelog; the project has not made a release yet.
   with the index database stopped. ADR-0022 amended; new AQL facts, among
   them which archetype node ids AQL takes, in `docs/openehr-client.md`
   (#36).
+- Licence policy amended (ADR-0010, 2026-12-14, #26): `tqdm` (MPL-2.0 AND
+  MIT) is a runtime exception limited to the optional `model2vec` extra, and
+  0BSD, Zlib and CC0-1.0 are permissive. `scripts/check_licences.py` reads a
+  new `[[runtime_exception]]` table and refuses such a distribution when it is
+  reached from the core dependencies or another extra. No dependency added.
+- Sibling-dependent entry paths accepted as a documented residual of tier
+  access (#105): ADR-0021 amended, stated in SPEC section 8 and required in
+  the evaluation protocol's threat notes (#46).
