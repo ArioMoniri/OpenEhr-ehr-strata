@@ -191,7 +191,9 @@ def test_every_question_names_its_patient_and_as_of(generated) -> None:  # type:
 
 def test_generating_twice_gives_the_same_files(generated) -> None:  # type: ignore[no-untyped-def]
     again = generate(COHORT, AS_OF, _cohort(), load_templates())
-    assert again.evaluation.questions.content_sha256 == generated.evaluation.questions.content_sha256
+    assert (
+        again.evaluation.questions.content_sha256 == generated.evaluation.questions.content_sha256
+    )
     assert again.evaluation.truth.content_sha256 == generated.evaluation.truth.content_sha256
     assert again.development.truth.content_sha256 == generated.development.truth.content_sha256
 
@@ -318,9 +320,7 @@ def test_a_family_stays_in_one_split_and_the_split_ignores_content() -> None:
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(
-        ["git", *args], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
 def test_templates_are_not_edited_after_the_first_evaluation_run() -> None:
