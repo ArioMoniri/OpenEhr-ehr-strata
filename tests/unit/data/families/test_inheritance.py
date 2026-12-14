@@ -14,12 +14,13 @@ from hypothesis import strategies as st
 from ehr_strata.data.families import (
     Family,
     Genotype,
+    Locus,
     Mode,
     eligible_loci,
     generate_family,
     mode_of,
 )
-from ehr_strata.data.variants import load_catalogue, load_conditions
+from ehr_strata.data.variants import Variant, load_catalogue, load_conditions
 
 CATALOGUE = load_catalogue()
 CONDITIONS = load_conditions()
@@ -190,3 +191,88 @@ def test_a_family_is_at_least_a_trio() -> None:
     assert sorted(member.role for member in family.members) == ["child", "father", "mother"]
     with pytest.raises(ValueError, match="at least one child"):
         generate_family(7, LOCI, n_children=0)
+
+
+def _only(mode: Mode) -> list[Locus]:
+    return [locus for locus in LOCI if locus.mode == mode]
+
+
+@pytest.mark.parametrize("seed", range(50))
+def test_parent_genotypes_per_mode(seed: int) -> None:
+    dominant = generate_family(seed, _only("autosomal_dominant"))
+    parents = sorted(
+        tuple(sorted(dominant.genotypes[dominant.member(role).member_id].alleles))
+        for role in ("mother", "father")
+    )
+    assert parents == [(0, 0), (0, 1)]
+
+    recessive = generate_family(seed, _only("autosomal_recessive"))
+    for role in ("mother", "father"):
+        assert sorted(recessive.genotypes[recessive.member(role).member_id].alleles) == [0, 1]
+
+    x_linked = generate_family(seed, _only("x_linked"))
+    assert sorted(x_linked.genotypes[x_linked.member("mother").member_id].alleles) == [0, 1]
+    assert x_linked.genotypes[x_linked.member("father").member_id].alleles == (0,)
+
+
+def _with(variant: Variant, **changes: str) -> Variant:
+    return Variant.model_validate({**variant.model_dump(), **changes})
+
+
+def test_mode_of_refuses_a_contradicting_chromosome() -> None:
+    autosomal = next(v for v in CATALOGUE if v.mode_of_inheritance == "Autosomal dominant")
+    x_linked = next(v for v in CATALOGUE if v.mode_of_inheritance == "X-linked")
+    assert mode_of(autosomal) == "autosomal_dominant"
+    assert mode_of(x_linked) == "x_linked"
+    assert mode_of(_with(autosomal, chromosome="X")) is None
+    assert mode_of(_with(autosomal, chromosome="Y")) is None
+    assert mode_of(_with(x_linked, chromosome="7")) is None
+
+
+def test_every_mappable_catalogue_row_becomes_a_locus() -> None:
+    mois = {
+        "autosomal_dominant": {"Autosomal dominant"},
+        "autosomal_recessive": {"Autosomal recessive"},
+        "x_linked": {"X-linked", "X-linked recessive"},
+    }
+    expected = set()
+    for variant in CATALOGUE:
+        mode = mode_of(variant)
+        if mode is not None and any(
+            row.variation_id == variant.variation_id
+            and row.disease_curie.startswith("MONDO:")
+            and row.moi_title in mois[mode]
+            for row in CONDITIONS
+        ):
+            expected.add(variant.variation_id)
+    assert {locus.variant.variation_id for locus in LOCI} == expected
+    assert len(LOCI) == len(expected)
+    assert "X-linked|X-linked recessive" in {
+        locus.variant.mode_of_inheritance for locus in LOCI
+    }
+
+
+def test_both_sexes_appear_among_children() -> None:
+    sexes = {
+        child.sex for seed in range(200) for child in generate_family(seed, LOCI).children
+    }
+    assert sexes == {"female", "male"}
+
+
+def test_relationship_to_proband_literals() -> None:
+    family = next(
+        f
+        for f in (generate_family(seed, LOCI, n_children=4) for seed in range(200))
+        if {c.sex for c in f.children[1:]} == {"female", "male"}
+    )
+    assert family.relationship_to_proband(family.member("mother").member_id) == (
+        "biological mother"
+    )
+    assert family.relationship_to_proband(family.member("father").member_id) == (
+        "biological father"
+    )
+    for sibling in family.children[1:]:
+        expected = "sister" if sibling.sex == "female" else "brother"
+        assert family.relationship_to_proband(sibling.member_id) == expected
+    with pytest.raises(ValueError, match="proband"):
+        family.relationship_to_proband(family.proband_id)

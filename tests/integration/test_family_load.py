@@ -71,16 +71,28 @@ async def test_a_family_loads_as_separate_ehrs_with_relative_entries(
         assert (await client.get_ehr(ehr_id)).ehr_id == ehr_id
 
     proband_ehr = loaded.ehr_ids[family.proband_id]
+    # All of the relative entries (at most two here) are in one composition.
+    assert len(loaded.proband_compositions) == 1
     rules = load_rules()
     relative_records = {}
+    filler_tiers: dict[EntryRef, set[int]] = {}
     for uid in loaded.proband_compositions:
         version = await client.get_version(proband_ehr, uid)
         assert version.data is not None
         result = flatten(version.data, ehr_id=proband_ehr, time_committed=version.time_committed)
         for record in result.records:
+            tiers = {int(t) for t in assign(record, rules, NOW).tiers}
+            ref = EntryRef.of_record(record)
             if record.subject_is_relative:
-                assert {int(t) for t in assign(record, rules, NOW).tiers} == {2}
-                relative_records[EntryRef.of_record(record)] = record
+                assert tiers == {2}
+                relative_records[ref] = record
+            else:
+                filler_tiers[ref] = tiers
+    # Every other record is the template's mandatory filler, marked as such,
+    # and is in Tier 0 only (the proband's own, not hereditary).
+    assert set(filler_tiers) == set(loaded.filler_entries)
+    assert len(filler_tiers) == 2
+    assert all(tiers == {0} for tiers in filler_tiers.values()), filler_tiers
 
     # One link per affected relative, naming exactly that relative's entry.
     assert {link.relative_ehr_id for link in loaded.links} == {
