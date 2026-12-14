@@ -825,6 +825,8 @@ _SHARED_FIELDS: Final = (
     "tier2_included",
     "question_set_sha256",
     "ground_truth_sha256",
+    "rules_version",
+    "index_as_of",
 )
 
 
@@ -843,7 +845,8 @@ def report_kind(
     """Return the kind of report ``rows`` make, refusing anything that is not sound.
 
     The rows must share run kind, commit, protocol, cohort, Tier 2 inclusion,
-    question set and ground truth, and match their question set (one of
+    question set, ground truth, rules version and index ``as_of``, and match
+    their question set (one of
     ``question_sets``) in split, size and cohort. ``claim`` must be the rows'
     kind. A pilot has no ratings; a final report has at least one rated item,
     and every rating names a question of its evaluation question set.

@@ -53,7 +53,8 @@ layout of each file is in `docs/eval/FORMATS.md`.
   must not expose a single evaluation question. `report_kind` takes a
   required `claim` and the question sets, and refuses: an empty or mixed set
   of rows (run kind, commit, protocol version and SHA-256, cohort kind and
-  size, Tier 2 inclusion, question set, ground truth), rows that do not
+  size, Tier 2 inclusion, question set, ground truth, rules version, index
+  `as_of`), rows that do not
   match their question set, a claim other than the rows' kind, a pilot with
   ratings, a final report without a rated item, and ratings of questions
   outside the evaluation question set. `report_title("pilot")` starts with

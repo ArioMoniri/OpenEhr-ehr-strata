@@ -24,7 +24,8 @@ enforced in `RunFile` and `ResultRow`. A pilot report is headed with
 evaluation."). `report_kind(rows, claim=..., question_sets=..., ratings=...)`
 requires the claim, refuses to present one kind as the other, refuses rows
 that differ in run kind, commit, protocol version or SHA-256, cohort kind or
-size, Tier 2 inclusion, question set or ground truth, checks the rows against
+size, Tier 2 inclusion, question set, ground truth, rules version or index
+`as_of`, checks the rows against
 their question set (split, question count, cohort), refuses ratings on a
 pilot, and for a final report needs a rated item and refuses a rating of a
 question outside the evaluation question set.
@@ -100,6 +101,10 @@ inclusion and relevance source.
 - **Cut-off.** Every metric reads the first `k` items of the stored list. After
   `without_tier2`, `k` is unchanged and the list may be shorter; Tier 2
   entries are then also removed from the relevant set and the ideal ranking.
+  Whether a judged entry is in Tier 2 is read from the index's tier
+  assignment (the stored record's tiers at the run's `index_version`), also
+  for entries the run never retrieved; the generator manifest records no
+  tiers.
 - **Recall@k** = relevant items in the top k / relevant items of the question.
 - **Precision@k** = relevant items in the top k / k (k, not the list length).
 - **nDCG@k.** Gain `2^grade − 1`, discount `1 / log2(rank + 1)`. DCG@k sums
