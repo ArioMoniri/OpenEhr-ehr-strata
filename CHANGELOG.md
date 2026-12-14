@@ -386,3 +386,4 @@ Keep a Changelog; the project has not made a release yet.
 - Sibling-dependent entry paths accepted as a documented residual of tier
   access (#105): ADR-0021 amended, stated in SPEC section 8 and required in
   the evaluation protocol's threat notes (#46).
+- Evaluation file formats in `ehr_strata.contracts.eval`: question sets with split, cohort and content hash (pilot runs on development questions only), hashed ground truth by generator ID resolved through the manifest, metric definitions, run files with provenance, protocol and a Tier 2 mark, ratings CSV with "not rated" as a status, `results.csv`, and pilot versus final reports. ADR-0023, `docs/eval/FORMATS.md` (#45).
