@@ -26,11 +26,11 @@ from ehr_strata.cli import build_parser
 from ehr_strata.data.cohort import (
     DEFAULT_OUTPUT_ROOT,
     CohortDesign,
-    patient_rng,
     Recipe,
     design_cohort,
     load_recipe,
     output_path,
+    patient_rng,
 )
 from ehr_strata.data.loader import ID_PATTERN
 

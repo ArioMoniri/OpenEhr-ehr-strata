@@ -43,8 +43,8 @@ from ehr_strata.data.cohort import (
     plan_cohort,
     tier_counts,
 )
-from ehr_strata.data.templates import find_templates, upload_templates
 from ehr_strata.data.loader import ehr_id_of
+from ehr_strata.data.templates import find_templates, upload_templates
 from ehr_strata.openehr import OpenEhrClient
 from ehr_strata.tiers import load_rules
 

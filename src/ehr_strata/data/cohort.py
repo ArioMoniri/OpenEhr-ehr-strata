@@ -20,8 +20,10 @@ Summary" builder (ADR-0024), the only committable template. Every patient,
 family member or not, gets two compositions, each in its own episode:
 
 - a past one, 90 to 720 days before the reference instant, with a problem in
-  "Problem List" and one in "Past History of Illnesses", a body weight, and
-  for most patients an allergy (Tier 0 past and Tier 1);
+  "Problem List" and one in "Past History of Illnesses" and a body weight
+  (all Tier 0 past: the template carries no course label, so a problem such
+  as asthma does not reach Tier 1), and for most patients an allergy (Tier 0
+  past and Tier 1, the only way into Tier 1 with this template);
 - a recent one, within the 14-day episode window, with a current problem and
   a body weight (Tier 0 current).
 
@@ -38,9 +40,16 @@ The template's mandatory sections are filled where nothing else goes there,
 with the medication absence statement and the ``NO_ALLERGY`` entry; the
 loader lists them as filler entries.
 
-**Synthea.** The recipe fixes ``synthea_version`` (SPEC section 13), but the
-Synthea runner (issue 10) does not exist yet, so no patient comes from
-Synthea; the unrelated patients come from the builder.
+**Synthea.** The Synthea runner (issue 10) does not exist yet, so a recipe
+records the generator actually used, ``generator: ips-builder`` with
+``synthea_patients: 0``, and leaves ``synthea_version`` unset (``null``)
+until it does.
+
+**Drift.** The loader keeps a composition it finds under its ID and does not
+compare content. :func:`build_cohort` therefore first compares every planned
+composition already in the CDR with the plan and raises
+:class:`ContentDriftError` if one differs, so a recipe changed without a new
+name or seed is refused instead of leaving stale content.
 
 **Manifest.** :func:`build_cohort` uploads the templates, loads the plan and
 returns a :class:`CohortManifest`: the loader's manifest, the families with
@@ -54,7 +63,7 @@ import hashlib
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -64,6 +73,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ehr_strata.canonical import flatten
 from ehr_strata.contracts.eval import CohortRef
 from ehr_strata.contracts.links import EntryRef, RelativeLink
+from ehr_strata.contracts.records import CanonicalRecord
 from ehr_strata.data.builders import (
     IPS_TEMPLATE_ID,
     Allergy,
@@ -81,27 +91,34 @@ from ehr_strata.data.loader import (
     LoadManifest,
     PlannedComposition,
     PlannedPatient,
+    composition_object_id,
+    ehr_id_of,
     ips_filler_texts,
     load_cohort,
 )
 from ehr_strata.data.templates import DEFAULT_TEMPLATE_DIRECTORY, find_templates, upload_templates
 from ehr_strata.data.variants import load_catalogue, load_conditions
 from ehr_strata.openehr import OpenEhrClient
+from ehr_strata.openehr.errors import NotFoundError
 from ehr_strata.tiers import RuleSet, assign
 
 __all__ = [
     "DEFAULT_OUTPUT_ROOT",
     "CohortDesign",
     "CohortManifest",
+    "ContentDriftError",
     "FamilyPlan",
     "FamilyRecord",
     "FamilySettings",
     "Recipe",
+    "TierCounts",
     "build_cohort",
+    "check_drift",
     "design_cohort",
     "family_plan",
     "load_recipe",
     "output_path",
+    "patient_rng",
     "plan_cohort",
     "relative_links",
     "tier_counts",
@@ -172,7 +189,12 @@ class Recipe(BaseModel, frozen=True, extra="forbid"):
     reference_instant: datetime
     """The fixed ``as_of`` of the cohort (SPEC section 7)."""
     territory: str = Field(pattern=r"^[A-Z]{2}$")
-    synthea_version: str = Field(min_length=1)
+    generator: Literal["ips-builder"]
+    """What makes the unrelated patients; the IPS draft builder until issue 10."""
+    synthea_version: str | None
+    """The Synthea version once the runner (issue 10) exists; ``None`` until then."""
+    synthea_patients: Literal[0]
+    """Patients from Synthea: none until issue 10."""
     families: FamilySettings
     source_sha256: str = ""
     """SHA-256 of the recipe file's text; set by :meth:`from_yaml`."""
@@ -311,7 +333,8 @@ def design_cohort(recipe: Recipe, loci: Sequence[Locus] | None = None) -> Cohort
     return CohortDesign(recipe=recipe, families=tuple(families), patient_ids=(*members, *unrelated))
 
 
-def _rng(recipe: Recipe, patient_id: str) -> random.Random:
+def patient_rng(recipe: Recipe, patient_id: str) -> random.Random:
+    """The random source of one patient's content, seeded from the recipe and the patient."""
     return random.Random(f"{recipe.recipe}/{recipe.seed}/{patient_id}")
 
 
@@ -319,7 +342,7 @@ def _patient_compositions(
     recipe: Recipe, template: WebTemplate, patient_id: str, filler: frozenset[str]
 ) -> list[PlannedComposition]:
     """The past and the recent composition every patient gets."""
-    rng = _rng(recipe, patient_id)
+    rng = patient_rng(recipe, patient_id)
     ref = recipe.reference_instant
     past = ref - timedelta(days=rng.randint(90, 720))
     recent = ref - timedelta(days=rng.randint(1, 10), hours=rng.randint(0, 12))
@@ -454,7 +477,9 @@ class CohortManifest(BaseModel, frozen=True, extra="forbid"):
 
     format_version: Literal["1"] = "1"
     recipe_sha256: str
-    synthea_version: str
+    generator: str
+    synthea_version: str | None
+    synthea_patients: int
     reference_instant: datetime
     load: LoadManifest
     families: tuple[FamilyRecord, ...]
@@ -525,11 +550,17 @@ async def build_cohort(
     """Upload the templates, load the cohort of ``recipe`` and return its manifest.
 
     Idempotent: building again writes nothing new and returns an equal manifest.
+
+    Raises:
+        ContentDriftError: compositions already in the CDR under the plan's
+            IDs hold other content (the recipe changed but kept its name and
+            seed); nothing is written.
     """
     await upload_templates(client, find_templates(template_directory))
     template = WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
     design = design_cohort(recipe)
     plan, family_plans = plan_cohort(design, template)
+    await check_drift(client, plan)
     load = await load_cohort(client, plan)
     links: list[RelativeLink] = []
     records = []
@@ -553,7 +584,9 @@ async def build_cohort(
         )
     return CohortManifest(
         recipe_sha256=recipe.source_sha256,
+        generator=recipe.generator,
         synthea_version=recipe.synthea_version,
+        synthea_patients=recipe.synthea_patients,
         reference_instant=recipe.reference_instant,
         load=load,
         families=tuple(records),
@@ -567,15 +600,27 @@ def write_cohort_manifest(path: Path, manifest: CohortManifest) -> None:
     path.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
 
+@dataclass(frozen=True)
+class TierCounts:
+    """Records of a cohort per tier, and Tier 0 records per band."""
+
+    tiers: dict[int, int]
+    bands: dict[str, int]
+    filler_skipped: int
+    """Records not counted because they are filler entries."""
+
+
 async def tier_counts(
     client: OpenEhrClient, manifest: CohortManifest, rules: RuleSet
-) -> dict[int, int]:
+) -> TierCounts:
     """Count the cohort's records per tier at the reference instant, filler entries excluded.
 
     A record in two tiers counts in both.
     """
     filler = set(manifest.load.filler_entries)
-    counts = {0: 0, 1: 0, 2: 0}
+    tiers = {0: 0, 1: 0, 2: 0}
+    bands = {"current": 0, "past": 0}
+    skipped = 0
     for entry in manifest.load.compositions.values():
         version = await client.get_version(entry.ehr_id, entry.composition_uid)
         if version.data is None:
@@ -583,7 +628,95 @@ async def tier_counts(
         result = flatten(version.data, ehr_id=entry.ehr_id, time_committed=version.time_committed)
         for record in result.records:
             if EntryRef.of_record(record) in filler:
+                skipped += 1
                 continue
-            for tier in assign(record, rules, manifest.reference_instant).tiers:
-                counts[tier] += 1
-    return counts
+            assignment = assign(record, rules, manifest.reference_instant)
+            for tier in assignment.tiers:
+                tiers[tier] += 1
+            if assignment.band is not None:
+                bands[assignment.band] += 1
+    return TierCounts(tiers=tiers, bands=bands, filler_skipped=skipped)
+
+
+class ContentDriftError(Exception):
+    """Compositions in the CDR under the plan's IDs hold content the plan does not."""
+
+    def __init__(self, generator_ids: Sequence[str]) -> None:
+        """Record the generator IDs whose stored content differs from the plan."""
+        shown = ", ".join(generator_ids[:5])
+        more = f" and {len(generator_ids) - 5} more" if len(generator_ids) > 5 else ""
+        super().__init__(
+            f"{len(generator_ids)} compositions in the CDR differ from the recipe"
+            f" ({shown}{more}); the recipe changed but kept its name and seed:"
+            " give it a new name or seed, or rebuild on a fresh CDR"
+        )
+        self.generator_ids = tuple(generator_ids)
+
+
+def _normal_text(value: str) -> str:
+    """``value``, with a date-time written the one way (EHRbase writes UTC as ``Z``)."""
+    if "T" not in value:
+        return value
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    return parsed.astimezone(UTC).isoformat() if parsed.tzinfo is not None else parsed.isoformat()
+
+
+def _fingerprint(records: Sequence[CanonicalRecord]) -> list[tuple[Any, ...]]:
+    """What a composition's records say, without provenance or IDs."""
+    return sorted(
+        (
+            r.provenance.entry_path,
+            r.rm_type,
+            r.name,
+            r.composition_start,
+            r.entry_time,
+            r.subject_is_relative,
+            repr(r.relationship),
+            repr(r.codes),
+            repr(r.quantities),
+            tuple((key, _normal_text(value)) for key, value in r.text_items),
+            tuple(sorted(r.qualifiers.items())),
+        )
+        for r in records
+    )
+
+
+async def check_drift(client: OpenEhrClient, plan: CohortPlan) -> None:
+    """Refuse a plan whose compositions already in the CDR hold other content.
+
+    The loader keeps a composition it finds under its deterministic ID and
+    never compares content (ADR-0025). This reads every planned composition
+    that is already there and compares what its records say, flattened, with
+    the plan's.
+
+    Raises:
+        ContentDriftError: one or more stored compositions differ; names them.
+    """
+    drifted: list[str] = []
+    for patient in plan.patients:
+        ehr_id = ehr_id_of(plan.cohort, patient.generator_id)
+        for planned in patient.compositions:
+            object_id = composition_object_id(
+                plan.cohort, patient.generator_id, planned.generator_id
+            )
+            try:
+                stored = await client.get_composition(ehr_id, object_id)
+            except NotFoundError:
+                continue
+            version = await client.get_version(ehr_id, stored.uid)
+            if version.data is None:
+                raise RuntimeError(f"composition {stored.uid} has no data")
+            body = {
+                **planned.composition,
+                "uid": {"_type": "OBJECT_VERSION_ID", "value": stored.uid},
+            }
+            at = version.time_committed
+            ours = flatten(body, ehr_id=ehr_id, time_committed=at, composition_uid=stored.uid)
+            theirs = flatten(version.data, ehr_id=ehr_id, time_committed=at)
+            if _fingerprint(ours.records) != _fingerprint(theirs.records):
+                drifted.append(planned.generator_id)
+    if drifted:
+        raise ContentDriftError(drifted)
