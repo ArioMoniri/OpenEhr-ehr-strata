@@ -28,13 +28,17 @@ SCRIPT = REPO_ROOT / "scripts" / "check_licences.py"
 ALLOWLIST = REPO_ROOT / "config" / "licence_allowlist.toml"
 ADR = REPO_ROOT / "docs" / "adr" / "0010-licence-policy.md"
 
-# ADR-0010: "MIT, BSD, Apache-2.0, PostgreSQL, PSF or ISC", as SPDX identifiers.
-# Python-2.0 and Python-2.0.1 are the SPDX names of the PSF licence stack.
+# ADR-0010: "MIT, BSD, Apache-2.0, PostgreSQL, PSF, ISC, 0BSD, Zlib or
+# CC0-1.0", as SPDX identifiers. Python-2.0 and Python-2.0.1 are the SPDX names
+# of the PSF licence stack.
 ADR_PERMISSIVE = re.compile(
-    r"^(MIT|BSD-2-Clause|BSD-3-Clause|Apache-2\.0|PostgreSQL|PSF-2\.0|Python-2\.0(\.1)?|ISC)$"
+    r"^(MIT|BSD-2-Clause|BSD-3-Clause|Apache-2\.0|PostgreSQL|PSF-2\.0|Python-2\.0(\.1)?|ISC"
+    r"|0BSD|Zlib|CC0-1\.0)$"
 )
-# The Python distributions ADR-0010 excepts, both for development only.
+# The Python distributions ADR-0010 excepts for development only.
 ADR_EXCEPTIONS = {"hypothesis": "MPL-2.0", "pathspec": "MPL-2.0"}
+# The runtime exceptions of ADR-0010: name -> (licence, the one extra it is limited to).
+ADR_RUNTIME_EXCEPTIONS = {"tqdm": ("MPL-2.0 AND MIT", "model2vec")}
 
 GPL_CLASSIFIER = "License :: OSI Approved :: GNU General Public License v3 (GPLv3)"
 MIT_CLASSIFIER = "License :: OSI Approved :: MIT License"
@@ -405,8 +409,119 @@ def test_unconfirmed_exception_is_marked_as_pending(allowlist: dict[str, Any]) -
         assert "not yet approved" in recorded
 
 
-def test_no_exception_is_available_at_runtime(allowlist: dict[str, Any]) -> None:
-    assert set(allowlist) == {"permissive", "legacy_names", "development_exception"}
+def test_runtime_exceptions_are_exactly_those_in_the_adr(allowlist: dict[str, Any]) -> None:
+    # Approved 2026-12-14: tqdm, limited to the optional embedding extra. Any
+    # other runtime exception, or this one widened to another extra, fails.
+    assert set(allowlist) == {
+        "permissive",
+        "legacy_names",
+        "development_exception",
+        "runtime_exception",
+    }
+    entries = allowlist["runtime_exception"]
+    assert {e["name"]: (e["licence"], e["extra"]) for e in entries} == ADR_RUNTIME_EXCEPTIONS
+    adr_lines = ADR.read_text(encoding="utf-8").splitlines()
+    for entry in entries:
+        assert set(entry) == {"name", "licence", "extra", "reason"}
+        assert any(
+            line.startswith(f"| {entry['name']} |")
+            and entry["licence"] in line
+            and f"`{entry['extra']}`" in line
+            and "xception approved 2026-12-14" in line
+            for line in adr_lines
+        ), f"ADR-0010 does not record the runtime exception for {entry['name']}"
+
+
+# --- runtime exceptions limited to one extra (ADR-0010, 2026-12-14) ---------
+
+
+TQDM = "MPL-2.0 AND MIT"
+
+
+def test_runtime_exception_passes_inside_its_extra(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["tqdm==4.70.1"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    result = fake.check()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "tqdm" in result.stdout
+    assert "exception" in result.stdout
+
+
+def test_runtime_exception_passes_when_pulled_in_by_its_extra(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["model2vec==0.13.0"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("model2vec", version="0.13.0", expression="MIT", requires=("tqdm",))
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    result = fake.check()
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_runtime_exception_does_not_cover_a_core_dependency(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "tqdm==4.70.1", optional={"model2vec": ["tqdm==4.70.1"]})
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    listed = offenders(fake.check())
+    assert "tqdm" in listed
+    assert "model2vec" in listed
+
+
+def test_runtime_exception_does_not_cover_a_core_transitive_dependency(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0")
+    fake.add("alpha", expression="MIT", requires=("tqdm",))
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    assert "tqdm" in offenders(fake.check())
+
+
+def test_runtime_exception_does_not_cover_another_extra(tmp_path: Path) -> None:
+    fake = Project(
+        tmp_path,
+        "alpha==1.0.0",
+        optional={"model2vec": ["tqdm==4.70.1"], "gpu": ["tqdm==4.70.1"]},
+    )
+    fake.add("alpha", expression="MIT")
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    assert "tqdm" in offenders(fake.check())
+
+
+def test_runtime_exception_does_not_cover_a_different_licence(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["tqdm==4.70.1"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("tqdm", version="4.70.1", expression="GPL-3.0-only")
+    assert "tqdm" in offenders(fake.check())
+
+
+def test_runtime_exception_does_not_cover_another_distribution(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["lookalike==1.0.0"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("lookalike", expression=TQDM)
+    assert "lookalike" in offenders(fake.check())
+
+
+def test_runtime_exception_without_an_extra_is_rejected(
+    checker: ModuleType, tmp_path: Path
+) -> None:
+    policy = tmp_path / "allowlist.toml"
+    policy.write_text(
+        '[permissive]\nspdx = ["MIT"]\n\n[[runtime_exception]]\n'
+        'name = "tqdm"\nlicence = "MPL-2.0"\nreason = "x"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(checker.PolicyError):
+        checker.load_policy(policy)
+
+
+@pytest.mark.parametrize("identifier", ["0BSD", "Zlib", "CC0-1.0"])
+def test_licences_added_on_2026_12_14_are_permissive(project: Project, identifier: str) -> None:
+    project.add("beta", expression=identifier)
+    result = project.check()
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_numpy_expression_is_permissive(project: Project) -> None:
+    # numpy 2.5.5 declares this expression (ADR-0006).
+    project.add("numpy", expression="BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0")
+    result = project.check()
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 # --- licence metadata: expression, legacy field, classifiers ----------------
