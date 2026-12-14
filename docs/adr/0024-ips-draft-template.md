@@ -138,3 +138,33 @@ Foundation (the CKM custodian) is open.
   from a primary source.
 - The FHIRconnect-mapping-lib copy (ADR-0005): not an openEHR International
   source, and still 2 archetypes outside the mirror.
+
+## Amendment, 2026-12-14: the two SECTION templates are dropped (#121)
+
+Owner decision of 2026-12-14 (issue #121): EHRbase 2.40.0 accepts no
+composition with clinical content against the two SECTION-rooted CKM IPS
+templates, CKM `1013.26.1363` "IPS Problem List" and `1013.26.1365` "IPS
+Allergies and Intolerances" (ADR-0005, amendment of 2026-12-13), so they are
+removed from the template set.
+
+- `third_party/ckm/templates/` holds `international_patient_summary.opt`
+  alone; `strata templates upload` uploads only it. Nothing in the command
+  changed.
+- The builder registry (`ehr_strata.data.builders.BUILDERS`) has one entry,
+  "International Patient Summary". Its refusal of the two SECTION templates
+  (`NotCommittableTemplateError`) is removed; their IDs are no longer project
+  templates, and `builder_for` raises `KeyError` for them.
+- Their attribution is removed from `third_party/ckm/ATTRIBUTION.md` and
+  `NOTICE`, as they are no longer distributed. The CKM mirror manifest is
+  unchanged: every archetype it details is still named by the IPS draft or by
+  `docs/templates/TEMPLATE_SPEC.md`.
+- The integration tests that pinned what EHRbase 2.40.0 did with them (no
+  example composition, FLAT commit 500, canonical commit 422, an empty
+  composition naming the SECTION root stored) are removed with them. The
+  findings stay recorded in ADR-0005's amendment of 2026-12-13.
+- The section of "The rule this bends" that relied on them no longer applies:
+  the template set is now only the IPS draft, whose 11 archetypes outside the
+  mirror at `1801d13` are checked against the mirror's history.
+- The two templates remain available from CKM. `docs/templates/TEMPLATE_SPEC.md`
+  still cites the Problem List template's constraints as a design source;
+  they are read from CKM, not from this repository.

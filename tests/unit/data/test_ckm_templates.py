@@ -244,7 +244,7 @@ def test_no_dropped_template_is_still_distributed_or_attributed(
 def test_the_drop_is_recorded_in_adr_0024_and_pointed_to_from_adr_0005(repo_root: Path) -> None:
     adr = (repo_root / ADR).read_text(encoding="utf-8")
     assert "#121" in adr
-    for name, (template_id, ckm_id) in DROPPED_TEMPLATES.items():
+    for _name, (template_id, ckm_id) in DROPPED_TEMPLATES.items():
         assert ckm_id in adr, template_id
     pointer = (repo_root / "docs/adr/0005-templates.md").read_text(encoding="utf-8")
     assert "#121" in pointer

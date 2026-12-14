@@ -8,14 +8,17 @@ archetype revisions in `third_party/ckm/ATTRIBUTION.md`.
 
 | File | Template ID | Root | Source |
 |---|---|---|---|
-| `ips_problem_list.opt` | `IPS Problem List` | `SECTION` (`openEHR-EHR-SECTION.adhoc.v1`) | CKM `1013.26.1363` |
-| `ips_allergies_and_intolerances.opt` | `IPS Allergies and Intolerances` | `SECTION` (`openEHR-EHR-SECTION.adhoc.v1`) | CKM `1013.26.1365` |
 | `international_patient_summary.opt` | `International Patient Summary` | `COMPOSITION` (`openEHR-EHR-COMPOSITION.health_summary.v1`) | CKM `1013.26.376` (2020 draft) |
 
 `international_patient_summary.opt` is the 2020 IPS draft, chosen by the owner
 on 2026-12-14 although 11 of its 40 archetypes are superseded or withdrawn in
 the CKM mirror (ADR-0024; the list is in `third_party/ckm/ATTRIBUTION.md`). It
-is the composition template until one on current archetypes replaces it.
+is the only template of the set until one on current archetypes replaces it.
+
+The two SECTION-rooted CKM IPS templates (Problem List; Allergies and
+Intolerances) were dropped from the set on 2026-12-14 by owner decision
+(#121, ADR-0024): EHRbase 2.40.0 commits no composition with clinical content
+against them, while the IPS draft holds the same entries inside its SECTIONs.
 
 The further composition templates the three tiers need (encounter, problem list,
 medication list, family history, genomic result, patient summary) are
@@ -36,9 +39,8 @@ The URL can also be set with `STRATA_EHRBASE_URL`. One line is printed per
 file, then a summary:
 
 ```
-uploaded: IPS Allergies and Intolerances (ips_allergies_and_intolerances.opt)
-already present: IPS Problem List (ips_problem_list.opt)
-2 templates: 1 uploaded, 1 already present, 0 conflicts
+uploaded: International Patient Summary (international_patient_summary.opt)
+1 templates: 1 uploaded, 0 already present, 0 conflicts
 ```
 
 The command is idempotent. EHRbase 2.40.0 answers a second upload of the same
@@ -54,28 +56,6 @@ comments, so the bytes differ although the template is the same.
 - No `.opt` file, a file that is not an OPT (nothing is sent then), or a
   server that refuses or cannot be reached: one error line on standard error,
   exit status 1.
-
-## What EHRbase 2.40.0 does with the two SECTION templates
-
-Checked against the running server on 2026-12-13 and pinned by
-`tests/integration/test_templates.py`:
-
-- Upload: 201, the template ID in `ETag`; listed with `archetype_id`
-  `openEHR-EHR-SECTION.adhoc.v1`; the web template has `rmType` `SECTION`.
-- `GET …/definition/template/adl1.4/IPS%20Problem%20List/example`: **500**.
-  A FLAT commit with `templateId=IPS Problem List` (tried with the `ctx/`
-  language, territory and composer only): **500**.
-- **No composition with clinical content can be committed against them.** A
-  canonical COMPOSITION naming the template, with a problem/diagnosis entry
-  in `content`, directly or inside the SECTION, is refused with 422
-  ("… not in template").
-- One oddity: an *empty* COMPOSITION whose `archetype_node_id` is the SECTION
-  archetype is stored (201). That is not valid openEHR (a COMPOSITION's
-  archetype must be a COMPOSITION archetype), holds nothing, and is no way to
-  use the templates.
-
-So these two templates are verified CKM content to build on, not templates
-the data builders can write against.
 
 ## What EHRbase 2.40.0 does with the IPS draft composition template
 
