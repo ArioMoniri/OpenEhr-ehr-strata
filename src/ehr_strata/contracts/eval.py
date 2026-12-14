@@ -488,21 +488,26 @@ class RunFile(BaseModel, frozen=True, extra="forbid"):
     ``without_tier2``."""
     index_version: IndexVersion
     tier2_included: bool = True
-    """False when Tier 2 items were removed for a reader without the scope."""
+    """False when the run was made, or viewed, for a reader without the Tier 2
+    scope. It records the scope, never the ablation: a ``no_tier2`` run made
+    with the scope has it true and holds no Tier 2 item (ADR-0023, amendment
+    for issue 49)."""
     questions: tuple[QuestionRun, ...]
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         _ablation_fits(self.arm, self.ablation)
         _split_fits(self.run_kind, self.split)
-        if self.ablation == "no_tier2" and self.tier2_included:
-            raise ValueError("a no_tier2 run includes no Tier 2: set tier2_included false")
         expected = () if self.ablation == "none" else (self.ablation,)
         ids: set[str] = set()
         for q in self.questions:
             if q.question_id in ids:
                 raise ValueError(f"question {q.question_id} appears twice")
             ids.add(q.question_id)
+            if (not self.tier2_included or self.ablation == "no_tier2") and any(
+                i.tier2 for i in q.items
+            ):
+                raise ValueError(f"question {q.question_id} holds a Tier 2 item")
             if q.mode != ARM_MODE[self.arm]:
                 raise ValueError(f"question {q.question_id}: mode {q.mode!r} is not {self.arm!r}'s")
             if q.ablations != expected:
@@ -515,8 +520,6 @@ class RunFile(BaseModel, frozen=True, extra="forbid"):
                 raise ValueError(f"question {q.question_id}: rank is not 1, 2, ...")
             if len({i.record_id for i in q.items}) != len(q.items):
                 raise ValueError(f"question {q.question_id}: an item appears twice")
-            if not self.tier2_included and any(i.tier2 for i in q.items):
-                raise ValueError(f"question {q.question_id} holds a Tier 2 item")
         return self
 
     def without_tier2(self) -> RunFile:
@@ -666,8 +669,6 @@ class ResultRow(BaseModel, frozen=True, extra="forbid"):
     def _consistent(self) -> Self:
         _ablation_fits(self.mode, self.ablation)
         _split_fits(self.run_kind, self.split)
-        if self.ablation == "no_tier2" and self.tier2_included:
-            raise ValueError("a no_tier2 row includes no Tier 2")
         if self.relevance_source == "ratings" and self.run_kind != "final":
             raise ValueError("relevance from clinician ratings exists only in a final run")
         if self.scored_question_count > self.question_count:
