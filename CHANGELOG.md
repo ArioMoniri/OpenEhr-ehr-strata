@@ -6,6 +6,10 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- README: tier model 0.3 in the status, test counts refreshed.
+- `ehr_strata.eval.metrics`: recall@k, precision@k, graded nDCG@k, MRR,
+  type 7 latency percentiles and a seeded percentile bootstrap, scored into
+  `ResultRow` values as `docs/eval/FORMATS.md` defines them (#48).
 - Composition builders (`ehr_strata.data.builders`): canonical JSON for the IPS
   draft template from plain values, every path, name and allowed value read
   from the web template, checked before anything is sent; `PARTY_RELATED`
