@@ -40,6 +40,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 TEMPLATES = Path("third_party/ckm/templates")
 NOW = datetime.now(UTC).replace(microsecond=0)
+ALLERGY = "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1"
 
 
 @pytest.fixture
@@ -185,7 +186,7 @@ async def test_every_archetype_path_written_is_from_the_web_template(
     }
 
 
-async def test_the_committed_entries_reach_tier_0_and_tier_2(
+async def test_one_committed_composition_reaches_tiers_0_1_and_2(
     client: OpenEhrClient, ehr: Ehr, template: WebTemplate
 ) -> None:
     created = await client.create_composition(ehr.ehr_id, _summary(template))
@@ -200,14 +201,16 @@ async def test_the_committed_entries_reach_tier_0_and_tier_2(
         tiers_by_archetype.setdefault(record.provenance.archetype_node_id, set()).update(tiers)
         if record.subject_is_relative:
             assert tiers == {2}
+        if record.provenance.archetype_node_id == ALLERGY:
+            # Tier 1 by its archetype (issue 120), no longer an unknown one.
+            assert "T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY" in assignment.rules_fired
+            assert not any(r.startswith("UNKNOWN-ARCHETYPE") for r in assignment.rules_fired)
 
-    assert {0, 2} <= set().union(*tiers_by_archetype.values())
-    # Tier 1 cannot be reached with this template. Its allergy entry is the
-    # superseded adverse_reaction_risk.v1 (ADR-0024), an unknown archetype to
-    # tier model 0.3, which lands in Tier 0 through UNKNOWN-ARCHETYPE-RECENT;
-    # the builder writes no course or episodicity qualifier, and the
-    # template's problem_qualifier.v1 is not read by extraction.yaml (v2 only).
-    assert 1 not in set().union(*tiers_by_archetype.values())
+    assert set().union(*tiers_by_archetype.values()) == {0, 1, 2}
+    assert 1 in tiers_by_archetype[ALLERGY]
+    # No problem reaches Tier 1: the template's problem_qualifier.v1 carries
+    # no course label (at0077) and no episodicity (at0001), ADR-0016.
+    assert 1 not in tiers_by_archetype["openEHR-EHR-EVALUATION.problem_diagnosis.v1"]
 
 
 async def test_wrong_units_raise_before_anything_is_sent(template: WebTemplate) -> None:
