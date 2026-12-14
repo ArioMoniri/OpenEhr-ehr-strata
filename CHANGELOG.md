@@ -11,7 +11,9 @@ Keep a Changelog; the project has not made a release yet.
   the three tiered ablations over a question set, stores per-question run
   files, scores them against the ground truth read only after retrieval and
   writes `results.csv`; refuses a dirty tree, an uncommitted protocol and a
-  pilot on the evaluation split.
+  pilot on the evaluation split. `tier2_included` records the scope, not
+  the ablation, and `no_tier2` is scored on the full relevant set
+  (ADR-0023 amendment).
 - Question generator `ehr_strata.eval.questions` and templates
   `eval/question_templates.yaml` (#47): ten ward-style question types whose
   relevant entries come from the cohort plan and manifest, never from a run;

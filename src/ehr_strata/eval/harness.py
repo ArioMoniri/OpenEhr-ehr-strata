@@ -21,11 +21,14 @@ What it guarantees:
   every retrieval has returned. Ground truth that names a filler entry of
   the loader's manifest is refused.
 * **Tier 2 only with the Tier 2 scope.** The scope holds Tier 2 only when
-  the run is made with ``tier2_scope``; without it every run is marked
-  ``tier2_included`` false and ``RunFile`` refuses a Tier 2 item. The
-  ``no_tier2`` ablation never searches Tier 2. For scoring a run without
-  Tier 2, the judged entries the index assigns to Tier 2 are read from a
-  store with the scope (``tier_source``), keys only, after retrieval.
+  the run is made with ``tier2_scope``, and ``tier2_included`` records that
+  scope only, so every combination shares it (ADR-0023, amendment for issue
+  49). The ``no_tier2`` ablation never searches Tier 2 and is scored on the
+  same relevant set as the full system: a Tier 2 entry it misses is a miss.
+  Without the scope every run is marked ``tier2_included`` false and is
+  scored without Tier 2; the judged entries the index assigns to Tier 2 are
+  then read from a store with the scope (``tier_source``), keys only, after
+  retrieval.
 * **Provenance and numbers.** Every stored item carries its composition UID
   and entry path (``RunItem``); the question's structured filters are passed
   to the modes as they are, so numbers stay numbers.
@@ -90,7 +93,7 @@ __all__ = [
 
 PILOT_PROTOCOL: Final = Path("docs/eval/PILOT_PROTOCOL.md")
 """The pilot protocol, relative to the repository root."""
-PILOT_PROTOCOL_VERSION: Final = "pilot-1"
+PILOT_PROTOCOL_VERSION: Final = "pilot-2"
 """The version the pilot protocol states."""
 PILOT_K_PER_TIER: Final = 10
 PILOT_K: Final = 3 * PILOT_K_PER_TIER
@@ -264,7 +267,7 @@ async def run_retrieval(
             cohort=questions.cohort,
             k=k,
             index_version=outputs[0].index_version,
-            tier2_included=tier2_scope and ablation != "no_tier2",
+            tier2_included=tier2_scope,
             questions=tuple(outputs),
         )
         check_run_against(run, questions)

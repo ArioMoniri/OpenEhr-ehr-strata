@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from ehr_strata.contracts import LayeredContext, RetrievalRequest, Scope
-from ehr_strata.contracts.eval import RunFile, read_results_csv
+from ehr_strata.contracts.eval import RunFile, read_results_csv, report_kind
 from ehr_strata.data.cohort import build_cohort, load_recipe
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.eval import harness
@@ -223,6 +223,8 @@ async def test_the_harness_runs_every_arm_over_ci50(
         assert row.protocol_sha256 == protocol_sha
         assert row.k == harness.PILOT_K
     print({(r.mode, r.ablation): round(r.ndcg_at_k, 3) for r in rows})
+    assert report_kind(rows, claim="pilot", question_sets=[questions]) == "pilot"
+    assert {r.tier2_included for r in rows} == {True}
 
     ehr_of = {
         q.question_id: manifest.load.patients[q.patient_generator_id] for q in questions.questions
