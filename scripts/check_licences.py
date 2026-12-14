@@ -15,6 +15,11 @@ Every installed distribution is put in one of two groups:
   distribution is named as a development-only exception in the allow-list
   file and still declares the licence the exception was granted for.
 
+A runtime distribution that is not permissive passes only if it is named as a
+runtime exception in the allow-list, still declares the licence the exception
+was granted for, and is reached only through the one extra the exception is
+limited to: not from ``project.dependencies`` nor from any other extra.
+
 The licence is read from the installed metadata: ``License-Expression``
 (PEP 639) when present, otherwise the legacy ``License`` field and the
 ``License ::`` trove classifiers. A distribution whose licence cannot be
@@ -35,8 +40,8 @@ import argparse
 import re
 import sys
 import tomllib
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 
@@ -51,8 +56,9 @@ ALLOWED = "allowed"
 EXCEPTION = "exception"
 REFUSED = "refused"
 
-_POLICY_KEYS = {"permissive", "legacy_names", "development_exception"}
+_POLICY_KEYS = {"permissive", "legacy_names", "development_exception", "runtime_exception"}
 _EXCEPTION_KEYS = {"name", "licence", "reason"}
+_RUNTIME_EXCEPTION_KEYS = {"name", "licence", "extra", "reason"}
 
 _REQUIREMENT = re.compile(
     r"^\s*(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[(?P<extras>[^\]]*)\])?"
@@ -100,12 +106,23 @@ class DevelopmentException:
 
 
 @dataclass(frozen=True)
+class RuntimeException:
+    """A runtime distribution allowed despite a non-permissive licence, inside one extra."""
+
+    name: str
+    licence: str
+    extra: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class Policy:
     """The contents of the allow-list file."""
 
     permissive: frozenset[str]
     legacy_names: dict[str, str]
     development_exceptions: dict[str, DevelopmentException]
+    runtime_exceptions: dict[str, RuntimeException] = field(default_factory=dict)
 
     def permits(self, identifier: str) -> bool:
         """Return whether ``identifier`` is a permissive licence."""
@@ -179,7 +196,25 @@ def load_policy(path: Path) -> Policy:
             raise PolicyError(f"{path}: development_exception {name!r} is listed twice")
         exceptions[name] = DevelopmentException(name, entry["licence"].strip(), entry["reason"])
 
+    runtime: dict[str, RuntimeException] = {}
+    entries = data.get("runtime_exception", [])
+    if not isinstance(entries, list):
+        raise PolicyError(f"{path}: runtime_exception must be an array of tables")
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != _RUNTIME_EXCEPTION_KEYS:
+            raise PolicyError(
+                f"{path}: each runtime_exception needs exactly {sorted(_RUNTIME_EXCEPTION_KEYS)}"
+            )
+        if not all(isinstance(value, str) and value.strip() for value in entry.values()):
+            raise PolicyError(f"{path}: exception {entry.get('name')!r} has a blank field")
+        name = normalise(entry["name"])
+        if name in runtime or name in exceptions:
+            raise PolicyError(f"{path}: exception {name!r} is listed twice")
+        runtime[name] = RuntimeException(
+            name, entry["licence"].strip(), normalise(entry["extra"].strip()), entry["reason"]
+        )
     return Policy(
+        runtime_exceptions=runtime,
         permissive=frozenset(item.strip().casefold() for item in identifiers),
         legacy_names={key.strip().casefold(): value.strip() for key, value in legacy.items()},
         development_exceptions=exceptions,
@@ -471,6 +506,7 @@ def check(
     runtime_requirements: Iterable[str],
     policy: Policy,
     project_name: str | None = None,
+    optional_requirements: Mapping[str, Iterable[str]] | None = None,
 ) -> list[Finding]:
     """Judge every distribution against ``policy``.
 
@@ -481,6 +517,11 @@ def check(
             ``project.optional-dependencies``.
         policy: the allow-list.
         project_name: the project's own distribution, which is not judged.
+        optional_requirements: ``project.optional-dependencies`` by extra.
+            A runtime exception applies only to a distribution that is
+            reached through its extra and through nothing else in
+            ``runtime_requirements``; without this mapping no runtime
+            exception applies.
 
     Returns:
         One finding per distribution, sorted by name, plus one for each
@@ -516,12 +557,30 @@ def check(
         Finding(name, "-", RUNTIME, None, REFUSED, "is not installed, so it cannot be checked")
         for name in missing
     )
+    requirements = list(runtime_requirements)
+    groups = {
+        normalise(extra): list(group) for extra, group in (optional_requirements or {}).items()
+    }
+    outside: dict[str, set[str]] = {}
+    for extra in {exception.extra for exception in policy.runtime_exceptions.values()}:
+        # Everything but the extra: the core dependencies and every other extra.
+        rest = list(requirements)
+        for requirement in groups.get(extra, []):
+            if requirement in rest:
+                rest.remove(requirement)
+        outside[extra] = runtime_closure(rest, installed, skip=own)[0]
     for name, dist in installed.items():
         if name == own:
             continue
         scope = RUNTIME if name in runtime else DEVELOPMENT
         licence, source = declared_licence(dist, policy.legacy_names)
-        findings.append(_judge(name, dist.version, scope, licence, source, policy))
+        finding = _judge(name, dist.version, scope, licence, source, policy)
+        exception = policy.runtime_exceptions.get(name)
+        if finding.status == REFUSED and exception is not None and licence is not None:
+            finding = _judge_runtime_exception(
+                finding, exception, licence, groups, outside.get(exception.extra, set())
+            )
+        findings.append(finding)
     return sorted(findings, key=lambda finding: finding.name)
 
 
@@ -565,6 +624,35 @@ def _judge(
     return Finding(name, version, scope, licence, EXCEPTION, exception.reason)
 
 
+def _judge_runtime_exception(
+    finding: Finding,
+    exception: RuntimeException,
+    licence: str,
+    groups: Mapping[str, list[str]],
+    outside: set[str],
+) -> Finding:
+    """Apply a runtime exception to a distribution the allow-list refused."""
+
+    def refuse(note: str) -> Finding:
+        return Finding(finding.name, finding.version, finding.scope, licence, REFUSED, note)
+
+    if finding.scope != RUNTIME or exception.extra not in groups:
+        return refuse(
+            f"its exception covers the `{exception.extra}` extra only, and it is not reached "
+            "through that extra"
+        )
+    if licence.casefold() != exception.licence.casefold():
+        return refuse(f"its exception was granted for {exception.licence}, not for this licence")
+    if finding.name in outside:
+        return refuse(
+            f"its exception covers the `{exception.extra}` extra only, but it is also reached "
+            "from the core dependencies or another extra"
+        )
+    return Finding(
+        finding.name, finding.version, finding.scope, licence, EXCEPTION, exception.reason
+    )
+
+
 def _report(findings: Sequence[Finding]) -> int:
     width = max((len(finding.name) for finding in findings), default=0)
     for finding in findings:
@@ -577,7 +665,7 @@ def _report(findings: Sequence[Finding]) -> int:
     offenders = [finding for finding in findings if finding.status == REFUSED]
     used = sum(1 for finding in findings if finding.status == EXCEPTION)
     passed = len(findings) - len(offenders)
-    print(f"{passed} distribution(s) pass, {used} of them by a development-only exception.")
+    print(f"{passed} distribution(s) pass, {used} of them by an exception.")
     if not offenders:
         return 0
     print(f"{len(offenders)} distribution(s) fail the licence policy (ADR-0010):", file=sys.stderr)
@@ -627,6 +715,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ],
             policy=policy,
             project_name=project.get("name"),
+            optional_requirements=project.get("optional-dependencies", {}),
         )
     except (OSError, ValueError) as error:
         print(f"check_licences: {error}", file=sys.stderr)

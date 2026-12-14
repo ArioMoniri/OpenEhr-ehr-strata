@@ -68,8 +68,11 @@ libraries being importable (`tests/support/model2vec.py`), not a blanket
 skip: with them installed the tests run, and a model that cannot be loaded
 fails them. Issue #21 stays open for this backend.
 
-To enable it, the project owner has to decide two changes to ADR-0010, and
-neither is made or assumed here:
+**Update 2026-12-14:** both changes below were approved by the project
+owner and are recorded in the ADR-0010 amendment of that date; the backend
+stays inactive until the steps after the list are carried out.
+
+To enable it, the project owner had to decide two changes to ADR-0010:
 
 1. approve `tqdm` (4.70.1 declares `MPL-2.0 AND MIT`) as a runtime exception
    limited to the optional embedding extra, recorded in ADR-0010 with the
