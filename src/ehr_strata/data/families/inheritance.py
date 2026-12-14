@@ -265,8 +265,10 @@ def generate_family(
     The parents are chosen so that the variant is in the family: for a
     dominant locus one parent is heterozygous, for a recessive locus both
     are, for an X-linked locus the mother is. Children inherit one allele from
-    each parent (a male only his mother's at an X-linked locus); with
-    probability ``de_novo_rate`` a child has a flagged de novo event.
+    each parent (a male only his mother's at an X-linked locus).
+    ``de_novo_rate`` is an attempt rate: with that probability one side of a
+    child is chosen, and a de novo event is flagged only if the allele drawn
+    there was the reference, so the realised rate is lower.
 
     Raises:
         ValueError: no locus, or fewer than one child.

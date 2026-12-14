@@ -10,7 +10,7 @@ Keep a Changelog; the project has not made a release yet.
   genotypes from the variant catalogue, family history entries about relatives
   in the proband's EHR, relative links with disclosure flags and the ground
   truth. No variant results are written: the IPS draft template has no
-  genomic variant archetype.
+  genomic variant archetype (deferred to #125, ADR-0012 amendment).
 - Dropped the two SECTION-rooted CKM IPS templates (1013.26.1363,
   1013.26.1365) from the template set, the upload, the builder registry and
   the attribution; the IPS draft is the only template (#121, ADR-0024).

@@ -247,15 +247,11 @@ def test_every_mappable_catalogue_row_becomes_a_locus() -> None:
             expected.add(variant.variation_id)
     assert {locus.variant.variation_id for locus in LOCI} == expected
     assert len(LOCI) == len(expected)
-    assert "X-linked|X-linked recessive" in {
-        locus.variant.mode_of_inheritance for locus in LOCI
-    }
+    assert "X-linked|X-linked recessive" in {locus.variant.mode_of_inheritance for locus in LOCI}
 
 
 def test_both_sexes_appear_among_children() -> None:
-    sexes = {
-        child.sex for seed in range(200) for child in generate_family(seed, LOCI).children
-    }
+    sexes = {child.sex for seed in range(200) for child in generate_family(seed, LOCI).children}
     assert sexes == {"female", "male"}
 
 
