@@ -49,6 +49,7 @@ from ehr_strata.data.loader import (
 from ehr_strata.data.templates import find_templates, upload_templates
 from ehr_strata.links.folder import folder_paths_by_composition
 from ehr_strata.openehr import OpenEhrClient
+from ehr_strata.openehr.errors import CompositionDeletedError
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
@@ -217,3 +218,41 @@ async def test_a_rejected_composition_stops_the_load_with_its_generator_id(
     ehr_id = manifest.patients["P0"]
     assert ehr_id == first_ehr.ehr_id
     assert await _composition_count(client, ehr_id) == 3
+
+
+async def test_a_composition_added_to_an_existing_episode_is_filed(
+    client: OpenEhrClient, template: WebTemplate
+) -> None:
+    plan = _plan(template, patients=1)
+    patient = plan.patients[0]
+    first = CohortPlan(
+        cohort=plan.cohort,
+        patients=(
+            PlannedPatient(
+                patient.generator_id, (patient.compositions[0], patient.compositions[2])
+            ),
+        ),
+    )
+    # Both episode folders exist after the first load; the second only adds to e1.
+    await load_cohort(client, first)
+    manifest = await load_cohort(client, plan)
+
+    ehr_id = manifest.patients["P0"]
+    folder = await client.get_directory(ehr_id, path=f"{EPISODE_PARENT}/e1")
+    assert folder.body is not None
+    held = {str(i["id"]["value"]).split("::")[0] for i in folder.body.get("items", [])}
+    assert held == {
+        manifest.compositions[g].composition_uid.split("::")[0] for g in ("P0-C0", "P0-C1")
+    }
+
+
+async def test_a_deleted_composition_stops_the_load(
+    client: OpenEhrClient, template: WebTemplate
+) -> None:
+    plan = _plan(template, patients=1)
+    manifest = await load_cohort(client, plan)
+    entry = manifest.compositions["P0-C1"]
+    await client.delete_composition(entry.ehr_id, entry.composition_uid)
+
+    with pytest.raises(CompositionDeletedError):
+        await load_cohort(client, plan)
