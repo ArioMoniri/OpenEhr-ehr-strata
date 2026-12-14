@@ -622,6 +622,8 @@ def test_result_row_refusals() -> None:
     with pytest.raises(ValidationError):
         _result(k=301)
     assert _result(k=300).k == 300
+    with pytest.raises(ValidationError, match="resamples"):
+        _result(bootstrap_resamples=None)
     with pytest.raises(ValidationError, match="scored"):
         _result(scored_question_count=2)
 
@@ -704,6 +706,12 @@ def test_final_report_ratings_must_be_of_its_questions() -> None:
 
 
 def test_report_rows_checked_against_question_set() -> None:
+    with pytest.raises(ValueError, match="split"):
+        ev.report_kind(
+            [_result(question_set_sha256=EVAL.content_sha256)],
+            claim="pilot",
+            question_sets=[EVAL],
+        )
     with pytest.raises(ValueError, match="question set"):
         ev.report_kind([_result()], claim="pilot", question_sets=[EVAL])
     with pytest.raises(ValueError, match="question_count"):
@@ -726,6 +734,8 @@ def test_report_rows_checked_against_question_set() -> None:
         ("tier2_included", False),
         ("question_set_sha256", EVAL.content_sha256),
         ("ground_truth_sha256", "d" * 64),
+        ("rules_version", "0.2"),
+        ("index_as_of", AS_OF + timedelta(days=1)),
     ],
 )
 def test_report_rows_must_agree(field: str, value: object) -> None:
