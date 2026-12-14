@@ -506,3 +506,15 @@ def test_the_qualifier_and_direction_codes_the_tier_rules_read_are_in_the_templa
 def test_the_committed_opt_is_well_formed_and_has_no_time_stamp(committed: bytes) -> None:
     ET.fromstring(committed)
     assert not re.search(rb"20[0-9]{2}-[0-9]{2}-[0-9]{2}T", committed)
+
+
+@pytest.mark.parametrize(
+    ("constraint", "kind"),
+    [("|0..10|", "C_INTEGER"), ("|>=1|", "C_INTEGER"), ("|0.0..1.5|", "C_REAL")],
+)
+def test_a_range_is_real_only_when_a_bound_has_a_decimal_point(
+    script: ModuleType, constraint: str, kind: str
+) -> None:
+    reader = script._Cadl("", "openEHR-EHR-CLUSTER.synthetic.v1")
+    node = script.primitive_node(constraint, "DV_COUNT", "magnitude", reader)
+    assert node.item[0] == kind
