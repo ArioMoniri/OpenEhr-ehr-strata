@@ -6,6 +6,9 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Cohort recipes `cohorts/ci50.yaml` and `cohorts/eval500.yaml` and
+  `strata cohort build` (#14): families go through the loader plan, so
+  relatives get deterministic EHR IDs (#127).
 - Cohort loader and manifest (#13): idempotent, resumable load of a cohort
   plan into EHRbase with deterministic EHR and composition IDs, event
   compositions filed into one episode FOLDER each, and a manifest of generator

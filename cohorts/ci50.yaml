@@ -1,0 +1,23 @@
+# Cohort recipe for CI: 50 synthetic patients (issue 14).
+#
+# Build it with `strata cohort build cohorts/ci50.yaml`. The manifest goes to
+# cohorts/out/ci50/, which is not committed: only this recipe is.
+#
+# Every patient is synthetic. Families come from the hereditary generator
+# (ehr_strata.data.families) and every composition from the IPS draft builder
+# (ADR-0024). The Synthea runner (issue 10) does not exist yet: no patient
+# comes from Synthea, and synthea_version stays unset until it does.
+recipe: ci50
+seed: 14050
+size: 50
+reference_instant: "2026-12-01T12:00:00+00:00"
+territory: GB
+generator: ips-builder
+synthea_version: null
+synthea_patients: 0
+families:
+  count: 6
+  children_min: 1
+  children_max: 3
+  de_novo_rate: 0.05
+  disclosure_rate: 0.7

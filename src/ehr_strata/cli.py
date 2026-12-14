@@ -1,8 +1,15 @@
 """The ``strata`` command line.
 
-One command so far::
+Two commands::
 
     strata templates upload [--directory DIR] [--ehrbase-url URL]
+    strata cohort build RECIPE [--output FILE] [--directory DIR] [--ehrbase-url URL]
+
+``cohort build`` uploads the templates in ``DIR``, loads the synthetic cohort
+of the recipe (``ehr_strata.data.cohort``) and writes its manifest to
+``FILE`` (default ``cohorts/out/<recipe>/manifest.json``, which git ignores).
+It prints the manifest's counts, one ``name: value`` per line, and is
+idempotent like the loader.
 
 It uploads every ``.opt`` file in ``DIR`` (default ``third_party/ckm/templates``,
 relative to the current directory, so run it from the repository root) to
@@ -31,6 +38,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from ehr_strata.data.cohort import (
+    CohortManifest,
+    build_cohort,
+    load_recipe,
+    output_path,
+    write_cohort_manifest,
+)
+from ehr_strata.data.loader import CompositionRejected
 from ehr_strata.data.templates import (
     DEFAULT_TEMPLATE_DIRECTORY,
     InvalidTemplateError,
@@ -80,6 +95,34 @@ def build_parser() -> argparse.ArgumentParser:
             f"(default: ${EHRBASE_URL_VARIABLE} or {DEFAULT_EHRBASE_URL})"
         ),
     )
+    cohort = commands.add_parser("cohort", help="synthetic cohorts")
+    cohort_commands = cohort.add_subparsers(dest="cohort_command", required=True, metavar="COMMAND")
+    build = cohort_commands.add_parser(
+        "build",
+        help="load the synthetic cohort of a recipe into EHRbase (idempotent)",
+        description="Load the cohort of RECIPE into EHRbase and write its manifest.",
+    )
+    build.add_argument("recipe", type=Path, metavar="RECIPE", help="a cohorts/*.yaml recipe")
+    build.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="manifest file (default: cohorts/out/<recipe>/manifest.json)",
+    )
+    build.add_argument(
+        "--directory",
+        type=Path,
+        default=DEFAULT_TEMPLATE_DIRECTORY,
+        metavar="DIR",
+        help=f"directory of OPT 1.4 files (default: {DEFAULT_TEMPLATE_DIRECTORY})",
+    )
+    build.add_argument(
+        "--ehrbase-url",
+        default=os.environ.get(EHRBASE_URL_VARIABLE, DEFAULT_EHRBASE_URL),
+        metavar="URL",
+        help=f"EHRbase base URL (default: ${EHRBASE_URL_VARIABLE} or {DEFAULT_EHRBASE_URL})",
+    )
     return parser
 
 
@@ -90,6 +133,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     if args.command == "templates" and args.template_command == "upload":
         return _templates_upload(args.directory, args.ehrbase_url)
+    if args.command == "cohort" and args.cohort_command == "build":
+        return _cohort_build(args.recipe, args.output, args.directory, args.ehrbase_url)
     raise AssertionError("unreachable: argparse requires a command")  # pragma: no cover
 
 
@@ -114,6 +159,26 @@ def _templates_upload(directory: Path, ehrbase_url: str) -> int:
 async def _upload(paths: list[Path], ehrbase_url: str) -> list[UploadResult]:
     async with OpenEhrClient(ehrbase_url) as client:
         return await upload_templates(client, paths)
+
+
+def _cohort_build(recipe_path: Path, output: Path | None, directory: Path, url: str) -> int:
+    try:
+        recipe = load_recipe(recipe_path)
+        manifest = asyncio.run(_build(recipe_path, directory, url))
+    except (OSError, ValueError, InvalidTemplateError, OpenEhrError, CompositionRejected) as exc:
+        print(f"strata: error: {exc}", file=sys.stderr)
+        return 1
+    path = output if output is not None else output_path(recipe)
+    write_cohort_manifest(path, manifest)
+    for name, value in manifest.summary().items():
+        print(f"{name}: {value}")
+    print(f"manifest: {path}")
+    return 0
+
+
+async def _build(recipe_path: Path, directory: Path, ehrbase_url: str) -> CohortManifest:
+    async with OpenEhrClient(ehrbase_url) as client:
+        return await build_cohort(client, load_recipe(recipe_path), template_directory=directory)
 
 
 def _line(result: UploadResult) -> str:
