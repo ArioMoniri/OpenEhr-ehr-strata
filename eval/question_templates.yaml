@@ -56,7 +56,6 @@ types:
     text: "What is the most recently recorded body weight?"
     relevant:
       - {role: weight.latest, grade: 3}
-      - {role: weight.earlier, grade: 1}
 
   - id: weight_history
     text: "Which body weights have been recorded for this patient, and when?"

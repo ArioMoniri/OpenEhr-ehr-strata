@@ -73,6 +73,7 @@ __all__ = [
     "RoleGrade",
     "SplitFiles",
     "assign_splits",
+    "check_no_filler",
     "facts_from_plan",
     "generate",
     "generate_for_cohort",
@@ -683,13 +684,22 @@ async def generate_for_cohort(
     generated = generate(
         manifest.load.cohort, manifest.reference_instant, patients, templates or load_templates()
     )
-    filler = {(str(r.versioned_object_id), r.entry_path) for r in manifest.load.filler_entries}
+    check_no_filler(generated, manifest.load)
+    return generated
+
+
+def check_no_filler(generated: GeneratedQuestions, load: LoadManifest) -> None:
+    """Refuse ground truth that judges a filler entry of the manifest.
+
+    Raises:
+        ValueError: a judgement names a filler entry.
+    """
+    filler = {(str(r.versioned_object_id), r.entry_path) for r in load.filler_entries}
     for files in (generated.development, generated.evaluation):
         for j in files.truth.judgements:
-            uid = manifest.load.compositions[j.generator_id].composition_uid
+            uid = load.compositions[j.generator_id].composition_uid
             if (uid.split("::", 1)[0], j.entry_path) in filler:
                 raise ValueError(f"{j.question_id} judges a filler entry")
-    return generated
 
 
 def write_question_files(root: Path, generated: GeneratedQuestions) -> list[Path]:
