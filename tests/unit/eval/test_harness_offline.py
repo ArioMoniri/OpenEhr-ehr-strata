@@ -479,3 +479,14 @@ async def test_a_dirty_tree_is_refused_before_anything_runs(repo: Path, tmp_path
             tier_source=Tier2Records(),
         )
     assert calls == []
+
+
+def test_the_command_needs_the_index_dsns_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("STRATA_INDEX_READER_DSN", raising=False)
+    monkeypatch.delenv("STRATA_INDEX_READER_T2_DSN", raising=False)
+    argv = ["--questions", "q", "--ground-truth", "t", "--load-manifest", "m"]
+    argv += ["--out", str(tmp_path), "--ehrbase-url", "http://127.0.0.1:1/ehrbase"]
+    assert harness.main(argv) == 2
+    assert "STRATA_INDEX_READER_DSN" in capsys.readouterr().err
