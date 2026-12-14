@@ -483,11 +483,53 @@ def test_runtime_exception_does_not_cover_another_extra(tmp_path: Path) -> None:
     assert "tqdm" in offenders(fake.check())
 
 
-def test_runtime_exception_does_not_cover_a_different_licence(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "expression", ["GPL-3.0-only", "MPL-2.0", "MPL-2.0 AND GPL-3.0-only", "MIT AND MPL-2.0"]
+)
+def test_runtime_exception_does_not_cover_a_different_licence(
+    tmp_path: Path, expression: str
+) -> None:
     fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["tqdm==4.70.1"]})
     fake.add("alpha", expression="MIT")
-    fake.add("tqdm", version="4.70.1", expression="GPL-3.0-only")
+    fake.add("tqdm", version="4.70.1", expression=expression)
     assert "tqdm" in offenders(fake.check())
+
+
+def test_runtime_exception_does_not_cover_a_development_dependency(tmp_path: Path) -> None:
+    # The model2vec extra exists, but tqdm is reached only from a tool that is
+    # not part of the runtime set.
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["beta==1.0.0"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("beta", expression="MIT")
+    fake.add("devtool", expression="MIT", requires=("tqdm",))
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    listed = offenders(fake.check())
+    assert "tqdm" in listed
+    assert "development" in listed
+
+
+def test_runtime_exception_does_not_cover_an_unreached_distribution(tmp_path: Path) -> None:
+    fake = Project(tmp_path, "alpha==1.0.0", optional={"model2vec": ["beta==1.0.0"]})
+    fake.add("alpha", expression="MIT")
+    fake.add("beta", expression="MIT")
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    assert "tqdm" in offenders(fake.check())
+
+
+def test_runtime_exception_holds_through_an_extra_that_refers_to_the_project(
+    tmp_path: Path,
+) -> None:
+    # `all = ["fake-project[model2vec]"]` stands for the model2vec extra's own
+    # content (ADR-0010), so it does not count as another route to tqdm.
+    fake = Project(
+        tmp_path,
+        "alpha==1.0.0",
+        optional={"model2vec": ["tqdm==4.70.1"], "all": ["fake-project[model2vec]"]},
+    )
+    fake.add("alpha", expression="MIT")
+    fake.add("tqdm", version="4.70.1", expression=TQDM)
+    result = fake.check()
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_runtime_exception_does_not_cover_another_distribution(tmp_path: Path) -> None:
@@ -504,6 +546,31 @@ def test_runtime_exception_without_an_extra_is_rejected(
     policy.write_text(
         '[permissive]\nspdx = ["MIT"]\n\n[[runtime_exception]]\n'
         'name = "tqdm"\nlicence = "MPL-2.0"\nreason = "x"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(checker.PolicyError):
+        checker.load_policy(policy)
+
+
+def test_runtime_exception_with_a_blank_extra_is_rejected(
+    checker: ModuleType, tmp_path: Path
+) -> None:
+    policy = tmp_path / "allowlist.toml"
+    policy.write_text(
+        '[permissive]\nspdx = ["MIT"]\n\n[[runtime_exception]]\n'
+        'name = "tqdm"\nlicence = "MPL-2.0"\nextra = ""\nreason = "x"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(checker.PolicyError):
+        checker.load_policy(policy)
+
+
+def test_name_in_both_exception_tables_is_rejected(checker: ModuleType, tmp_path: Path) -> None:
+    policy = tmp_path / "allowlist.toml"
+    policy.write_text(
+        '[permissive]\nspdx = ["MIT"]\n\n[[development_exception]]\n'
+        'name = "tqdm"\nlicence = "MPL-2.0"\nreason = "x"\n\n[[runtime_exception]]\n'
+        'name = "tqdm"\nlicence = "MPL-2.0"\nextra = "model2vec"\nreason = "x"\n',
         encoding="utf-8",
     )
     with pytest.raises(checker.PolicyError):
