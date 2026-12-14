@@ -7,7 +7,7 @@ still needs: an encounter, a problem list, a medication list, a family
 history, a genomic result and a patient summary composition. Each section
 gives the root archetype, every included archetype with its ID and revision,
 the paths constrained, the occurrences in the template, and the tier each
-entry is expected to land in under `rules/tier_model.yaml` (version 0.2).
+entry is expected to land in under `rules/tier_model.yaml` (version 0.3).
 
 **Everything here was read from the openEHR CKM mirror at commit `1801d13`
 (2026-12-10)**, through `third_party/ckm/mirror_manifest.json`.
@@ -54,15 +54,10 @@ content can be committed against them), are described in `templates/README.md`.
    `openEHR-EHR-COMPOSITION.advance_care.v0` and
    `openEHR-EHR-COMPOSITION.therapeutic_precautions.v0`. A template can only
    narrow an archetype's constraint, so a problem list or medication list built
-   on the CKM archetypes is an `event` composition. The rules `T1-PERSISTENT`
-   and `T1-LONG-TERM-MEDICATION` test `composition_category: persistent` and so
-   **never fire** for these templates, and `T0-EVENT-IN-EPISODE` and
-   `T0-PAST-EVENT` fire instead. SPEC section 6 ("Tier 1: entries in
-   `persistent` compositions (problem list, medication list …)") cannot be met
-   this way. The tier columns below state what the rules do as they stand.
-   How to resolve this (rules keyed on the composition archetype, a local
-   specialisation with category 431, or a change request to CKM) is a decision
-   for the owner and is recorded in ADR-0005; this document does not take it.
+   on the CKM archetypes is an `event` composition. Decided by the owner on
+   2026-12-14 (issue #111, rule file 0.3, ADR-0016 amendment): Tier 1 is
+   assigned by entry archetypes and qualifiers, and no Tier 1 rule reads the
+   composition category. The tier columns below state what rule file 0.3 does.
 2. **The laboratory result's "Test result" slot does not admit the genomic
    variant cluster.** `openEHR-EHR-OBSERVATION.laboratory_test_result.v1`
    (1.2.8) allows at `/data[at0001]/events[at0002]/data[at0003]/items[at0097]`
@@ -334,15 +329,15 @@ Episodicity:
 | `/data[at0001]/items[at0002]` | ELEMENT | 1..1 | 1..1 | Global exclusion statement (the IPS template narrows it to `at0003`) |
 
 **Tiers (problem list).** As built from the CKM archetype the composition is
-`event` (finding 1), so `T1-PERSISTENT` does not fire.
+`event` (finding 1); Tier 1 comes from the problem qualifiers.
 
 | Entry | Expected rules |
 |---|---|
-| problem/diagnosis | as in the encounter: `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`; `T0-ACTIVE-PROBLEM` when Active (the rule's `not persistent` holds); `T1-CHRONIC-OR-ONGOING-PROBLEM` when Chronic, Acute-on-chronic or Ongoing; `T0-T1-ACUTE-ON-CHRONIC` when Acute-on-chronic |
+| problem/diagnosis | as in the encounter: `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`; `T0-ACTIVE-PROBLEM` when Active and neither Chronic nor Ongoing; `T1-CHRONIC-OR-ONGOING-PROBLEM` when Chronic, Acute-on-chronic or Ongoing; `T0-T1-ACUTE-ON-CHRONIC` when Acute-on-chronic |
 | absence, global exclusion | unknown archetype: `UNKNOWN-ARCHETYPE-RECENT` or `UNKNOWN-ARCHETYPE-OLD` |
 
-With a persistent composition (if the owner decides so), the same problem
-entries would get `T1-PERSISTENT` and not the `event` rules.
+A problem/diagnosis without a Chronic, Acute-on-chronic or Ongoing qualifier
+is not in Tier 1, whichever composition holds it.
 
 ## 3. Medication list
 
@@ -415,16 +410,12 @@ composition.
 | `/protocol[at0005]/items[at0006]` | ELEMENT | 0..1 | 0..1 | Last updated |
 
 **Tiers (medication list).** As built from the CKM archetype the composition
-is `event` (finding 1): `T1-PERSISTENT` and `T1-LONG-TERM-MEDICATION` do not
-fire.
+is `event` (finding 1). Tier 1 comes from the entries.
 
 | Entry | Expected rules |
 |---|---|
-| medication order | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`; `T0-RECENT-OBSERVATION-OR-INSTRUCTION` when its entry time is within 30 days. No Tier 1 rule fires. |
-| medication summary | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`. No Tier 1 rule fires. |
-
-With a persistent composition both entries would get `T1-PERSISTENT`, and the
-order also `T1-LONG-TERM-MEDICATION`.
+| medication order | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`; `T0-RECENT-OBSERVATION-OR-INSTRUCTION` when its entry time is within 30 days; `T1-LONG-TERM-MEDICATION` when a therapeutic direction's Direction duration (`/activities[at0001]/description[at0002]/items[at0177]/items[at0066]`) is Indefinite `at0067` or Indefinite - not to be discontinued `at0068`. |
+| medication summary | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT`; `T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY`. |
 
 ## 4. Family history
 
@@ -656,7 +647,7 @@ global exclusion constraints are those of sections 2 and 3.
 | Entry | Expected rules |
 |---|---|
 | problem/diagnosis | as in the problem list (section 2) |
-| adverse reaction risk | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT` (Tier 0); with a persistent composition it would be `T1-PERSISTENT` |
+| adverse reaction risk | `T0-EVENT-IN-EPISODE` or `T0-PAST-EVENT` (Tier 0); `T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY` (Tier 1) |
 | medication summary | as in the medication list (section 3) |
 | absence, global exclusion | `UNKNOWN-ARCHETYPE-RECENT` or `UNKNOWN-ARCHETYPE-OLD` |
 

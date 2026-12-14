@@ -5,6 +5,9 @@ which it fires and one in which it does not.
 Criterion 2: membership is a set; Acute-on-chronic is in tiers {0, 1}.
 Criterion 3: an unknown archetype is Tier 0 if recent, otherwise unassigned,
 and never dropped.
+Issue 111: no Tier 1 rule reads the composition category, because the CKM
+composition archetypes the project uses fix it to event (ADR-0005); Tier 1
+comes from entry archetypes and qualifiers.
 Issue 69: a hereditary entry is in Tier 2 only, whatever the version or
 specialisation of its archetype and wherever the variant result sits in it;
 the rule file has one list of known archetypes.
@@ -31,9 +34,12 @@ from tier_factory import (
     FAMILY_HISTORY_OTHER_VERSIONS,
     FAMILY_HISTORY_SPECIALISED,
     INACTIVE,
+    INDEFINITE,
+    INDEFINITE_NOT_TO_BE_DISCONTINUED,
     LAB_RESULT,
     MEDICATION_ACTION,
     MEDICATION_ORDER,
+    MEDICATION_SUMMARY,
     NEW,
     OLD_CONTAINS_QUALIFIER,
     ONGOING,
@@ -82,6 +88,10 @@ FIRES: dict[str, list[Case]] = {
         # Active is not a matter of age: an old active problem is still current.
         case(archetype=PROBLEM, qualifiers={"active": ACTIVE}, age_days=900),
         case(archetype=PROBLEM, qualifiers={"active": ACTIVE}, composition_category="episodic"),
+        # Issue 111: the composition category no longer matters.
+        case(archetype=PROBLEM, qualifiers={"active": ACTIVE}, composition_category="persistent"),
+        case(archetype=PROBLEM, qualifiers={"active": ACTIVE, "course_label": ACUTE}),
+        case(archetype=PROBLEM, qualifiers={"active": ACTIVE, "episodicity": NEW}),
     ],
     "T0-RECENT-OBSERVATION-OR-INSTRUCTION": [
         case(age_days=30),
@@ -105,9 +115,12 @@ FIRES: dict[str, list[Case]] = {
             age_days=400,
         ),
     ],
-    "T1-PERSISTENT": [
-        case(archetype=PROBLEM, composition_category="persistent"),
+    "T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY": [
+        case(archetype=ADVERSE_REACTION),
+        case(archetype=ADVERSE_REACTION, age_days=3000),
         case(archetype=ADVERSE_REACTION, composition_category="persistent", age_days=3000),
+        case(archetype=MEDICATION_SUMMARY, age_days=400),
+        case(archetype=MEDICATION_SUMMARY, composition_category="episodic"),
     ],
     "T1-CHRONIC-OR-ONGOING-PROBLEM": [
         case(archetype=PROBLEM, qualifiers={"course_label": CHRONIC}),
@@ -117,8 +130,17 @@ FIRES: dict[str, list[Case]] = {
         case(archetype=PROBLEM, qualifiers={"course_label": ACUTE_ON_CHRONIC, "active": INACTIVE}),
     ],
     "T1-LONG-TERM-MEDICATION": [
-        case(archetype=MEDICATION_ORDER, composition_category="persistent"),
-        case(archetype=MEDICATION_ORDER, composition_category="persistent", age_days=700),
+        case(archetype=MEDICATION_ORDER, qualifiers={"direction_duration": INDEFINITE}),
+        case(
+            archetype=MEDICATION_ORDER,
+            qualifiers={"direction_duration": INDEFINITE_NOT_TO_BE_DISCONTINUED},
+            age_days=700,
+        ),
+        case(
+            archetype=MEDICATION_ORDER,
+            qualifiers={"direction_duration": INDEFINITE},
+            composition_category="persistent",
+        ),
     ],
     "T2-FAMILY-HISTORY": [
         case(archetype=FAMILY_HISTORY),
@@ -148,6 +170,10 @@ FIRES: dict[str, list[Case]] = {
         # Protected whatever the archetype is.
         case(archetype=UNKNOWN, subject_is_relative=True, age_days=999),
         case(archetype=FAMILY_HISTORY, subject_is_relative=True),
+    ],
+    "PERSISTENT-COMPOSITION-NO-RULE": [
+        case(composition_category="persistent", age_days=400),
+        case(archetype=PROBLEM, composition_category="persistent"),
     ],
     "EPISODIC-COMPOSITION-NO-RULE": [
         case(composition_category="episodic", age_days=400),
@@ -181,7 +207,9 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
     "T0-ACTIVE-PROBLEM": [
         case(archetype=PROBLEM),
         case(archetype=PROBLEM, qualifiers={"active": INACTIVE}),
-        case(archetype=PROBLEM, qualifiers={"active": ACTIVE}, composition_category="persistent"),
+        # Issue 111: a chronic or ongoing active problem is Tier 1, not Tier 0.
+        case(archetype=PROBLEM, qualifiers={"active": ACTIVE, "course_label": CHRONIC}),
+        case(archetype=PROBLEM, qualifiers={"active": ACTIVE, "episodicity": ONGOING}),
         case(archetype=PROBLEM, qualifiers={"active": ACTIVE, "resolution_date": "2026-11-01"}),
         case(archetype=LAB_RESULT, qualifiers={"active": ACTIVE}),
         case(archetype=PROBLEM, qualifiers={"active": ACTIVE}, subject_is_relative=True),
@@ -213,12 +241,12 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
         ),
         case(archetype=LAB_RESULT, qualifiers={"course_label": ACUTE_ON_CHRONIC}),
     ],
-    "T1-PERSISTENT": [
+    "T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY": [
         case(),
-        case(archetype=FAMILY_HISTORY, composition_category="persistent"),
-        case(archetype=PROBLEM, composition_category="persistent", subject_is_relative=True),
-        case(composition_category="episodic"),
-        case(archetype=UNKNOWN, composition_category="persistent"),
+        case(archetype=PROBLEM, composition_category="persistent"),
+        case(archetype=MEDICATION_ORDER, composition_category="persistent"),
+        case(archetype=ADVERSE_REACTION, subject_is_relative=True),
+        case(archetype=MEDICATION_SUMMARY, contained_archetypes=(VARIANT_CLUSTER,)),
     ],
     "T1-CHRONIC-OR-ONGOING-PROBLEM": [
         case(archetype=PROBLEM),
@@ -228,9 +256,14 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
     ],
     "T1-LONG-TERM-MEDICATION": [
         case(archetype=MEDICATION_ORDER),
-        case(archetype=PROBLEM, composition_category="persistent"),
+        # Issue 111: a persistent composition alone no longer makes an order long-term.
+        case(archetype=MEDICATION_ORDER, composition_category="persistent", age_days=700),
+        case(archetype=MEDICATION_ORDER, qualifiers={"direction_duration": "at0066"}),
+        case(archetype=MEDICATION_ACTION, qualifiers={"direction_duration": INDEFINITE}),
         case(
-            archetype=MEDICATION_ORDER, composition_category="persistent", subject_is_relative=True
+            archetype=MEDICATION_ORDER,
+            qualifiers={"direction_duration": INDEFINITE},
+            subject_is_relative=True,
         ),
     ],
     "T2-FAMILY-HISTORY": [
@@ -247,6 +280,12 @@ DOES_NOT_FIRE: dict[str, list[Case]] = {
         case(archetype="openEHR-EHR-CLUSTER.genomic_variant_result.v1"),
     ],
     "T2-RELATIVE-SUBJECT": [case()],
+    "PERSISTENT-COMPOSITION-NO-RULE": [
+        case(),
+        case(composition_category="episodic"),
+        case(archetype=UNKNOWN, composition_category="persistent"),
+        case(composition_category="persistent", subject_is_relative=True),
+    ],
     "EPISODIC-COMPOSITION-NO-RULE": [
         case(),
         case(composition_category="persistent"),
@@ -295,8 +334,8 @@ def test_every_rule_in_the_file_has_both_kinds_of_case(rules: RuleSet) -> None:
     assert all(FIRES[rule_id] and DOES_NOT_FIRE[rule_id] for rule_id in in_file)
 
 
-def test_rule_file_is_version_0_2_with_both_windows(rules: RuleSet) -> None:
-    assert rules.version == "0.2"
+def test_rule_file_is_version_0_3_with_both_windows(rules: RuleSet) -> None:
+    assert rules.version == "0.3"
     assert rules.settings.recent_days == 30
     assert rules.settings.episode_window_days == 14
     assert all(rule.description for rule in rules.rules)
@@ -391,12 +430,81 @@ def test_problem_list_entry_is_tier_1_only(rules: RuleSet) -> None:
 
 
 def test_recent_long_term_medication_order_is_in_0_and_1(rules: RuleSet) -> None:
+    # In an event composition, as every CKM medication list is (ADR-0005).
     result = _assign(
-        rules, archetype=MEDICATION_ORDER, composition_category="persistent", age_days=5
+        rules,
+        archetype=MEDICATION_ORDER,
+        qualifiers={"direction_duration": INDEFINITE},
+        age_days=5,
     )
     assert result.tiers == frozenset({0, 1})
     assert result.band == "current"
     assert "T1-LONG-TERM-MEDICATION" in result.rules_fired
+
+
+def test_old_long_term_medication_order_in_an_event_composition_is_in_0_past_and_1(
+    rules: RuleSet,
+) -> None:
+    result = _assign(
+        rules,
+        archetype=MEDICATION_ORDER,
+        qualifiers={"direction_duration": INDEFINITE_NOT_TO_BE_DISCONTINUED},
+        age_days=700,
+    )
+    assert result.tiers == frozenset({0, 1})
+    assert result.band == "past"
+
+
+def test_chronic_problem_on_an_event_problem_list_is_in_tier_1(rules: RuleSet) -> None:
+    # COMPOSITION.problem_list.v2 fixes the category to event (ADR-0005). An
+    # old active chronic problem on it is Tier 1, and Tier 0 only as past data.
+    result = _assign(
+        rules,
+        archetype=PROBLEM,
+        qualifiers={"course_label": CHRONIC, "active": ACTIVE},
+        age_days=800,
+    )
+    assert result.tiers == frozenset({0, 1})
+    assert result.band == "past"
+    assert "T0-ACTIVE-PROBLEM" not in result.rules_fired
+    assert "T1-CHRONIC-OR-ONGOING-PROBLEM" in result.rules_fired
+
+
+def _mentions(node: Any, key: str) -> bool:
+    if isinstance(node, list):
+        return any(_mentions(item, key) for item in node)
+    if isinstance(node, dict):
+        return any(k == key or _mentions(v, key) for k, v in node.items())
+    return False
+
+
+def test_no_tier_1_rule_reads_the_composition_category(repo_root: Path) -> None:
+    # Issue 111: CKM composition archetypes fix the category to event, so a
+    # Tier 1 rule that needs persistent would never fire on conformant data.
+    document = yaml.safe_load((repo_root / "rules" / "tier_model.yaml").read_text("utf-8"))
+    for rule in document["rules"]:
+        if 1 in rule["assign"]:
+            assert not _mentions(rule["when"], "composition_category"), rule["id"]
+
+
+@pytest.mark.parametrize("age_days", [1, 400])
+def test_tier_1_membership_does_not_depend_on_the_composition_category(
+    rules: RuleSet, age_days: int
+) -> None:
+    signals: list[dict[str, object]] = [
+        {"archetype": archetype} for archetype in KNOWN_ENTRY_ARCHETYPES
+    ] + [
+        {"archetype": PROBLEM, "qualifiers": {"course_label": CHRONIC}},
+        {"archetype": PROBLEM, "qualifiers": {"episodicity": ONGOING, "active": ACTIVE}},
+        {"archetype": MEDICATION_ORDER, "qualifiers": {"direction_duration": INDEFINITE}},
+    ]
+    for changes in signals:
+        in_tier_1 = {
+            category: 1
+            in _assign(rules, composition_category=category, age_days=age_days, **changes).tiers
+            for category in ("event", "persistent", "episodic")
+        }
+        assert len(set(in_tier_1.values())) == 1, (changes, in_tier_1)
 
 
 # Hereditary entries are in Tier 2 and nowhere else: Tier 2 has its own index
@@ -590,19 +698,29 @@ def test_old_entry_of_a_known_archetype_in_an_event_composition_is_tier_0_past(
     rules: RuleSet, archetype: str
 ) -> None:
     result = _assign(rules, archetype=archetype, age_days=400)
-    assert result.tiers == frozenset({0})
+    # Issue 111: the adverse reaction risk and the medication summary are
+    # Tier 1 by their archetype as well.
+    expected = {0, 1} if archetype in (ADVERSE_REACTION, MEDICATION_SUMMARY) else {0}
+    assert result.tiers == frozenset(expected)
     assert result.band == "past"
     assert "T0-PAST-EVENT" in result.rules_fired
 
 
 @pytest.mark.parametrize("archetype", KNOWN_ENTRY_ARCHETYPES)
-def test_old_entry_of_a_known_archetype_in_a_persistent_composition_is_tier_1(
+def test_old_entry_of_a_known_archetype_in_a_persistent_composition_has_tier_1_only_by_entry(
     rules: RuleSet, archetype: str
 ) -> None:
+    # Issue 111: a persistent composition no longer makes an entry Tier 1.
+    # Only the adverse reaction risk and the medication summary are Tier 1
+    # by their archetype; every other entry is unassigned and reported.
     result = _assign(rules, archetype=archetype, composition_category="persistent", age_days=400)
-    assert result.tiers == frozenset({1})
+    assert "PERSISTENT-COMPOSITION-NO-RULE" in result.rules_fired
     assert result.band is None
-    assert "T1-PERSISTENT" in result.rules_fired
+    if archetype in (ADVERSE_REACTION, MEDICATION_SUMMARY):
+        assert result.tiers == frozenset({1})
+    else:
+        assert result.tiers == frozenset()
+        assert result.rules_fired == ("PERSISTENT-COMPOSITION-NO-RULE",)
 
 
 def test_the_rule_file_knows_exactly_the_listed_archetypes(rules: RuleSet) -> None:
@@ -666,7 +784,10 @@ def test_every_known_archetype_fires_a_rule_in_every_category_at_every_age(
         result = assign(record, rules, AS_OF)
         assert result.rules_fired, f"{archetype} in a {category} composition fires no rule"
         if not result.tiers:
-            assert result.rules_fired == ("EPISODIC-COMPOSITION-NO-RULE",)
+            assert result.rules_fired in (
+                ("EPISODIC-COMPOSITION-NO-RULE",),
+                ("PERSISTENT-COMPOSITION-NO-RULE",),
+            )
 
 
 # --- Records dated after as_of ------------------------------------------------

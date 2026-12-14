@@ -28,6 +28,7 @@ AS_OF = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 PROBLEM = "openEHR-EHR-EVALUATION.problem_diagnosis.v1"
 MEDICATION_ORDER = "openEHR-EHR-INSTRUCTION.medication_order.v3"
 MEDICATION_ACTION = "openEHR-EHR-ACTION.medication.v1"
+MEDICATION_SUMMARY = "openEHR-EHR-EVALUATION.medication_summary.v1"
 ADVERSE_REACTION = "openEHR-EHR-EVALUATION.adverse_reaction_risk.v2"
 LAB_RESULT = "openEHR-EHR-OBSERVATION.laboratory_test_result.v1"
 BLOOD_PRESSURE = "openEHR-EHR-OBSERVATION.blood_pressure.v2"
@@ -63,6 +64,11 @@ ACTIVE = "at0026"
 INACTIVE = "at0027"
 NEW = "at0034"
 ONGOING = "at0035"
+
+# CLUSTER.therapeutic_direction.v1 (revision 1.4.2) at0066 Direction duration
+# (CKM mirror at 1801d13), issue 111.
+INDEFINITE = "at0067"
+INDEFINITE_NOT_TO_BE_DISCONTINUED = "at0068"
 
 # The qualifier key that marked a variant result before the record had
 # ``contained_archetypes``. It has no meaning any more; tests use it to show that.
