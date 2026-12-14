@@ -493,5 +493,36 @@ in document order.
   `test_aql_order_by_an_entry_path_is_not_document_order` fails if the
   `ORDER BY` behaviour changes.
 
+## Amendment of 2026-12-14: sibling-dependent paths are an accepted residual (#105)
+
+### Problem
+Found in the review of #36 (PR #104). Because a step carries a name
+predicate, and an entry a `#<n>` ordinal, only when a sibling of the same
+node id exists, the path of a visible entry depends on its siblings. On
+EHRbase 2.40.0 a caller scoped to Tiers {0, 1} got
+`/content[...minimal.v1]` for the patient's own entry when the composition
+had no other entry of that archetype, and
+`/content[...minimal.v1,'SYNTHETIC alpha self']` when a relative's (Tier 2)
+entry of the same archetype sat beside it; the items were otherwise
+identical. The same holds for ordinals (an ordinal at all, or a gap in
+them). So the `entry_path` and `record_id` of a Tier 0 or Tier 1 record can
+tell a reader without the Tier 2 scope that the composition holds another
+entry of that archetype which they cannot see, and an ordinal how many such
+hidden entries precede it. They reveal no content.
+
+### Decision
+Decided by the project owner on 2026-12-14: accepted and documented as a
+residual. Paths stay as defined above; record IDs, overrides (ADR-0019 keys)
+and link targets do not change. The exposure is stated in SPEC section 8
+(roles and tier access) and must be listed in the threat notes of the
+evaluation protocol (#46). The alternative, always writing the name
+predicate and ordinal so that a path does not depend on its siblings, would
+change every record ID and is revisited only if a deployment needs it.
+
+### Consequences
+- Invariant I4 holds for content: no Tier 2 value is readable without the
+  Tier 2 scope. It does not hide that a same-archetype sibling exists.
+- No SPEC section 7 contract changes.
+
 ## Status
 Proposed.

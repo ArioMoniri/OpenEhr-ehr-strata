@@ -1,11 +1,13 @@
 """Typed contracts of ``docs/SPEC.md`` section 7.
 
 Everything other packages need is importable from here. The contracts change
-only with an ADR.
+only with an ADR. The evaluation file formats (ADR-0023) are the submodule
+``ehr_strata.contracts.eval``, imported as a module rather than name by name.
 """
 
 from __future__ import annotations
 
+from ehr_strata.contracts import eval
 from ehr_strata.contracts.embedding import Embedder
 from ehr_strata.contracts.index import (
     Edge,
@@ -99,6 +101,7 @@ __all__ = [
     "TierStatus",
     "TimeWeighting",
     "combine_bands",
+    "eval",
     "load_rule_schema",
     "plan_tiers",
     "validate_rule_document",

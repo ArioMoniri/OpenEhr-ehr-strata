@@ -479,6 +479,30 @@ class Retriever(Protocol):
 # per tier; the evaluation cuts ranked() at the same total k for each mode.
 ```
 
+### Evaluation formats (ADR-0023)
+`ehr_strata.contracts.eval` (a submodule import), described in
+`docs/eval/FORMATS.md`:
+
+```python
+Split = Literal["development", "evaluation"]
+RunKind = Literal["pilot", "final"]          # pilot on development only, final on evaluation only
+Arm = Literal["tiered", "flat_vector", "flat_aql", "flat_aql_order"]
+AblationLabel = Literal["none", "no_links", "no_time", "no_tier2"]
+
+class QuestionSet(BaseModel):   # split, cohort, questions, content_sha256 (NFC text, UTC as_of)
+class GroundTruth(BaseModel):   # cohort, question_set_sha256, judgements by generator ID, content_sha256
+class RunFile(BaseModel):       # run_kind, arm, ablation, protocol, commit, question set, cohort, k,
+                                # index_version, tier2_included, per question ranked()[:k] with
+                                # composition UID and entry path on every item
+class RatingRow(BaseModel):     # rater code and role, question, record ID, blinded label,
+                                # status rated | not_rated, relevance 0..3 or empty
+class ResultRow(BaseModel):     # one row of results.csv
+
+def resolve_ground_truth(truth, questions, manifest) -> dict[str, dict[tuple[str, str], int]]: ...
+def check_run_against(run, questions) -> None: ...
+def report_kind(rows, *, claim, question_sets, ratings=None) -> RunKind: ...
+```
+
 ### REST
 
 | Method and path | Body | Returns |
@@ -552,6 +576,16 @@ applied by `init(connection, model_id=, dim=, fts_config=)` and removed by
   `PUBLIC`. The flat vector mode queries each tier index and merges the
   results, so Tier 2 is never copied into a shared index. A config flag
   `index.merge_tier2` exists and is off.
+- Residual of tier access (#105, accepted 2026-12-14): an entry path
+  carries a name predicate or a `#<n>` ordinal only when the composition holds
+  a sibling of the same archetype (ADR-0021). The `entry_path` and
+  `record_id` of a Tier 0 or Tier 1 record can therefore show a caller
+  without the Tier 2 scope that the composition holds another entry of that
+  archetype, a Tier 2 one included, which they cannot see; an ordinal also
+  reveals how many hidden same-archetype entries precede it. No content is
+  revealed. Paths stay as ADR-0021 defines them; the exposure is listed in
+  the threat notes of the evaluation protocol (#46) and is revisited if a
+  deployment needs it.
 
 ## 9. Configuration
 

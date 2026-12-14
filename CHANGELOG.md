@@ -370,6 +370,23 @@ Keep a Changelog; the project has not made a release yet.
   with the index database stopped. ADR-0022 amended; new AQL facts, among
   them which archetype node ids AQL takes, in `docs/openehr-client.md`
   (#36).
+- The 2020 IPS draft composition template (CKM 1013.26.376, root
+  `COMPOSITION.health_summary.v1`) in `third_party/ckm/templates/`, uploaded
+  by `strata templates upload` with the two section templates. 11 of its 40
+  archetypes are superseded or withdrawn in the CKM mirror; each is recorded
+  with the last mirror commit that held it, and the at-code drift is recorded
+  exactly (ADR-0024). Integration tests commit a synthetic composition with
+  entries inside its SECTIONs to EHRbase 2.40.0 and pin the paths EHRbase
+  reports (`templates/README.md`) (#5).
+- Licence policy amended (ADR-0010, 2026-12-14, #26): `tqdm` (MPL-2.0 AND
+  MIT) is a runtime exception limited to the optional `model2vec` extra, and
+  0BSD, Zlib and CC0-1.0 are permissive. `scripts/check_licences.py` reads a
+  new `[[runtime_exception]]` table and refuses such a distribution when it is
+  reached from the core dependencies or another extra. No dependency added.
+- Sibling-dependent entry paths accepted as a documented residual of tier
+  access (#105): ADR-0021 amended, stated in SPEC section 8 and required in
+  the evaluation protocol's threat notes (#46).
+- Evaluation file formats in `ehr_strata.contracts.eval`: question sets with split, cohort and content hash (pilot runs on development questions only), hashed ground truth by generator ID resolved through the manifest, metric definitions, run files with provenance, protocol and a Tier 2 mark, ratings CSV with "not rated" as a status, `results.csv`, and pilot versus final reports. ADR-0023, `docs/eval/FORMATS.md` (#45).
 - Tiered mode, `ehr_strata.retrieval.tiered.TieredRetriever`: entry at Tier 0,
   band `current` only, by a dense and a lexical search under the request's
   filters fused by reciprocal rank fusion (`ehr_strata.retrieval.fusion`;
