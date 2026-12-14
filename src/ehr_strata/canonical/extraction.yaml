@@ -30,6 +30,11 @@
 #   local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.problem_diagnosis.v1.adl
 #     (revision 1.7.4): data ITEM_TREE at0001, items at0030 Date/time of
 #     resolution and at0077 Date/time of onset, both DV_DATE_TIME.
+#   local/archetypes/cluster/openEHR-EHR-CLUSTER.therapeutic_direction.v1.adl
+#     (revision 1.4.2, published): item at0066 Direction duration directly
+#     under the CLUSTER root at0000, a DV_CODED_TEXT with local codes at0067
+#     Indefinite and at0068 Indefinite - not to be discontinued, or a
+#     DV_DURATION, DV_INTERVAL or DV_TEXT, which give no key (issue 111).
 # Exact IDs only: a specialisation or another version of either archetype is
 # not matched until it is added here.
 
@@ -51,6 +56,10 @@ qualifiers:
   - key: diagnostic_status
     archetype: openEHR-EHR-CLUSTER.problem_qualifier.v2
     path: /items[at0004]
+    value: code
+  - key: direction_duration
+    archetype: openEHR-EHR-CLUSTER.therapeutic_direction.v1
+    path: /items[at0066]
     value: code
   - key: resolution_date
     archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1

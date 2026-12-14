@@ -70,6 +70,7 @@ at-codes as written in the archetype, without terminology prefix.
 | `episodicity` | `CLUSTER.problem_qualifier.v2` at0001 | at0034 New, at0035 Ongoing |
 | `diagnostic_status` | `CLUSTER.problem_qualifier.v2` at0004 | none in v0.1 |
 | `resolution_date` | `EVALUATION.problem_diagnosis.v1` at0030 | the date/time as text; only its presence is read |
+| `direction_duration` | `CLUSTER.therapeutic_direction.v1` at0066 (added by #111) | at0067 Indefinite, at0068 Indefinite - not to be discontinued |
 | `contains:<archetype ID>` | any CLUSTER archetype found inside the entry | `"true"` |
 
 A key is left out when the element is absent. It is never present with an
@@ -402,3 +403,96 @@ these should be in Tier 2 is left for clinical review.
   cases to get right for no need of the shipped file; deferred.
 - **Make the checks part of `validate_rule_document`.** Rejected: they need
   compiled conditions with settings resolved, which belongs to the engine.
+
+## Amendment of 2026-12-14: Tier 1 by entry archetypes and qualifiers (#111)
+
+### Problem
+ADR-0005 found that, at CKM mirror commit `1801d13`,
+`COMPOSITION.problem_list.v2`, `COMPOSITION.medication_list.v1`,
+`COMPOSITION.health_summary.v1`, `COMPOSITION.encounter.v1` and
+`COMPOSITION.family_history.v0` fix the category to `event` (433); only the
+drafts `care_plan.v0`, `advance_care.v0` and `therapeutic_precautions.v0`
+allow `persistent` (431), and a template cannot widen that. `T1-PERSISTENT`
+and `T1-LONG-TERM-MEDICATION` of rule file 0.2 required
+`composition_category: persistent` and so never fired on CKM-conformant data;
+the exclusion `not: {composition_category: persistent}` of
+`T0-ACTIVE-PROBLEM` never excluded anything.
+
+### Decision
+The project owner decided on 2026-12-14 that Tier 1 is decided by entry
+archetypes and qualifiers, not by constraining templates to `persistent`
+composition categories. Rule file 0.3:
+
+1. **`T1-PERSISTENT` is removed.** In its place
+   `T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY` puts every entry of
+   `EVALUATION.adverse_reaction_risk.v2` and `EVALUATION.medication_summary.v1`
+   in Tier 1, in a composition of any category: both record a standing fact
+   rather than an episode. No other archetype is Tier 1 by itself; a
+   problem/diagnosis needs a qualifier.
+2. **Long-term medication has a coded basis.** `T1-LONG-TERM-MEDICATION`
+   fires for `INSTRUCTION.medication_order.v3` whose qualifier
+   `direction_duration` is at0067 Indefinite or at0068 Indefinite - not to be
+   discontinued. The key comes from `CLUSTER.therapeutic_direction.v1`
+   (revision 1.4.2, published) item at0066 Direction duration, directly under
+   the cluster root, a `DV_CODED_TEXT` with exactly those two local codes
+   (or a `DV_DURATION`, `DV_INTERVAL<DV_DURATION>` or `DV_TEXT`, which give no
+   key). The cluster sits in the order's slot at0177 "Structured dose and
+   timing directions"
+   (`/activities[at0001]/description[at0002]/items[at0177]`), which admits
+   `CLUSTER.therapeutic_direction(-...)*.v1`. All read from the ADL files of
+   the mirror at `1801d13`. `src/ehr_strata/canonical/extraction.yaml` gains
+   the key. This replaces decision 4 of the v0.1 rule file. Two directions with
+   different coded durations keep the first and report `conflicting_qualifier`
+   (ADR-0021).
+3. **`T0-ACTIVE-PROBLEM` excludes Chronic (at0079) and Ongoing (at0035)
+   problems** instead of persistent compositions: those are Tier 1 by
+   `T1-CHRONIC-OR-ONGOING-PROBLEM`, which is what "not on the persistent
+   problem list" meant. An Acute-on-chronic problem is still current through
+   `T0-T1-ACUTE-ON-CHRONIC`; a recent chronic problem is still current
+   through `T0-EVENT-IN-EPISODE`.
+4. **No active-status Tier 1 condition.** Active (at0026) says that a problem
+   is not over, not that it is chronic; Tier 0 `current` already holds active
+   problems whatever their age. A Tier 1 rule on Active alone would put every
+   acute active problem in Tier 1. Not added.
+5. **`PERSISTENT-COMPOSITION-NO-RULE`** reports an entry of a known archetype
+   in a persistent composition that no entry rule assigns a tier to, as
+   `EPISODIC-COMPOSITION-NO-RULE` does for episodic ones, so every record
+   still fires at least one rule (I5).
+6. No Tier 1 rule reads `composition_category`; a test checks this.
+   `version: "0.3"`.
+
+### Before and after
+Each known archetype and six qualifier combinations, in each category, one
+day and 400 days before `as_of` (120 synthetic records from
+`tests/unit/tiers/tier_factory.py`): 44 change. In `event` compositions, the
+only category the CKM compositions allow:
+- adverse reaction risk, medication summary, and medication orders with an
+  indefinite direction gain Tier 1;
+- an old Active problem that is Chronic or Ongoing goes from Tier 0 `current`
+  to Tier 0 `past` (it stays in Tier 1).
+In `persistent` compositions every entry loses the Tier 1 it had from
+`T1-PERSISTENT` unless an entry rule gives it one, and an Active problem there
+becomes Tier 0 `current`. In `episodic` compositions adverse reaction risk,
+medication summary and long-term orders gain Tier 1, and an Active Chronic or
+Ongoing problem loses Tier 0. Every index must be rebuilt (or `strata retier`
+run) before any evaluation.
+
+### For clinical review
+That every adverse reaction risk and medication summary is Tier 1 whatever
+its status; that an old active chronic problem is not an entry point
+(`current`) of Tier 0. The alternative to 3, dropping the exclusion so every
+active problem is current, keeps the 0.2 outcome on event data and was not
+chosen because it leaves no difference between an active chronic problem and
+an acute one.
+
+### Alternatives considered
+- **Key Tier 1 on the composition archetype** (`problem_list`,
+  `medication_list`): not chosen; the owner's decision names entry archetypes
+  and qualifiers, the tier would depend on where an entry was filed, and the
+  same entry archetypes sit in the patient summary.
+- **A local specialisation of the composition archetypes with category 431**:
+  not chosen; the owner's decision rules out constraining templates to
+  `persistent`, and it would leave CKM conformance.
+- **`EVALUATION.medication_summary.v1` for long-term medication** instead of
+  the order's direction duration: it is in Tier 1 by itself under 1, but a
+  long-term order recorded without a summary would be missed.

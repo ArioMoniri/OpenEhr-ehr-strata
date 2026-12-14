@@ -6,6 +6,10 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Rule file 0.3: Tier 1 by entry archetypes and qualifiers, not by the
+  `persistent` composition category; long-term medication from
+  `CLUSTER.therapeutic_direction.v1` at0066; `T1-PERSISTENT` replaced; the
+  index must be rebuilt (#111).
 - Phase 0 planning documents: specification, fourteen decision records, test
   strategy, Definition of Done, backlog of 59 issues with a dependency graph,
   and the December 2026 state-of-the-art evidence file.

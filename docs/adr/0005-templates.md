@@ -147,3 +147,18 @@ archetype and both CKM section templates used state CC BY-SA 4.0 in their own
 licence field. `third_party/ckm/` is distributed under CC BY-SA 4.0, as the
 files state; the disagreement is recorded in `third_party/ckm/ATTRIBUTION.md`
 and `NOTICE` and is a question for the openEHR Foundation.
+
+## Addition, 2026-12-14: `CLUSTER.therapeutic_direction.v1` (issue #111)
+
+`CLUSTER.therapeutic_direction.v1` (revision 1.4.2, published) is one of the
+project's archetypes. It fills the slot at0177 "Structured dose and timing
+directions" of `INSTRUCTION.medication_order.v3`
+(`/activities[at0001]/description[at0002]/items[at0177]`), as
+`docs/templates/TEMPLATE_SPEC.md` already uses it in the medication list. Its
+item at0066 Direction duration (`DV_CODED_TEXT` with local at0067 Indefinite
+and at0068 Indefinite - not to be discontinued) is the coded basis of the
+long-term medication rule. Read from the ADL file in the mirror at `1801d13`.
+
+The composition-category finding above is resolved by the owner's decision of
+2026-12-14: Tier 1 is decided by entry archetypes and qualifiers, and no tier
+rule reads `persistent` (ADR-0016 amendment of 2026-12-14, rule file 0.3).

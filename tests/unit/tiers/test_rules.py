@@ -698,7 +698,10 @@ def test_old_entry_of_a_known_archetype_in_an_event_composition_is_tier_0_past(
     rules: RuleSet, archetype: str
 ) -> None:
     result = _assign(rules, archetype=archetype, age_days=400)
-    assert result.tiers == frozenset({0})
+    # Issue 111: the adverse reaction risk and the medication summary are
+    # Tier 1 by their archetype as well.
+    expected = {0, 1} if archetype in (ADVERSE_REACTION, MEDICATION_SUMMARY) else {0}
+    assert result.tiers == frozenset(expected)
     assert result.band == "past"
     assert "T0-PAST-EVENT" in result.rules_fired
 

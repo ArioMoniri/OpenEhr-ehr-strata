@@ -1,4 +1,4 @@
-# ehr-strata tier rules, version 0.2 (SPEC section 6, ADR-0013, ADR-0016).
+# ehr-strata tier rules, version 0.3 (SPEC section 6, ADR-0013, ADR-0016).
 #
 # This file is data: changing a rule needs no code change. Its vocabulary is
 # fixed by rules/tier_model.schema.json (ADR-0015); what each predicate means
@@ -36,13 +36,22 @@
 #   course label   at0077: Acute at0081, Acute-on-chronic at0094, Chronic at0079
 #   active         at0003: Active at0026, Inactive at0027
 #   episodicity    at0001: New at0034, Ongoing at0035
+# and of CLUSTER.therapeutic_direction.v1 (revision 1.4.2), issue 111:
+#   direction_duration at0066: Indefinite at0067,
+#                      Indefinite - not to be discontinued at0068
+#
+# Version 0.3 (issue 111, ADR-0016 amendment of 2026-12-14): no Tier 1 rule
+# reads the composition category. The CKM composition archetypes the project
+# uses fix it to event (ADR-0005), so Tier 1 comes from the entry archetype
+# and its qualifiers alone.
 #
 # For clinical review (the values are proposals, not findings): the two
 # windows under "settings"; that an active or acute-on-chronic problem stays
 # "current" however long ago it was recorded, until it has a date of
-# resolution or is Inactive; and that hereditary entries are in Tier 2 only.
+# resolution or is Inactive; that every adverse reaction risk and medication
+# summary is Tier 1 whatever its status; and that hereditary entries are in Tier 2 only.
 
-version: "0.2"
+version: "0.3"
 
 settings:
   # Days back from as_of that still count as recent.
@@ -116,7 +125,9 @@ rules:
   - id: T0-ACTIVE-PROBLEM
     description: >-
       Problem/diagnosis that is Active (at0026), has no date of resolution,
-      and is not on the persistent problem list. It is current whatever its age.
+      and is not marked Chronic (at0079) or Ongoing (at0035), which make it
+      Tier 1 (T1-CHRONIC-OR-ONGOING-PROBLEM). It is current whatever its age.
+      Version 0.2 excluded problems in a persistent composition instead.
     assign: [0]
     band: current
     when:
@@ -124,7 +135,10 @@ rules:
         - archetype: openEHR-EHR-EVALUATION.problem_diagnosis.v1
         - qualifier: {name: active, in: [at0026]}
         - *not_resolved
-        - not: {composition_category: persistent}
+        - not:
+            any:
+              - qualifier: {name: course_label, in: [at0079]}
+              - qualifier: {name: episodicity, in: [at0035]}
         - *not_hereditary
 
   - id: T0-RECENT-OBSERVATION-OR-INSTRUCTION
@@ -173,16 +187,19 @@ rules:
         - *not_hereditary
 
   # --- Tier 1: chronic and persistent --------------------------------------
+  # No rule here reads the composition category (issue 111).
 
-  - id: T1-PERSISTENT
+  - id: T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY
     description: >-
-      Entry of a known archetype in a persistent composition (problem list,
-      medication list, adverse reaction risk, care plan).
+      Adverse reaction risk or medication summary entry, in a composition of
+      any category. Both archetypes record a standing fact about the patient
+      rather than an episode. Replaces T1-PERSISTENT of version 0.2.
     assign: [1]
     when:
       all:
-        - composition_category: persistent
-        - *known_entry_archetype
+        - any:
+            - archetype: openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
+            - archetype: openEHR-EHR-EVALUATION.medication_summary.v1
         - *not_hereditary
 
   - id: T1-CHRONIC-OR-ONGOING-PROBLEM
@@ -201,15 +218,15 @@ rules:
 
   - id: T1-LONG-TERM-MEDICATION
     description: >-
-      Medication order in a persistent composition (the medication list).
-      INSTRUCTION.medication_order.v3 has no coded element that marks an order
-      as long-term, so the rule rests on the composition category and not on
-      a path inside the entry.
+      Medication order with a therapeutic direction whose Direction duration
+      (CLUSTER.therapeutic_direction.v1 at0066) is Indefinite (at0067) or
+      Indefinite - not to be discontinued (at0068), in a composition of any
+      category. A duration given as a period or as text is not long-term.
     assign: [1]
     when:
       all:
         - archetype: openEHR-EHR-INSTRUCTION.medication_order.v3
-        - composition_category: persistent
+        - qualifier: {name: direction_duration, in: [at0067, at0068]}
         - *not_hereditary
 
   # --- Tier 2: hereditary ---------------------------------------------------
@@ -243,10 +260,23 @@ rules:
   # A record these rules match and no other rule assigns a tier to is listed
   # in the unassigned report (invariant I5) with the rule that says why.
 
+  - id: PERSISTENT-COMPOSITION-NO-RULE
+    description: >-
+      Entry of a known archetype in a composition of category persistent.
+      From version 0.3 no tier rule reads that category; such an entry gets a
+      tier only from a rule that reads the entry itself.
+    assign: []
+    report: true
+    when:
+      all:
+        - composition_category: persistent
+        - *known_entry_archetype
+        - *not_hereditary
+
   - id: EPISODIC-COMPOSITION-NO-RULE
     description: >-
       Entry of a known archetype in a composition of category episodic.
-      Version 0.2 has no tier rule for that category; such an entry gets a
+      No version has a tier rule for that category; such an entry gets a
       tier only from a rule that reads the entry itself.
     assign: []
     report: true

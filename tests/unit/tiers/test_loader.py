@@ -51,7 +51,7 @@ def test_default_rule_file_is_the_packaged_one(
     monkeypatch.chdir(tmp_path)
     rules = load_rules()
     assert isinstance(rules, RuleSet)
-    assert rules.version == "0.2"
+    assert rules.version == "0.3"
     assert load_rules(None) == rules
 
 
@@ -78,7 +78,7 @@ def test_an_alternative_rule_file_changes_behaviour_without_a_code_change(
     after = assign(record, alternative, AS_OF)
 
     assert before.tiers == frozenset({0})
-    assert before.rules_version == "0.2"
+    assert before.rules_version == "0.3"
     assert after.tiers == frozenset({1})
     assert after.band is None
     assert after.rules_fired == ("ALT-EVERYTHING-PERSISTENT",)

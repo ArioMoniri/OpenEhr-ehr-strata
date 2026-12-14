@@ -128,15 +128,19 @@ Components and their package paths:
 
 ## 6. Tier model
 
-Version 0.2 of the rules is in `rules/tier_model.yaml` (issues T3 and #69).
+Version 0.3 of the rules is in `rules/tier_model.yaml` (issues T3, #69 and
+#111).
 Summary:
 
 - **Tier 0:** entries in `event` compositions inside the current episode
-  window; problem/diagnosis entries that are active and not on the persistent
-  problem list; observations and instructions from the last N days.
-- **Tier 1:** entries in `persistent` compositions (problem list, medication
-  list, adverse reaction risk, care plan); problem/diagnosis entries marked
-  chronic or ongoing; long-term medication orders.
+  window; problem/diagnosis entries that are active and not marked chronic or
+  ongoing; observations and instructions from the last N days.
+- **Tier 1:** decided by entry archetypes and qualifiers, never by the
+  composition category (the CKM problem list and medication list
+  compositions are `event`, ADR-0005; decision of 2026-12-14, #111):
+  problem/diagnosis entries marked chronic, acute-on-chronic or ongoing;
+  adverse reaction risk and medication summary entries; medication orders
+  whose therapeutic direction has an indefinite duration (long-term).
 - **Tier 2:** family history entries; entries that contain a genomic variant
   result; any entry whose subject is a relative (`PARTY_RELATED`). The
   archetype rules cover every version and every specialisation of the two
@@ -155,9 +159,9 @@ Summary:
 - Known archetypes are the entry archetypes listed under `known_archetypes`
   in the rule file, and no others. Unknown archetype: Tier 0 if recent,
   otherwise unassigned and reported.
-- Compositions of category `episodic` have no tier rule in v0.2: an entry
-  there gets a tier only from a rule that reads the entry itself, and is
-  otherwise unassigned and reported.
+- Compositions of category `episodic` or `persistent` have no tier rule in
+  v0.3: an entry there gets a tier only from a rule that reads the entry
+  itself, and is otherwise unassigned and reported.
 - The two windows live in the rule file's `settings` and nowhere else:
   `recent_days` is 30 and `episode_window_days` is 14 (accepted by the fellow
   on 2026-12-13, subject to clinical review with the supervisor).
@@ -172,6 +176,7 @@ CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
 | Active or inactive | `CLUSTER.problem_qualifier.v2` `at0003`: Active `at0026`, Inactive `at0027` |
 | Episodicity | `CLUSTER.problem_qualifier.v2` `at0001`: New `at0034`, Ongoing `at0035` |
 | Resolution | `EVALUATION.problem_diagnosis.v1` `at0030` Date/time of resolution |
+| Long-term medication | `CLUSTER.therapeutic_direction.v1` `at0066` Direction duration: Indefinite `at0067`, Indefinite - not to be discontinued `at0068` |
 | Entry subject | `ENTRY.subject` is `PARTY_RELATED` |
 | Archetype | e.g. `EVALUATION.family_history.v2` (the entry's, `provenance.archetype_node_id`) |
 | Contained archetype | e.g. `CLUSTER.genomic_variant_result.v1` in a slot of the entry (`contained_archetypes`) |
