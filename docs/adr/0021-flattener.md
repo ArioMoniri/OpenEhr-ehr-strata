@@ -507,7 +507,8 @@ entry of the same archetype sat beside it; the items were otherwise
 identical. The same holds for ordinals (an ordinal at all, or a gap in
 them). So the `entry_path` and `record_id` of a Tier 0 or Tier 1 record can
 tell a reader without the Tier 2 scope that the composition holds another
-entry of that archetype which they cannot see. They reveal no content.
+entry of that archetype which they cannot see, and an ordinal how many such
+hidden entries precede it. They reveal no content.
 
 ### Decision
 Decided by the project owner on 2026-12-14: accepted and documented as a

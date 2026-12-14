@@ -42,7 +42,9 @@ Checked on 2026-12-13 (issue #21).
   the difference between the two letters. Nothing has been indexed with the
   first form of the algorithm, so the id is still `v1`; any later change
   needs a new version in the model id.
-- **Library: not pinned yet, blocked by ADR-0010.** The extra would pin
+- **Library: not pinned yet.** (This paragraph describes the state until the
+  ADR-0010 amendment of 2026-12-14, which approved both points it names; see
+  Pending decision for what remains to be done.) The extra would pin
   `model2vec==0.13.0` (MIT, released 2026-12-12; 0.12.1 of 2026-12-05 is the
   fallback) and `huggingface-hub==2.7.0` (Apache-2.0, 2026-12-10), which
   fetches the files at the pinned commit because `StaticModel.from_pretrained`

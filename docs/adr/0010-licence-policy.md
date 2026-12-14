@@ -39,7 +39,10 @@ the two points ADR-0006 left pending:
    extra. `config/licence_allowlist.toml` lists it under
    `[[runtime_exception]]` with that licence and `extra = "model2vec"`, and
    `make licences` refuses it if it is reached from `project.dependencies` or
-   from any other extra, or if it declares another licence. This is the only
+   from any other extra, or if it declares another licence. An extra that
+   refers back to the project itself (for example
+   `all = ["ehr-strata[model2vec]"]`) counts as the content of the extra it
+   names, so it is not another route. This is the only
    runtime exception. It adds no dependency: the extra is declared by the
    issue that re-enables the backend (ADR-0006), which also records tqdm in
    `NOTICE`, as for any shipped third-party code.

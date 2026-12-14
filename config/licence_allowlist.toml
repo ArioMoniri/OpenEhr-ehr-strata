@@ -69,7 +69,9 @@ reason = "Pulled in by mypy, a development tool we invoke; never imported by the
 # Runtime exceptions. Each one is limited to one extra of the project: it
 # applies only to a distribution reached through that extra and through
 # nothing else (neither `project.dependencies` nor another extra), declaring
-# exactly the licence the exception was granted for. Each is recorded in
+# exactly the licence the exception was granted for. An extra that refers back
+# to the project itself (all = ["ehr-strata[model2vec]"]) counts as the content
+# of the extra it names, not as another route. Each is recorded in
 # ADR-0010.
 
 [[runtime_exception]]
