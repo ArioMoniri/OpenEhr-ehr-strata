@@ -6,6 +6,8 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- README: current status, verified results on `main`, measured search
+  performance, and the known limits and performance work still needed.
 - Rule file 0.3: Tier 1 by entry archetypes and qualifiers, not by the
   `persistent` composition category; long-term medication from
   `CLUSTER.therapeutic_direction.v1` at0066; `T1-PERSISTENT` replaced; the
