@@ -327,3 +327,269 @@ async def test_ehrbase_stores_an_empty_composition_that_names_the_section_root(
     ehr = await client.create_ehr()
     stored = await client.create_composition(ehr.ehr_id, shell)
     assert stored.uid.endswith("::1")
+
+
+# --- the 2020 IPS draft composition template: entries inside SECTIONs --------
+#
+# The owner chose the CKM IPS draft (1013.26.376) on 2026-12-14 (ADR-0024). It
+# is rooted in COMPOSITION.health_summary.v1 and puts every entry inside a
+# SECTION.adhoc.v1, so it is the repository's first template whose SECTIONs
+# accept content (#106). The composition below is the smallest one EHRbase
+# 2.40.0 accepts: the three SECTIONs the template makes mandatory, one entry
+# each. Every value is synthetic.
+
+IPS_FILE = "international_patient_summary.opt"
+IPS_ID = "International Patient Summary"
+IPS_ROOT = "openEHR-EHR-COMPOSITION.health_summary.v1"
+SECTION_ARCHETYPE = "openEHR-EHR-SECTION.adhoc.v1"
+# (section name, entry archetype, entry name, ELEMENT name, synthetic text), as
+# the template's web template names them.
+IPS_ENTRIES = (
+    (
+        "Medication Summary",
+        "openEHR-EHR-EVALUATION.absence.v2",
+        "Absence of information",
+        "Absence statement",
+        "SYNTHETIC absence statement",
+    ),
+    (
+        "Allergies & Intolerances",
+        "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1",
+        "Allergy Intolerance",
+        "Substance",
+        "SYNTHETIC substance",
+    ),
+    (
+        "Problem List",
+        "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
+        "Problem/Diagnosis",
+        "Problem/Diagnosis name",
+        "SYNTHETIC problem",
+    ),
+)
+# The paths of the ELEMENT values, as EHRbase's web template reports them
+# (``aqlPath``), checked 2026-12-14 against EHRbase 2.40.0.
+IPS_VALUE_PATHS = {
+    "Medication Summary": (
+        "/content[openEHR-EHR-SECTION.adhoc.v1 and name/value='Medication Summary']"
+        "/items[openEHR-EHR-EVALUATION.absence.v2]/data[at0001]/items[at0002]/value"
+    ),
+    "Allergies & Intolerances": (
+        "/content[openEHR-EHR-SECTION.adhoc.v1 and name/value='Allergies & Intolerances']"
+        "/items[openEHR-EHR-EVALUATION.adverse_reaction_risk.v1"
+        " and name/value='Allergy Intolerance']"
+        "/data[at0001]/items[at0002]/value"
+    ),
+    "Problem List": (
+        "/content[openEHR-EHR-SECTION.adhoc.v1 and name/value='Problem List']"
+        "/items[openEHR-EHR-EVALUATION.problem_diagnosis.v1]/data[at0001]/items[at0002]/value"
+    ),
+}
+
+
+def _code(terminology: str, code: str) -> dict[str, Any]:
+    return {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {"_type": "TERMINOLOGY_ID", "value": terminology},
+        "code_string": code,
+    }
+
+
+def _archetyped(archetype_id: str) -> dict[str, Any]:
+    return {
+        "_type": "ARCHETYPED",
+        "archetype_id": {"_type": "ARCHETYPE_ID", "value": archetype_id},
+        "rm_version": "1.0.4",
+    }
+
+
+def _evaluation(archetype_id: str, name: str, element: str, text: str) -> dict[str, Any]:
+    return {
+        "_type": "EVALUATION",
+        "name": {"_type": "DV_TEXT", "value": name},
+        "archetype_node_id": archetype_id,
+        "archetype_details": _archetyped(archetype_id),
+        "language": _code("ISO_639-1", "en"),
+        "encoding": _code("IANA_character-sets", "UTF-8"),
+        "subject": {"_type": "PARTY_SELF"},
+        "data": {
+            "_type": "ITEM_TREE",
+            "name": {"_type": "DV_TEXT", "value": "Tree"},
+            "archetype_node_id": "at0001",
+            "items": [
+                {
+                    "_type": "ELEMENT",
+                    "name": {"_type": "DV_TEXT", "value": element},
+                    "archetype_node_id": "at0002",
+                    "value": {"_type": "DV_TEXT", "value": text},
+                }
+            ],
+        },
+    }
+
+
+def _section(name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "_type": "SECTION",
+        "name": {"_type": "DV_TEXT", "value": name},
+        "archetype_node_id": SECTION_ARCHETYPE,
+        "archetype_details": _archetyped(SECTION_ARCHETYPE),
+        "items": items,
+    }
+
+
+def ips_composition(marker: str) -> dict[str, Any]:
+    """Return the smallest IPS composition EHRbase accepts, every text SYNTHETIC."""
+    details = _archetyped(IPS_ROOT)
+    details["template_id"] = {"_type": "TEMPLATE_ID", "value": IPS_ID}
+    return {
+        "_type": "COMPOSITION",
+        "name": {"_type": "DV_TEXT", "value": IPS_ID},
+        "archetype_node_id": IPS_ROOT,
+        "archetype_details": details,
+        "language": _code("ISO_639-1", "en"),
+        "territory": _code("ISO_3166-1", "GB"),
+        "category": {
+            "_type": "DV_CODED_TEXT",
+            "value": "event",
+            "defining_code": _code("openehr", "433"),
+        },
+        "composer": {"_type": "PARTY_IDENTIFIED", "name": "SYNTHETIC composer"},
+        "context": {
+            "_type": "EVENT_CONTEXT",
+            "start_time": {"_type": "DV_DATE_TIME", "value": "2026-01-01T09:00:00Z"},
+            "setting": {
+                "_type": "DV_CODED_TEXT",
+                "value": "other care",
+                "defining_code": _code("openehr", "238"),
+            },
+        },
+        "content": [
+            _section(section, [_evaluation(archetype, name, element, f"{text} {marker}")])
+            for section, archetype, name, element, text in IPS_ENTRIES
+        ],
+    }
+
+
+async def _ips_on_server(repo_root: Path, stack: Any) -> None:
+    run = strata(
+        "templates",
+        "upload",
+        "--directory",
+        str(repo_root / TEMPLATES),
+        ehrbase_url=stack.ehrbase_url,
+    )
+    assert run.returncode == 0, run.stderr
+    assert outcomes(run.stdout)[IPS_FILE] in {"uploaded", "already present"}
+
+
+def _web_template_nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
+    found = [node]
+    for child in node.get("children", []):
+        found.extend(_web_template_nodes(child))
+    return found
+
+
+async def test_ips_template_is_a_composition_whose_sections_hold_entries(
+    repo_root: Path, stack: Any, client: OpenEhrClient
+) -> None:
+    await _ips_on_server(repo_root, stack)
+    tree = (await client.get_web_template(IPS_ID))["tree"]
+    assert tree["rmType"] == "COMPOSITION"
+    assert tree["nodeId"] == IPS_ROOT
+    sections = {c["name"]: c for c in tree["children"] if c["rmType"] == "SECTION"}
+    assert len(sections) == 14
+    # The three sections IPS makes mandatory, and only those.
+    assert {name for name, s in sections.items() if s["min"] == 1} == {
+        section for section, *_ in IPS_ENTRIES
+    }
+    paths = {
+        node["aqlPath"]
+        for node in _web_template_nodes(tree)
+        if node.get("rmType") == "DV_TEXT" and node["aqlPath"].endswith("/value")
+    }
+    assert set(IPS_VALUE_PATHS.values()) <= paths
+
+
+async def test_an_ips_composition_with_entries_in_sections_commits_and_reads_back(
+    repo_root: Path, stack: Any, client: OpenEhrClient
+) -> None:
+    await _ips_on_server(repo_root, stack)
+    marker = uuid.uuid4().hex
+    ehr = await client.create_ehr()
+    stored = await client.create_composition(ehr.ehr_id, ips_composition(marker))
+    assert stored.uid.endswith("::1")
+
+    read = await client.get_composition(ehr.ehr_id, stored.uid)
+    assert read.body is not None
+    assert read.body["archetype_details"]["template_id"]["value"] == IPS_ID
+    held = [
+        (section["name"]["value"], item["archetype_node_id"])
+        for section in read.body["content"]
+        for item in section["items"]
+    ]
+    assert held == [(section, archetype) for section, archetype, *_ in IPS_ENTRIES]
+
+    # AQL finds each entry through its SECTION, with the archetype as a parameter.
+    result = await client.query(
+        "SELECT c/uid/value, s/name/value, en/data[at0001]/items[at0002]/value/value "
+        "FROM EHR e CONTAINS COMPOSITION c CONTAINS SECTION s[openEHR-EHR-SECTION.adhoc.v1] "
+        "CONTAINS ENTRY en WHERE e/ehr_id/value = $ehr_id AND en/archetype_node_id = $archetype",
+        {"ehr_id": str(ehr.ehr_id), "archetype": "openEHR-EHR-EVALUATION.problem_diagnosis.v1"},
+    )
+    assert result.rows == ((stored.uid, "Problem List", f"SYNTHETIC problem {marker}"),)
+
+    # Each web-template path, read from the composition root, gives its value.
+    for section, *_, text in IPS_ENTRIES:
+        path = IPS_VALUE_PATHS[section]
+        by_path = await client.query(
+            f"SELECT c{path}/value FROM EHR e CONTAINS COMPOSITION c "
+            "WHERE e/ehr_id/value = $ehr_id",
+            {"ehr_id": str(ehr.ehr_id)},
+        )
+        assert by_path.rows == ((f"{text} {marker}",),), section
+
+
+async def test_ehrbase_reports_section_paths_in_the_comma_short_form(
+    repo_root: Path, stack: Any, client: OpenEhrClient
+) -> None:
+    # A fact pinned for the flattener and the AQL code (#106): EHRbase 2.40.0
+    # echoes a column path written with ``and name/value='…'`` back in the
+    # short form ``[archetype, '…']``.
+    await _ips_on_server(repo_root, stack)
+    ehr = await client.create_ehr()
+    await client.create_composition(ehr.ehr_id, ips_composition(uuid.uuid4().hex))
+    path = IPS_VALUE_PATHS["Problem List"]
+    result = await client.query(
+        f"SELECT c{path}/value FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_id/value = $ehr_id",
+        {"ehr_id": str(ehr.ehr_id)},
+    )
+    assert result.columns[0].path == (
+        "c/content[openEHR-EHR-SECTION.adhoc.v1, 'Problem List']"
+        "/items[openEHR-EHR-EVALUATION.problem_diagnosis.v1]/data[at0001]/items[at0002]/value/value"
+    )
+
+
+async def test_ips_template_refuses_a_missing_mandatory_section_and_a_second_problem(
+    repo_root: Path, stack: Any, client: OpenEhrClient
+) -> None:
+    await _ips_on_server(repo_root, stack)
+    ehr = await client.create_ehr()
+
+    without = ips_composition("SYNTHETIC")
+    without["content"] = without["content"][1:]
+    with pytest.raises(ValidationError) as missing:
+        await client.create_composition(ehr.ehr_id, without)
+    assert missing.value.status == 422
+    assert "name/value='Medication Summary']: Attribute has 0 occurrences" in (
+        missing.value.server_message
+    )
+
+    # The draft allows at most one Problem/Diagnosis in its Problem List.
+    twice = ips_composition("SYNTHETIC")
+    problems = twice["content"][2]["items"]
+    problems.append(copy.deepcopy(problems[0]))
+    with pytest.raises(ValidationError) as repeated:
+        await client.create_composition(ehr.ehr_id, twice)
+    assert repeated.value.status == 422
+    assert "Attribute has 2 occurrences, but must be 0..1" in repeated.value.server_message

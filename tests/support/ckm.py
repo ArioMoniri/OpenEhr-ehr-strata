@@ -95,3 +95,51 @@ def load_attribution(repo_root: Path) -> dict[str, TemplateAttribution]:
                 entry.fields[first] = unquote(cells[1])
         result[name] = entry
     return result
+
+
+SUPERSEDED_HEADING = "Not in the mirror at `1801d13`"
+
+
+def _template_section(repo_root: Path, name: str) -> str:
+    text = (repo_root / "third_party" / "ckm" / "ATTRIBUTION.md").read_text(encoding="utf-8")
+    return sections(text, 3)[name]
+
+
+def superseded_rows(repo_root: Path, name: str) -> dict[str, dict[str, str]]:
+    """Return the archetypes ``ATTRIBUTION.md`` records as not in the pinned mirror.
+
+    Layout: below the template's ``### <file name>`` heading, a
+    ``#### Not in the mirror at `1801d13``` heading, then a table whose rows
+    start with a backticked archetype ID: archetype ID, revision, lifecycle
+    state, path, last mirror commit that held it, the commit that removed it
+    (with its date, or "never in the mirror"), its successor at the pinned
+    commit ("none" if there is none), copyright, licence stated, at-codes.
+    """
+    body = sections(_template_section(repo_root, name), 4).get(SUPERSEDED_HEADING, "")
+    result = {}
+    for cells in table_rows(body):
+        first = unquote(cells[0])
+        if ARCHETYPE_ID.fullmatch(first) and len(cells) >= 10:
+            result[first] = {
+                "revision": unquote(cells[1]),
+                "commit": unquote(cells[4]),
+                "removed_in": cells[5].strip(),
+                "successor": unquote(cells[6]),
+                "licence": cells[8].strip(),
+            }
+    return result
+
+
+def undefined_at_codes(repo_root: Path, name: str) -> dict[str, set[str]]:
+    """Return, per archetype row of a template, the at-codes of its last column.
+
+    Every archetype table of the template's section has, as its last column,
+    the at-codes the OPT uses that the archetype (at the commit of the row) does
+    not define, or ``none``.
+    """
+    result = {}
+    for cells in table_rows(_template_section(repo_root, name)):
+        first = unquote(cells[0])
+        if ARCHETYPE_ID.fullmatch(first) and len(cells) >= 9:
+            result[first] = set(AT_CODE.findall(cells[-1]))
+    return result
