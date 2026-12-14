@@ -14,7 +14,6 @@ so that is the one committed here; the two SECTION templates are refused by
 
 from __future__ import annotations
 
-import re
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -79,20 +78,30 @@ def _summary(template: WebTemplate, **overrides: Any) -> dict[str, Any]:
     return build_international_patient_summary(template, **arguments)
 
 
-def _nodes(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
-    if isinstance(node, dict):
-        for key, value in node.items():
-            for child in value if isinstance(value, list) else [value]:
-                if isinstance(child, dict) and "archetype_node_id" in child:
-                    child_path = f"{path}/{key}[{child['archetype_node_id']}]"
-                    yield child_path, child
-                    yield from _nodes(child, child_path)
-                elif isinstance(child, dict):
-                    yield from _nodes(child, f"{path}/{key}")
+def _written_paths(node: Any, known: frozenset[str], path: str = "") -> Iterator[str]:
+    """The path of every LOCATABLE in ``node``, as the web template writes it.
 
-
-def _strip_names(aql_path: str) -> str:
-    return re.sub(r" and name/value='[^']*'", "", aql_path)
+    A step carries the node's name where the web template's path does
+    (siblings of one archetype, such as the IPS sections), else the node id
+    alone. A step that matches neither is written with its name, which then
+    is in no web template path.
+    """
+    if not isinstance(node, dict):
+        return
+    for key, value in node.items():
+        for child in value if isinstance(value, list) else [value]:
+            if not isinstance(child, dict):
+                continue
+            if "archetype_node_id" not in child:
+                yield from _written_paths(child, known, f"{path}/{key}")
+                continue
+            node_id = child["archetype_node_id"]
+            name = child["name"]["value"].replace("'", "\\'")
+            named = f"{path}/{key}[{node_id} and name/value='{name}']"
+            plain = f"{path}/{key}[{node_id}]"
+            child_path = named if named in known or plain not in known else plain
+            yield child_path
+            yield from _written_paths(child, known, child_path)
 
 
 async def test_ehrbase_accepts_the_ips_builder_output(
@@ -102,7 +111,7 @@ async def test_ehrbase_accepts_the_ips_builder_output(
 
     created = await client.create_composition(ehr.ehr_id, composition)
 
-    stored = (await client.get_composition(ehr.ehr_id, created.uid)).data
+    stored = (await client.get_composition(ehr.ehr_id, created.uid)).body
     assert stored is not None
     assert stored["category"]["defining_code"]["code_string"] == "433"
     assert stored["context"]["start_time"]["value"].startswith(
@@ -156,15 +165,24 @@ async def test_every_archetype_path_written_is_from_the_web_template(
     template: WebTemplate,
 ) -> None:
     composition = _summary(template)
-    known = {_strip_names(path) for path in template.locatable_paths()}
-    names = template.locatable_names()
+    known = template.locatable_paths()
 
-    written = list(_nodes(composition))
+    written = list(_written_paths(composition, known))
     assert len(written) > 10
-    for path, node in written:
+    for path in written:
         assert path in known, path
-        if path in names:
-            assert node["name"]["value"] == names[path], path
+    # The sections are told apart by name, and each name is the web template's.
+    sections = {path for path in written if "]/" not in path}
+    assert sections == {
+        template.node(section).aql_path
+        for section in (
+            "medication_summary",
+            "allergies_intolerances",
+            "problem_list",
+            "past_history_of_illnesses",
+            "vital_signs",
+        )
+    }
 
 
 async def test_the_committed_entries_reach_tier_0_and_tier_2(
@@ -192,7 +210,7 @@ async def test_the_committed_entries_reach_tier_0_and_tier_2(
 
 async def test_wrong_units_raise_before_anything_is_sent(template: WebTemplate) -> None:
     with pytest.raises(TemplateViolation, match="unit"):
-        _summary(template, body_weight=BodyWeight(72.5, "g", NOW))
+        _summary(template, body_weight=BodyWeight(72.5, "cm", NOW))
 
 
 async def test_a_missing_mandatory_section_raises_before_anything_is_sent(

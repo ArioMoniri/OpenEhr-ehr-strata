@@ -22,8 +22,8 @@ import pytest
 
 from ehr_strata.data.builders import (
     BUILDERS,
-    CompositionDraft,
     Coded,
+    CompositionDraft,
     DateTime,
     NotCommittableTemplateError,
     NotSyntheticError,
@@ -264,8 +264,9 @@ def test_every_archetype_path_written_is_one_the_web_template_gives() -> None:
 
 def test_the_builder_sources_type_no_archetype_id_or_at_code() -> None:
     """Paths, archetype IDs and at-codes come from the web template, never from the code."""
-    import ehr_strata.data.builders as package
     from importlib import resources
+
+    import ehr_strata.data.builders as package
 
     sources = [
         entry.read_text(encoding="utf-8")
