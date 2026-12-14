@@ -424,3 +424,81 @@ def test_every_project_template_has_a_builder_entry() -> None:
 def test_the_section_templates_are_refused_with_the_reason(template_id: str) -> None:
     with pytest.raises(NotCommittableTemplateError, match="SECTION"):
         builder_for(template_id)
+
+
+# --- review of PR 119: guards that had no test --------------------------------
+
+
+def test_a_composer_not_marked_synthetic_is_refused() -> None:
+    with pytest.raises(NotSyntheticError, match="composer"):
+        CompositionDraft(
+            WebTemplate.from_json(MINIMAL_WEB_TEMPLATE),
+            start_time=START,
+            setting="other care",
+            composer="Dr Jane Doe",
+            territory="GB",
+        )
+
+
+def test_a_relative_name_not_marked_synthetic_is_refused() -> None:
+    with pytest.raises(NotSyntheticError, match="relative"):
+        Relative("mother", name="Jane")
+
+
+def _with_closed_text() -> dict[str, Any]:
+    document = copy.deepcopy(MINIMAL_WEB_TEMPLATE)
+    element = document["tree"]["children"][1]["children"][0]
+    element["inputs"] = [
+        {"type": "TEXT", "list": [{"value": "Fixed", "label": "Fixed"}], "listOpen": False}
+    ]
+    return document
+
+
+def test_a_text_outside_a_closed_list_is_refused() -> None:
+    draft = _draft(_with_closed_text())
+    with pytest.raises(TemplateViolation, match="not one of the texts"):
+        draft.set(TEXT, Text("SYNTHETIC other"))
+    # The fixed text itself needs no synthetic marker.
+    draft.set(TEXT, Text("Fixed"))
+
+
+@pytest.mark.parametrize("magnitude", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_magnitude_is_refused(magnitude: float) -> None:
+    draft = _draft(_with_quantity())
+    with pytest.raises(TemplateViolation, match="finite"):
+        draft.set(TEXT, Quantity(magnitude, "kg"))
+
+
+def test_an_exclusive_minimum_refuses_the_boundary_and_accepts_above_it() -> None:
+    document = _with_quantity()
+    unit = document["tree"]["children"][1]["children"][0]["inputs"][1]["list"][0]
+    unit["validation"]["range"]["minOp"] = ">"
+    with pytest.raises(TemplateViolation, match="range"):
+        _draft(document).set(TEXT, Quantity(0.0, "kg"))
+    _draft(document).set(TEXT, Quantity(0.1, "kg"))
+    # The inclusive minimum of the unchanged double accepts the boundary.
+    _draft(_with_quantity()).set(TEXT, Quantity(0.0, "kg"))
+
+
+@pytest.mark.parametrize("codes", [[], [{"value": "433", "label": "event"}] * 2])
+def test_a_category_not_fixed_to_exactly_one_code_is_refused(codes: list[Any]) -> None:
+    document = copy.deepcopy(MINIMAL_WEB_TEMPLATE)
+    document["tree"]["children"][0]["inputs"][0]["list"] = codes
+    draft = _draft(document)
+    draft.set(TEXT, Text("SYNTHETIC note"))
+    draft.set(TIME, DateTime(START))
+    with pytest.raises(TemplateViolation, match="category"):
+        draft.build()
+
+
+def test_the_ips_builder_refuses_another_template() -> None:
+    from ehr_strata.data.builders import build_international_patient_summary
+
+    with pytest.raises(TemplateViolation, match="International Patient Summary"):
+        build_international_patient_summary(
+            WebTemplate.from_json(MINIMAL_WEB_TEMPLATE),
+            start_time=START,
+            problems=[],
+            allergies=[],
+            territory="GB",
+        )

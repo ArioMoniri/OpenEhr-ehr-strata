@@ -202,9 +202,11 @@ async def test_the_committed_entries_reach_tier_0_and_tier_2(
             assert tiers == {2}
 
     assert {0, 2} <= set().union(*tiers_by_archetype.values())
-    # Tier 1 cannot be reached with this template: its allergy entry is
-    # adverse_reaction_risk.v1 and its problem qualifier problem_qualifier.v1,
-    # both superseded (ADR-0024), while tier model 0.3 reads the v2 archetypes.
+    # Tier 1 cannot be reached with this template. Its allergy entry is the
+    # superseded adverse_reaction_risk.v1 (ADR-0024), an unknown archetype to
+    # tier model 0.3, which lands in Tier 0 through UNKNOWN-ARCHETYPE-RECENT;
+    # the builder writes no course or episodicity qualifier, and the
+    # template's problem_qualifier.v1 is not read by extraction.yaml (v2 only).
     assert 1 not in set().union(*tiers_by_archetype.values())
 
 
@@ -226,3 +228,58 @@ async def test_two_problems_in_one_section_raise(template: WebTemplate) -> None:
             template,
             problems=[Problem("SYNTHETIC one"), Problem("SYNTHETIC two")],
         )
+
+
+async def test_the_ips_builder_refuses_an_absence_text_that_is_not_fixed(
+    client: OpenEhrClient, template: WebTemplate
+) -> None:
+    document = await client.get_web_template(template.template_id)
+    node = _child(document["tree"], "medication_summary", "absence_of_information")
+    statement = _child(node, "absence_statement")
+    statement["inputs"][0]["listOpen"] = True
+    with pytest.raises(TemplateViolation, match="absence statement"):
+        _summary(WebTemplate.from_json(document))
+
+
+async def test_onset_criticality_and_the_allergy_relative_are_stored(
+    client: OpenEhrClient, ehr: Ehr, template: WebTemplate
+) -> None:
+    onset = NOW - timedelta(days=3)
+    created = await client.create_composition(
+        ehr.ehr_id,
+        _summary(
+            template,
+            allergies=[
+                Allergy("SYNTHETIC penicillin", criticality="High", about=Relative("father"))
+            ],
+        ),
+    )
+    selects = {
+        "onset": template.node("problem_list", "problem_diagnosis", "date_time_of_onset"),
+        "criticality": template.node(
+            "allergies_intolerances", "allergy_intolerance", "criticality"
+        ),
+    }
+    entry = template.node("allergies_intolerances", "allergy_intolerance").aql_path
+    result = await client.query(
+        f"SELECT c{selects['onset'].aql_path}/value, "
+        f"c{selects['criticality'].aql_path}/value, "
+        f"c{selects['criticality'].aql_path}/defining_code/code_string, "
+        f"c{entry}/subject "
+        "FROM EHR e CONTAINS COMPOSITION c WHERE c/uid/value = $uid",
+        {"uid": created.uid},
+    )
+    ((onset_value, label, code, subject),) = result.rows
+    assert datetime.fromisoformat(onset_value) == onset
+    assert label == "High"
+    criticality_codes = selects["criticality"].inputs[0]["list"]
+    assert code == next(item["value"] for item in criticality_codes if item["label"] == "High")
+    assert subject["_type"] == "PARTY_RELATED"
+    assert subject["relationship"]["defining_code"]["code_string"] == "9"
+    assert subject["relationship"]["value"] == "father"
+
+
+def _child(node: dict[str, Any], *ids: str) -> dict[str, Any]:
+    for child_id in ids:
+        node = next(c for c in node["children"] if c["id"] == child_id)
+    return node
