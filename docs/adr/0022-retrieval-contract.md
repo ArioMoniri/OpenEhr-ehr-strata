@@ -817,3 +817,141 @@ What it settled:
   paging over an EHR that is being written to can skip or repeat a
   composition; repeats are read once, a skipped one is missing from that
   result.
+
+## Amendment (issue #37): the tiered mode
+
+`ehr_strata.retrieval.tiered.TieredRetriever` implements `tiered` and
+passes the whole conformance suite four times: over the in-memory reference
+store and over PostgreSQL with pgvector (read as `strata_reader` and
+`strata_reader_t2`), each with relative edges closed and open. Its settings
+are data, `TieredConfig` (defaults in brackets). What it settled:
+
+- **One store per role**, as in the flat vector mode: `reader` without the
+  Tier 2 scope searches Tier 0, expands into Tier 1 and looks records up;
+  `tier2_reader`, with it, does nothing but expand into Tier 2 for a caller
+  whose scope has Tier 2. A request that searches Tier 2 on a retriever
+  without one raises `TierAccessError` before anything is searched. A caller
+  without the scope causes no call on `tier2_reader` and no Tier 2 read on
+  `reader` (unit test over every scope without Tier 2), so no item, edge,
+  count, score or time of the result can depend on Tier 2.
+- **Entry: Tier 0, band `current`, two searches fused.** Only when Tier 0 is
+  searched. Tier 0 is searched for the requested EHR twice through
+  `filters.filtered_query`, by the question's vector and by its text, each
+  for `entry_depth` [100] records; the store's queries never see the past
+  band. The filters are hard conditions of both searches; they are the
+  structured signal, and numbers are compared by the store only (project
+  rule 5). The two lists are fused into a relevance by reciprocal rank
+  fusion, `sum w / (60 + rank)`, ties sharing a rank (`fusion`); `weighted`
+  fusion, `w_d * (1 - distance / 2) + w_l * rank / (1 + rank)`, is the
+  alternative behind `FusionConfig`. RRF is the default because it reads
+  ranks only and needs no calibration between a cosine distance and a
+  `ts_rank_cd`. Without Tier 0 in the scope (or below `max_tier`) there is
+  no entry and so no item at all: a caller scoped to Tier 1 alone gets an
+  empty, searched Tier 1. That is "enter at Tier 0" taken literally; the
+  evaluation should not give the tiered mode such a scope.
+- **The entry candidate set does not depend on `k_per_tier`**: its size is
+  `entry_depth`, fixed by configuration, at least `K_PER_TIER_MAX`. The time
+  weighting of Tier 0 is over that set, after the filters, before the cut.
+- **Expansion**, unless `no_links`: Tier 1, then Tier 2, each only if
+  searched, each through `IndexStore.neighbours`, **one batched call per
+  hop and tier** for every source at once. Sources are the items listed so
+  far (lower tiers), then the previous hop's candidates, for at most
+  `max_hops` [2] hops within the tier; per source record, edge type and hop
+  at most `fan_out` [20] edges, heaviest first, then by destination; at most
+  `max_expanded` [200] candidates per tier. An edge into a record already
+  listed, or from a record to itself, is not followed. Tier 1 is complete
+  before Tier 2 starts and never reads Tier 2, so Tier 1 is the same with
+  and without the Tier 2 scope and with and without `no_tier2`; a Tier 1
+  record that only a Tier 2 record links to is never reached (the suite's
+  trap, record 11). Tier 0 is not expanded into: a record that is only in
+  the past band of Tier 0 is never returned by this mode, although ADR-0013
+  calls the past band "reachable through edges"; a Tier 1 record that is
+  `past` in Tier 0 is reached through Tier 1 and shown with tiers {0, 1}
+  and band `past` (unit test), which answers the tiered half of #102.
+- **How an expanded item is scored, so that `ranked()` can merge the
+  lists.** Every score in a result is `relevance * time factor`, with the
+  relevance in the units of the fused entry relevance. An entry item's
+  relevance is its fused value. A candidate first reached at a hop has the
+  relevance `max over the edges of that hop that reach it of (source
+  relevance * w * link_decay)`, where `w` is the edge weight clipped to
+  `[0, 1]` (`Edge` refuses a non-finite weight) and `link_decay` [0.5] is in `(0, 1]`. The
+  source's relevance is its own before time weighting, so time is applied
+  once per item, never compounded along a path. Edges are combined by the
+  maximum: one relation between two records counts once however many edges
+  or sources carry it (ADR-0020, "Direction"), and a record linked to many
+  entries is not pushed above them by the number of links. Each expanded
+  tier is then time weighted within its own candidate set, like Tier 0. So
+  an item reached from an entry has at most half the entry's relevance and
+  ranks below it unless its own time factor is more than twice the entry's
+  (possible with primacy, or with an old entry and a recent linked item);
+  `ranked()` interleaves the lists on one scale. The item's own similarity
+  to the question is not used: reading it would need a vector search per
+  expanded tier, and would let an item rank by what it says rather than by
+  how it is linked to what was found, which is the point of the mode. The
+  decay, the clip and the maximum are choices for the evaluation to test
+  (#46), not clinical weights (project rule 4).
+- **The time weighting candidate set of an expanded tier** is that tier's
+  candidates as above, within the scope, before the tier's own `k_per_tier`
+  cut, never several tiers at once. It cannot be independent of `k` as the
+  "Time weighting" amendment asks: its sources are the items the lower
+  tiers listed, which `k_per_tier` cuts, and starting from uncut candidates
+  would reach items whose `reached_by` leads to no item of the result,
+  which the contract refuses. The amendment's rule holds for Tier 0 and is
+  read for Tiers 1 and 2 as "independent of the tier's own cut".
+- **Selection keeps every path.** A tier's candidates are taken in score
+  order, then record ID, up to `k_per_tier`, each only once an edge from an
+  item already listed reaches it; `reached_by` is every such edge, ordered
+  by source, type, source name and evidence. No edge in a result starts at
+  a later item, so the paths form no loop, and every reached item leads
+  back to an entry item.
+- **Other EHRs.** An edge whose destination belongs to an EHR other than the
+  requested one is dropped before fan-out, bound or score, so no budget or
+  score depends on it, with one exception: `patient_to_relative`. It is
+  **closed by default** (`follow_relative_edges` false: the edge type is not
+  even asked of the store); when opened, it is followed only into an EHR in
+  `scope.ehr_ids`, and nothing is followed from the relative's record. So
+  other cross-EHR edges, which the link builder refuses anyway (ADR-0020,
+  amendment for #31), are never followed even inside the scope.
+- **What a Tier 2 caller sees of a relative.** With the edge open and the
+  relative's EHR in the scope, the destination is the relative's own Tier 2
+  record (ADR-0012: in practice a variant result), shown like any item: its
+  text, codes and quantities, and its provenance, which names the
+  relative's EHR ID, composition UID and entry path, with the edge and its
+  evidence (relationship code, `relative_link` ID, disclosure flag) in
+  `reached_by`. Withholding the EHR ID is not possible: `Provenance` is
+  required and is the stored record's (invariant I2), and the suite checks
+  it. It is also not needed: the scope names that EHR, so the token has
+  been granted the relative's record explicitly, and the edge exists only
+  where the relative link allows disclosure (ADR-0012, closed by default
+  there too). A token for the proband alone never reaches the relative.
+- **Ablations, each a faithful arm.** `no_links` returns exactly the entry
+  items of the full run (Tiers 1 and 2 searched and empty). `no_time`
+  weights every set with both weights zero, so scores are relevances; the
+  result equals the request with `recency = primacy = 0` but for the echo
+  (unit test). `no_tier2` leaves Tier 2 not requested; Tiers 0 and 1 equal
+  the full run's and the Tier 2 store is not called (unit test).
+- **Tiers and band of an item.** A record listed under Tier 0 or 1 is looked
+  up in the other of the two with `get_record` on `reader` when both are in
+  the scope, concurrently, once per listed item (not per candidate), so the
+  look-ups move no score.
+- **Cost, measured on the local stack** (PostgreSQL 18 with pgvector, pool
+  of 4, 64-dimensional hashing embedder, relative edges open, scope of
+  every tier and EHR). Standard corpus, k 10 and 100: 7 items, 13 store
+  calls (meta 2, search 2, neighbours 4, get_record 5), 8.9 and 9.5 ms per
+  retrieval. A synthetic EHR of 960 records (600 in Tier 0, 300 in Tier 1,
+  60 in Tier 2) in groups of 12 linked by shared codes: k 10 gives 10/10/10
+  items with 28 calls (get_record 20), 35 ms; k 100 gives 100/100/52 items
+  with 208 calls (get_record 200), 148 ms. The `neighbours` calls are
+  bounded by `2 * max_hops` whatever `k`; the per-item `get_record` look-ups
+  dominate, and a batched `get_records` (#103) would make them one call.
+  The per-EHR vector search has the HNSW recall question of #103 too.
+- **The group bound of #31.** Groups over `max_group_size` give no
+  `shared_code`, `same_folder`, `same_composition` or `item_tag` edges, so
+  their members are reachable only through other edges (an RM LINK, a
+  hereditary edge or a smaller group): for a patient with a long record a
+  common code links nothing, and the mode's recall depends on
+  `max_group_size` (#86). The evaluation should report it with the value.
+- **Open matters this mode does not settle.** #102 (flat modes and the
+  past band) affects the fairness of the baseline comparison; #105 (entry
+  paths that reveal a same-archetype sibling) applies to the record IDs
+  this mode returns as to every mode; #108 concerns the AQL baseline only.

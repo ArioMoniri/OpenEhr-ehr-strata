@@ -387,3 +387,17 @@ Keep a Changelog; the project has not made a release yet.
   access (#105): ADR-0021 amended, stated in SPEC section 8 and required in
   the evaluation protocol's threat notes (#46).
 - Evaluation file formats in `ehr_strata.contracts.eval`: question sets with split, cohort and content hash (pilot runs on development questions only), hashed ground truth by generator ID resolved through the manifest, metric definitions, run files with provenance, protocol and a Tier 2 mark, ratings CSV with "not rated" as a status, `results.csv`, and pilot versus final reports. ADR-0023, `docs/eval/FORMATS.md` (#45).
+- Tiered mode, `ehr_strata.retrieval.tiered.TieredRetriever`: entry at Tier 0,
+  band `current` only, by a dense and a lexical search under the request's
+  filters fused by reciprocal rank fusion (`ehr_strata.retrieval.fusion`;
+  weighted fusion behind `FusionConfig`), then expansion along stored edges
+  into Tier 1 and Tier 2 with one batched `neighbours` call per hop, bounded
+  by hops, fan-out per source and edge type, and candidates per tier
+  (`TieredConfig`). An expanded item's relevance is its best source's
+  relevance times the edge weight times a decay; every tier is time weighted
+  within its own candidate set. Edges into other EHRs are not followed;
+  `patient_to_relative` edges are closed by default and, when opened, reach
+  only EHRs in the scope. `no_links`, `no_time` and `no_tier2` each switch off
+  exactly their part. Passes the conformance suite in memory and on
+  PostgreSQL, with relative edges closed and open; tested on edges built by
+  the link builder from compositions on EHRbase. ADR-0022 amended (#37).

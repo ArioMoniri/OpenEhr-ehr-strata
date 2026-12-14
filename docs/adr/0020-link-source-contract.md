@@ -461,7 +461,8 @@ tiers of its two records.
 three.
 
 **Evidence carries link IDs.** The evidence of a `patient_to_relative` edge
-holds the relative link's ID (`link_id`), stored in `tier2.edges`. Link IDs
+holds the relative link's ID under the key `relative_link` (the
+`RelativeLink.link_id`), stored in `tier2.edges`. Link IDs
 must therefore not encode an identity.
 
 **Checks.** Each proposed edge is checked before it is written. An edge that
