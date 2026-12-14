@@ -63,6 +63,15 @@ async def test_ci50_questions_resolve_to_generated_entries(
                 ref = EntryRef(versioned_object_id=uid.split("::", 1)[0], entry_path=path)
                 assert ref not in filler
 
+    # Every member of a family lands in one split.
+    split_of = {
+        q.patient_generator_id: files.questions.split
+        for files in (generated.development, generated.evaluation)
+        for q in files.questions.questions
+    }
+    for family in manifest.families:
+        assert len({split_of[m] for m in family.member_ids if m in split_of}) == 1, family.family_id
+
     counts = generated.counts()
     assert counts["evaluation"]["total"] >= 100
     assert len(counts["evaluation"]) - 2 >= 8

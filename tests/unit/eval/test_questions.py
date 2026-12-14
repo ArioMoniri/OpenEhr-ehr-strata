@@ -22,19 +22,25 @@ import ast
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
-from ehr_strata.contracts.eval import CohortRef, check_disjoint_splits
+import ehr_strata.eval.questions as questions_module
+from ehr_strata.contracts.eval import CohortRef, ManifestEntry, check_disjoint_splits
+from ehr_strata.contracts.links import EntryRef
+from ehr_strata.data.loader import CohortPlan, LoadManifest, PlannedComposition, PlannedPatient
 from ehr_strata.eval.questions import (
     DEFAULT_TEMPLATES,
     ROLES,
     Fact,
     PatientFacts,
     assign_splits,
+    check_no_filler,
+    facts_from_plan,
     generate,
     load_templates,
-    roles_of,
 )
 
 COHORT = CohortRef(recipe="unit", seed=47, size=60)
@@ -218,23 +224,64 @@ def test_every_judgement_is_a_generated_non_filler_entry_of_the_patient(generate
             assert matches[0].kind != "filler"
 
 
-def test_relevant_sets_follow_the_template_roles(generated) -> None:  # type: ignore[no-untyped-def]
-    templates = {t.id: t for t in load_templates().types}
-    facts = {p.patient_id: p for p in _cohort()}
-    for split in (generated.development, generated.evaluation):
-        for q in split.questions.questions:
-            roles = roles_of(facts[q.patient_generator_id], q)
-            expected = {
-                (f.composition_id, f.entry_path): r.grade
-                for r in templates[q.question_type].relevant
-                for f in roles.get(r.role, ())
-            }
-            got = {
-                (j.generator_id, j.entry_path): j.grade
-                for j in split.truth.judgements
-                if j.question_id == q.question_id
-            }
-            assert got == expected
+def _judged(files, question_id):  # type: ignore[no-untyped-def]
+    return {
+        (j.generator_id, j.entry_path): j.grade
+        for j in files.truth.judgements
+        if j.question_id == question_id
+    }
+
+
+PL = _path("Problem List", PROBLEM)
+PH = _path("Past History of Illnesses", PROBLEM)
+AL = _path("Allergies & Intolerances", ALLERGY)
+VS = _path("Vital Signs", WEIGHT)
+
+
+def _expected(pid: str) -> dict[str, dict[tuple[str, str], int]]:
+    """Written out by hand from the fixture, not computed by the generator."""
+    past, recent, fh = f"{pid}-past", f"{pid}-recent", f"{pid}-family-history-1"
+    return {
+        f"current_problems.{pid}": {(recent, PL): 3},
+        f"problem_list.{pid}": {(past, PL): 3},
+        f"past_history.{pid}": {(past, PH): 3},
+        f"allergies.{pid}": {(past, AL): 3},
+        f"latest_weight.{pid}": {(recent, VS): 3},
+        f"weight_history.{pid}": {(recent, VS): 3, (past, VS): 3},
+        f"weight_above.{pid}": {(past, VS): 3},
+        f"recent_summary.{pid}": {(recent, PL): 3, (recent, VS): 2},
+        f"family_history.{pid}": {(fh, PL): 3, (fh, PH): 3},
+        # Relationships sorted: brother (r1, Past History), mother (r2, Problem List).
+        f"relative_history.{pid}.r1": {(fh, PH): 3},
+        f"relative_history.{pid}.r2": {(fh, PL): 3},
+    }
+
+
+@pytest.mark.parametrize("pid", ["family-0-p0", "patient-0001"])
+def test_relevant_sets_are_the_hand_written_ones(pid: str) -> None:
+    patients = _cohort()
+    ids = {p.patient_id for p in patients}
+    assert pid in ids
+    # A large cap so that every candidate of the patient is drawn.
+    base = load_templates()
+    templates = base.model_copy(
+        update={
+            "selection": base.selection.model_copy(
+                update={"evaluation_per_type": 1000, "development_per_type": 1000}
+            )
+        }
+    )
+    generated = generate(COHORT, AS_OF, patients, templates)
+    expected = _expected(pid)
+    if pid.startswith("patient"):
+        expected = {k: v for k, v in expected.items() if "family_history" not in k}
+        expected = {k: v for k, v in expected.items() if "relative_history" not in k}
+    found = {}
+    for files in (generated.development, generated.evaluation):
+        for q in files.questions.questions:
+            if q.patient_generator_id == pid:
+                found[q.question_id] = _judged(files, q.question_id)
+    assert found == expected
 
 
 def test_template_roles_are_known_and_no_question_asks_for_a_judgement() -> None:
@@ -338,3 +385,114 @@ def test_templates_are_not_edited_after_the_first_evaluation_run() -> None:
     assert not edits, f"question templates edited after the first evaluation run: {edits}"
     # And they existed when that run was committed.
     _git("cat-file", "-e", f"{first_run}:{template_path}")
+
+
+# Seeds, filler and families --------------------------------------------------
+
+
+def test_the_cohort_seed_changes_the_split_and_the_draw() -> None:
+    units = sorted({p.unit for p in _cohort()})
+    other = CohortRef(recipe="unit", seed=48, size=60)
+    assert assign_splits(COHORT, units, 0.3) != assign_splits(other, units, 0.3)
+    a = generate(COHORT, AS_OF, _cohort(), load_templates())
+    b = generate(other, AS_OF, _cohort(), load_templates())
+    ids_a = {q.question_id for q in a.evaluation.questions.questions}
+    ids_b = {q.question_id for q in b.evaluation.questions.questions}
+    assert ids_a != ids_b
+
+
+def _record(uid: str, path: str, archetype: str, text: str, *, relative: bool = False):  # type: ignore[no-untyped-def]
+    return SimpleNamespace(
+        provenance=SimpleNamespace(
+            entry_path=path, archetype_node_id=archetype, composition_uid=uid
+        ),
+        text_items=(("Name", text),),
+        entry_time=AS_OF - timedelta(days=5),
+        composition_start=AS_OF - timedelta(days=5),
+        subject_is_relative=relative,
+        relationship=SimpleNamespace(display="mother") if relative else None,
+        quantities=(),
+    )
+
+
+def _plan_and_load(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    cohort = CohortRef(recipe="unit", seed=47, size=3)
+    patients, compositions, filler, records = [], {}, [], {}
+    members = ("family-9-mother", "family-9-child-1", "patient-0001")
+    for n, pid in enumerate(members):
+        ehr = UUID(int=n + 1)
+        gid = f"{pid}-past"
+        object_id = UUID(int=100 + n)
+        uid = f"{object_id}::unit::1"
+        compositions[gid] = ManifestEntry(ehr_id=ehr, composition_uid=uid)
+        body = {"marker": gid}
+        patients.append(
+            PlannedPatient(pid, (PlannedComposition(gid, body, "episode-1", frozenset({"NOPE"})),))
+        )
+        records[gid] = [
+            _record(uid, PL, PROBLEM, "SYNTHETIC asthma"),
+            # Filler by the manifest's list.
+            _record(uid, _path("Medication Summary", ABSENCE), ABSENCE, "No information"),
+            # Filler by its text.
+            _record(uid, AL, ALLERGY, "NOPE"),
+        ]
+        filler.append(
+            EntryRef(versioned_object_id=object_id, entry_path=_path("Medication Summary", ABSENCE))
+        )
+    plan = CohortPlan(cohort=cohort, patients=tuple(patients))
+    load = LoadManifest(
+        cohort=cohort,
+        patients={pid: UUID(int=n + 1) for n, pid in enumerate(members)},
+        compositions=compositions,
+        filler_entries=tuple(filler),
+    )
+
+    def fake_flatten(body, **_):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(records=records[body["marker"]])
+
+    monkeypatch.setattr(questions_module, "flatten", fake_flatten)
+    return plan, load
+
+
+def test_facts_from_plan_marks_filler_and_keeps_families_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, load = _plan_and_load(monkeypatch)
+    family = {"family-9-mother": "family-9", "family-9-child-1": "family-9"}
+    patients = facts_from_plan(plan, load, family, AS_OF)
+    by_id = {p.patient_id: p for p in patients}
+    assert by_id["family-9-mother"].unit == "family-9"
+    assert by_id["family-9-child-1"].unit == "family-9"
+    assert by_id["patient-0001"].unit == "patient-0001"
+    for p in patients:
+        kinds = {f.entry_path: f.kind for f in p.facts}
+        assert kinds == {
+            PL: "problem",
+            _path("Medication Summary", ABSENCE): "filler",
+            AL: "filler",
+        }
+    splits = assign_splits(load.cohort, [p.unit for p in patients], 0.5)
+    assert splits[by_id["family-9-mother"].unit] == splits[by_id["family-9-child-1"].unit]
+
+
+def test_the_filler_guard_refuses_a_judgement_on_a_filler_entry(generated) -> None:  # type: ignore[no-untyped-def]
+    files = generated.evaluation
+    j = files.truth.judgements[0]
+    object_id = UUID(int=7)
+    compositions = {
+        g.generator_id: ManifestEntry(ehr_id=UUID(int=1), composition_uid=f"{UUID(int=8)}::u::1")
+        for s in (generated.development, generated.evaluation)
+        for g in s.truth.judgements
+    }
+    compositions[j.generator_id] = ManifestEntry(
+        ehr_id=UUID(int=1), composition_uid=f"{object_id}::u::1"
+    )
+    clean = LoadManifest(cohort=COHORT, patients={}, compositions=compositions)
+    check_no_filler(generated, clean)
+    dirty = clean.model_copy(
+        update={
+            "filler_entries": (EntryRef(versioned_object_id=object_id, entry_path=j.entry_path),)
+        }
+    )
+    with pytest.raises(ValueError, match="filler"):
+        check_no_filler(generated, dirty)
