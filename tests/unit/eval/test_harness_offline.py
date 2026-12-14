@@ -36,6 +36,7 @@ from ehr_strata.contracts.eval import (
     QuestionSet,
     RunFile,
     read_results_csv,
+    report_kind,
 )
 from ehr_strata.contracts.links import EntryRef
 from ehr_strata.data.loader import LoadManifest
@@ -352,7 +353,7 @@ async def test_tier2_is_in_the_scope_only_with_the_tier2_scope(repo: Path, tmp_p
     calls: list[tuple[RetrievalRequest, Scope]] = []
     runs = await _run(repo, tmp_path / "with", calls, tier2_scope=True)
     assert {2 in s.tiers for _, s in calls} == {True}
-    assert {r.tier2_included for r in runs if r.ablation != "no_tier2"} == {True}
+    assert {r.tier2_included for r in runs} == {True}
     calls.clear()
     runs = await _run(repo, tmp_path / "without", calls, tier2_scope=False)
     assert {2 in s.tiers for _, s in calls} == {False}
@@ -592,3 +593,29 @@ async def test_only_a_40_hex_commit_is_accepted_before_any_retrieval(
             out_dir=tmp_path / "out",
         )
     assert calls == []
+
+
+async def test_the_six_rows_make_one_pilot_report(repo: Path, tmp_path: Path) -> None:
+    runs = await _run(repo, tmp_path / "out", [])
+    load = _load()
+    questions = _questions()
+    rows = await harness.score_runs(
+        runs, questions, _truth(questions, load), load, tier_source=Tier2Records()
+    )
+    assert len(rows) == 6
+    assert report_kind(rows, claim="pilot", question_sets=[questions]) == "pilot"
+
+
+async def test_no_tier2_is_scored_on_the_full_relevant_set(repo: Path, tmp_path: Path) -> None:
+    runs = await _run(repo, tmp_path / "out", [])
+    load = _load()
+    questions = _questions()
+    rows = await harness.score_runs(
+        runs, questions, _truth(questions, load), load, tier_source=Tier2Records()
+    )
+    row = next(r for r in rows if r.ablation == "no_tier2")
+    run = next(r for r in runs if r.ablation == "no_tier2")
+    assert row.tier2_included is True
+    assert not any(i.tier2 for q in run.questions for i in q.items)
+    # q1: record 1 (grade 3) is returned, record 7 (Tier 2, grade 2) is a miss.
+    assert row.recall_at_k == pytest.approx((1 / 2 + 1) / 2)
