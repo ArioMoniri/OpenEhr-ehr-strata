@@ -503,7 +503,8 @@ def primitive_node(raw: str, owner: str, attribute: str, reader: _Cadl) -> Node:
         return Node("primitive", "DURATION", item=("C_DURATION", (pattern, span)))
     if text.startswith("|"):
         span = parse_interval(text, reader)
-        real = owner in _REAL_OWNERS or "." in text
+        bounds = (span.lower or "", span.upper or "")
+        real = owner in _REAL_OWNERS or any(re.search(r"[0-9]\.[0-9]", b) for b in bounds)
         kind = ("REAL", "C_REAL") if real else ("INTEGER", "C_INTEGER")
         return Node("primitive", kind[0], item=(kind[1], ("range", span)))
     raise reader.fail(f"primitive constraint {raw!r} of {owner}.{attribute} is not supported")

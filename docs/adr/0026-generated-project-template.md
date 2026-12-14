@@ -116,6 +116,7 @@ the RM `narrative` (`"SYNTHETIC <name>"`); an ACTIVITY gets
 - RM attribute existences not stated in the ADL come from a fixed table of
   the attributes these archetypes constrain (the values the Ocean generator
   writes in the CKM IPS template); an attribute outside it stops the build.
+- A multiple attribute without a stated cardinality gets `0..*` unordered.
 - Only English term definitions; no term bindings, annotations or other
   languages. Slots that are not filled stay as `ARCHETYPE_SLOT`.
 - A use_node copy keeps the slots of the node it copies unfilled.
