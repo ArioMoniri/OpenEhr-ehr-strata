@@ -46,7 +46,8 @@ layout of each file is in `docs/eval/FORMATS.md`.
 - **Arms**: `tiered`, `flat_vector`, `flat_aql`, `flat_aql_order`
   (`ARM_MODE` maps the last to the `flat_aql` retrieval mode). Ablations are
   one per run: `none`, `no_links`, `no_time` (tiered arm only, as in
-  ADR-0022) and `no_tier2` (every arm; then `tier2_included` is false).
+  ADR-0022) and `no_tier2` (every arm; a `no_tier2` run holds no Tier 2 item;
+  `tier2_included` records the scope, see the amendment for issue #49).
 - **Pilot versus final**: a pilot is on the development split and a final
   run on the evaluation split, in run files and results rows alike.
   Preliminary results are seen before the protocol is signed off, so they
@@ -97,3 +98,32 @@ otherwise, seeded, two-sided 95 %.
 - The manifest's own format is #13's; only `ManifestEntry` (EHR ID,
   composition UID) is fixed here.
 - Format changes bump `format_version` and need an ADR.
+
+## Amendment (issue #49, 2026-12-14): `no_tier2` is scored like the full system
+
+**Problem.** Under the decision above, a `no_tier2` run had
+`tier2_included` false. Its row could not be reported with the other rows of
+the same run, because `report_kind` refuses rows that differ in Tier 2
+inclusion. It was also scored with the Tier 2 entries removed from the
+relevant set. So the ablation was measured on a smaller set than the full
+system and was not comparable with it: missing Tier 2 made it look better,
+not worse.
+
+**Decision (orchestrator, approving this §7 change).**
+- `tier2_included` records the caller's scope only: whether the run was
+  made with the Tier 2 scope. The ablation does not change it. Every
+  combination of one run shares it, and the ablation is in the `ablation`
+  column.
+- A `no_tier2` run is scored on the same relevant set as the full system.
+  A relevant Tier 2 entry it does not return counts as a miss.
+- `RunFile` refuses a `no_tier2` run that holds a Tier 2 item. It no
+  longer refuses `tier2_included` true under `no_tier2`, and neither does
+  `ResultRow`.
+- `tier2_included` false still means the run was made, or viewed through
+  `without_tier2`, for a reader without the Tier 2 scope. Such a run is
+  scored with Tier 2 entries removed from the relevant set and the ideal
+  ranking, as before.
+
+The contract test that `ResultRow(ablation="no_tier2", tier2_included=True)`
+is refused is replaced by its opposite. This is a deliberate change of the
+specification, recorded here; it does not weaken the test.

@@ -382,6 +382,20 @@ def test_no_tier2_run_holds_no_tier2_item() -> None:
         _run(ablation="no_tier2")
 
 
+def test_no_tier2_run_records_the_scope_not_the_ablation() -> None:
+    # ADR-0023, amendment for #49.
+    run = _run(ablation="no_tier2", questions=(), tier2_included=True)
+    assert run.tier2_included is True
+
+
+def test_no_tier2_run_with_a_tier2_item_is_refused_whatever_the_scope() -> None:
+    question = ev.QuestionRun.from_context("q-001", _context(), k=10, latency_ms=1.0)
+    question = question.model_copy(update={"ablations": ("no_tier2",)})
+    assert any(i.tier2 for i in question.items)
+    with pytest.raises(ValidationError, match="Tier 2"):
+        _run(ablation="no_tier2", questions=(question,), tier2_included=True)
+
+
 def test_without_tier2_drops_and_closes_up_ranks() -> None:
     run = _run(ctx=_context(tier2_score=0.95)).without_tier2()
     items = run.questions[0].items
@@ -617,8 +631,8 @@ def test_result_row_refusals() -> None:
         _result(recall_at_k_ci_low=0.7)
     with pytest.raises(ValidationError):
         _result(cohort_kind="real")
-    with pytest.raises(ValidationError, match="Tier 2"):
-        _result(ablation="no_tier2", tier2_included=True)
+    # ADR-0023, amendment for #49: tier2_included records the scope, not the ablation.
+    assert _result(ablation="no_tier2", tier2_included=True).tier2_included is True
     with pytest.raises(ValidationError):
         _result(k=301)
     assert _result(k=300).k == 300
