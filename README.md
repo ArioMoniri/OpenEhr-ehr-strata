@@ -8,8 +8,9 @@ International.
 
 **Status: in development (December 2026).** Ingestion, the tier model, the
 per-tier index, cross-tier links and all three retrieval modes are built and
-tested against a real EHRbase. The synthetic cohort and the evaluation have not
-been run yet, so there are **no evaluation results** so far. Nothing here is
+tested against a real EHRbase, with synthetic cohorts, a question generator,
+metrics and an evaluation harness. One **pilot** has been run on development
+questions (below); the evaluation itself has not been run. Nothing here is
 ready for clinical use.
 
 ## Results so far
@@ -64,6 +65,29 @@ Measured performance (local stack, tiered mode, all tiers in scope):
 Link building over 1,000 records: 2.4 s and 10 MB, down from 184 s and 3.4 GB
 before groups were bounded (#31).
 
+## Pilot result (preliminary, development questions only)
+
+One run under [`docs/eval/PILOT_PROTOCOL.md`](docs/eval/PILOT_PROTOCOL.md)
+(pilot-2), on the 50-patient synthetic cohort `ci50` and its 50 development
+questions, k = 30. This is a pilot, not the evaluation; nothing was tuned and
+the run was not repeated. Full detail and limitations:
+[`docs/eval/PILOT_RESULTS.md`](docs/eval/PILOT_RESULTS.md).
+
+| Arm | Ablation | Recall@30 | nDCG@30 | MRR | p50 ms |
+|---|---|---|---|---|---|
+| tiered | none | 0.420 | 0.360 | 0.373 | 8.1 |
+| tiered | no_links | 0.420 | 0.360 | 0.373 | 6.9 |
+| tiered | no_time | 0.420 | 0.382 | 0.403 | 8.4 |
+| tiered | no_tier2 | 0.420 | 0.360 | 0.373 | 7.2 |
+| flat_vector | none | 0.500 | 0.437 | 0.450 | 9.8 |
+| flat_aql | none | 0.520 | 0.396 | 0.355 | 15.7 |
+
+The tiered mode scores **below both baselines** in this pilot, and links and
+Tier 2 make no measurable difference. The likely reasons are the test bed, not
+yet the design: the embedder is a word-hashing stand-in rather than a semantic
+model, the only committable template (the 2020 IPS draft) puts only allergies
+in Tier 1 and 8 records in Tier 2, and it forces filler entries into records.
+
 ## Known limits and performance work needed
 
 | Item | Effect | Issue |
@@ -74,11 +98,13 @@ before groups were bounded (#31).
 | Link groups above `max_group_size` (64) get no group edges | Recall depends on a provisional bound | #86 |
 | No AQL-ordered baseline, no archetype fallback | One baseline arm missing from the comparison | #108 |
 | Entry paths can show that a hidden Tier 2 sibling exists | Accepted residual; listed in the protocol's threat notes | #105 |
+| Hashing embedder, not a semantic model | Vector results do not reflect semantic retrieval | ADR-0006 |
+| The IPS draft template carries no medications, chronic-problem qualifiers, family history or genomic variants | Tier 1 is allergies only, Tier 2 is thin; variants are not in the EHR | #125 |
 | IPS draft template states no licence; 11 of its archetypes are superseded in CKM | Licence to confirm with the openEHR Foundation | #5 |
 
-In progress: composition builders (#8) and metrics (#48). Next: the synthetic cohort (#8, #12, #13, #14), then a pilot on development
-questions with automatic metrics only (#47 to #50), committed protocol first.
-The full evaluation needs supervisor sign-off of the protocol (#46).
+Next: a project template on current CKM archetypes and a semantic embedder,
+then a new pilot protocol version committed before re-running. The full
+evaluation needs supervisor sign-off of the protocol (#46).
 
 ## Scope and non-goals
 
