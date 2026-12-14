@@ -6,7 +6,7 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
-- Cohort recipes on the project template (#125, #14, ADR-0012 amendment):
+- Cohort recipes on the project template (#125, towards #14, ADR-0012 amendment):
   `cohorts/ci50-v2.yaml` and `cohorts/eval500-v2.yaml` build every patient
   with real entries only (no filler); each carrier gets a variant result in
   their own EHR with the catalogue name at at0101, the proband

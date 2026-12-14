@@ -48,8 +48,9 @@ and no filler (the template makes no entry mandatory):
 
 - every patient: a chronic history (a Chronic, Ongoing problem, most often an
   allergy, a medication summary and a body weight; Tier 1 and Tier 0 past),
-  a past episode (a resolved problem and an indefinite medication order;
-  Tier 0 past and Tier 1) and a recent episode (an acute problem and a body
+  with an indefinite order of the same medication, dated with the history so
+  never before the problem's onset, and a past episode (a resolved problem;
+  Tier 0 past) and a recent episode (an acute problem and a body
   weight; Tier 0 current);
 - every member who carries the family's variant: a variant result in their
   own EHR with the catalogue name verbatim at at0101, and, when affected, a
@@ -135,6 +136,7 @@ from ehr_strata.tiers import RuleSet, assign
 
 __all__ = [
     "DEFAULT_OUTPUT_ROOT",
+    "MEDICATIONS",
     "CohortDesign",
     "CohortManifest",
     "ContentDriftError",
@@ -149,11 +151,13 @@ __all__ = [
     "design_cohort",
     "family_plan",
     "load_recipe",
+    "normal_text",
     "output_path",
     "patient_rng",
     "plan_cohort",
     "plan_project_cohort",
     "project_contents",
+    "project_family",
     "relative_links",
     "tier_counts",
     "write_cohort_manifest",
@@ -196,7 +200,7 @@ _ALLERGIES = (
 )
 # Project template (issue 125): the medication of each chronic problem, as a
 # summary and as an order; free texts, all marked synthetic, none coded.
-_MEDICATIONS = {
+MEDICATIONS: Mapping[str, str] = {
     "SYNTHETIC asthma": "SYNTHETIC salbutamol inhaler",
     "SYNTHETIC essential hypertension": "SYNTHETIC amlodipine",
     "SYNTHETIC type 2 diabetes mellitus": "SYNTHETIC metformin",
@@ -524,7 +528,7 @@ def _project_patient(recipe: Recipe, patient_id: str) -> list[ProjectComposition
     recent = ref - timedelta(days=rng.randint(1, 10), hours=rng.randint(0, 12))
     weight = round(rng.uniform(45.0, 110.0), 1)
     chronic = rng.choice(_CHRONIC)
-    medication = _MEDICATIONS[chronic]
+    medication = MEDICATIONS[chronic]
     history: dict[str, Any] = {
         "problem": QualifiedProblem(
             chronic,
@@ -534,6 +538,8 @@ def _project_patient(recipe: Recipe, patient_id: str) -> list[ProjectComposition
             episodicity="Ongoing",
         ),
         "medication_statement": MedicationStatement(medication),
+        # Dated with the chronic history, after the onset of what it treats.
+        "medication_order": MedicationOrder(medication, direction_duration="Indefinite"),
         "body_weight": BodyWeight(weight, "kg", chronic_at),
     }
     if rng.random() < _ALLERGY_RATE:
@@ -549,7 +555,6 @@ def _project_patient(recipe: Recipe, patient_id: str) -> list[ProjectComposition
             active="Inactive",
             course_label="Acute",
         ),
-        "medication_order": MedicationOrder(medication, direction_duration="Indefinite"),
     }
     current = {
         "problem": QualifiedProblem(
@@ -568,10 +573,15 @@ def _project_patient(recipe: Recipe, patient_id: str) -> list[ProjectComposition
     ]
 
 
-def _project_family(
+def project_family(
     recipe: Recipe, family: Family
 ) -> tuple[dict[str, list[ProjectComposition]], dict[str, tuple[str, ...]]]:
-    """The family's members' compositions, and the proband's history compositions."""
+    """The family's members' compositions, and the proband's history compositions.
+
+    The second value maps each family history composition's generator ID to
+    the one relative it is about. The proband's history compositions are
+    filed in the past episode, 60 days before the reference instant.
+    """
     ref = recipe.reference_instant
     contents: dict[str, list[ProjectComposition]] = {}
     for member in family.members:
@@ -616,7 +626,7 @@ def project_contents(design: CohortDesign) -> dict[str, tuple[ProjectComposition
     """
     contents: dict[str, tuple[ProjectComposition, ...]] = {}
     for family in design.families:
-        members, _ = _project_family(design.recipe, family)
+        members, _ = project_family(design.recipe, family)
         contents.update({pid: tuple(c) for pid, c in members.items()})
     for patient_id in design.patient_ids:
         if patient_id not in contents:
@@ -639,7 +649,7 @@ def plan_project_cohort(
     contents = project_contents(design)
     family_plans: dict[str, FamilyPlan] = {}
     for family in design.families:
-        _, history = _project_family(recipe, family)
+        _, history = project_family(recipe, family)
         family_plans[family.family_id] = FamilyPlan(
             patients=tuple(
                 PlannedPatient(
@@ -862,8 +872,8 @@ class ContentDriftError(Exception):
         self.generator_ids = tuple(generator_ids)
 
 
-def _normal_text(value: str) -> str:
-    """``value``, with a date-time written the one way (EHRbase writes UTC as ``Z``)."""
+def normal_text(value: str) -> str:
+    """Return ``value``, with a date-time written the one way (EHRbase writes UTC as ``Z``)."""
     if "T" not in value:
         return value
     try:
@@ -886,8 +896,8 @@ def _fingerprint(records: Sequence[CanonicalRecord]) -> list[tuple[Any, ...]]:
             repr(r.relationship),
             repr(r.codes),
             repr(r.quantities),
-            tuple((key, _normal_text(value)) for key, value in r.text_items),
-            tuple(sorted((key, _normal_text(value)) for key, value in r.qualifiers.items())),
+            tuple((key, normal_text(value)) for key, value in r.text_items),
+            tuple(sorted((key, normal_text(value)) for key, value in r.qualifiers.items())),
         )
         for r in records
     )

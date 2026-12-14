@@ -28,16 +28,16 @@ from ehr_strata.cli import build_parser
 from ehr_strata.data.builders import QualifiedProblem
 from ehr_strata.data.cohort import (
     DEFAULT_OUTPUT_ROOT,
+    MEDICATIONS,
     PAST_EPISODE,
     RECENT_EPISODE,
-    MEDICATIONS,
     CohortDesign,
     ProjectComposition,
     Recipe,
     design_cohort,
     load_recipe,
-    output_path,
     normal_text,
+    output_path,
     patient_rng,
     project_contents,
     project_family,

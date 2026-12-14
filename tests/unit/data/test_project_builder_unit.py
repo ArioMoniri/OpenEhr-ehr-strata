@@ -65,9 +65,7 @@ def _leaf(
     return node
 
 
-def _box(
-    node_id: str, rm_type: str, at: str, path: str, children: list[Any]
-) -> dict[str, Any]:
+def _box(node_id: str, rm_type: str, at: str, path: str, children: list[Any]) -> dict[str, Any]:
     return {
         "id": node_id,
         "name": node_id,
@@ -443,8 +441,9 @@ def test_a_family_history_about_a_relative_has_a_party_related_subject() -> None
     entry = _content(composition, _HISTORY)
     subject = entry["subject"]
     assert subject["_type"] == "PARTY_RELATED"
-    assert subject["relationship"]["defining_code"]["code_string"] == (
-        RELATIONSHIPS["biological mother"]
+    assert (
+        subject["relationship"]["defining_code"]["code_string"]
+        == (RELATIONSHIPS["biological mother"])
     )
     codes = [n for n in _walk(entry) if n.get("_type") == "DV_CODED_TEXT"]
     assert any(c["defining_code"]["code_string"] == "MONDO:0000001" for c in codes)
