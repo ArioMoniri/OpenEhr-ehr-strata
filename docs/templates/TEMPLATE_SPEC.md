@@ -18,12 +18,13 @@ table is a node path of its archetype; nothing here is invented. Template IDs
 
 ## Templates already in the repository
 
-`third_party/ckm/templates/` holds the two CKM IPS section templates (IPS
-Problem List, IPS Allergies and Intolerances; CC BY-SA 4.0, sources in
+`third_party/ckm/templates/` holds the 2020 CKM IPS draft composition template
+(`international_patient_summary.opt`, ADR-0024; CC BY-SA 4.0, sources in
 `third_party/ckm/ATTRIBUTION.md`). `strata templates upload` puts every OPT
-there on EHRbase, idempotently; its behaviour, and what EHRbase does with
-SECTION-rooted templates (they upload, but no composition with clinical
-content can be committed against them), are described in `templates/README.md`.
+there on EHRbase, idempotently; its behaviour is described in
+`templates/README.md`. The two SECTION-rooted CKM IPS templates (Problem List,
+Allergies and Intolerances) were dropped from the set on 2026-12-14 (#121,
+ADR-0024); they remain in CKM.
 
 ## How to read the tables
 
@@ -255,7 +256,7 @@ revision is pinned here and may change on CKM.
 | Template ID | `ehr_strata.problem_list.v0` |
 | Root | `openEHR-EHR-COMPOSITION.problem_list.v2`, category `event` (433) as fixed by the archetype (finding 1) |
 | Purpose | the persistent list of problems and diagnoses |
-| Reuses | the constraints of the CKM IPS Problem List template (`third_party/ckm/templates/ips_problem_list.opt`), with Course label and Episodicity added back (finding 3) |
+| Reuses | the constraints of the CKM IPS Problem List template (CKM `1013.26.1363`, `https://ckm.openehr.org/ckm/rest/v1/templates/1013.26.1363/opt`; no longer in the repository, #121), with Course label and Episodicity added back (finding 3) |
 
 | Archetype | Revision | Lifecycle | Placed at | Template occurrences |
 |---|---|---|---|---|
