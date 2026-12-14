@@ -1,0 +1,28 @@
+# Cohort recipe for CI on the project template: 50 synthetic patients
+# (issues 14 and 125).
+#
+# Build it with `strata cohort build cohorts/ci50-v2.yaml`. The manifest goes
+# to cohorts/out/ci50-v2/, which is not committed: only this recipe is.
+#
+# Every patient is synthetic and built on the project template
+# ehr_strata.project_summary.v0 (ADR-0026) with real entries only, no filler:
+# acute and chronic problems, allergies, medication and body weights for
+# everyone; for each family, family history entries in the proband's EHR and
+# a variant result, with the catalogue name at at0101, in the EHR of every
+# member who carries the variant (ADR-0012). cohorts/ci50.yaml is the earlier
+# recipe on the IPS draft template (ADR-0024) and is kept as it was. The
+# Synthea runner (issue 10) does not exist yet: no patient comes from Synthea.
+recipe: ci50-v2
+seed: 14050
+size: 50
+reference_instant: "2026-12-01T12:00:00+00:00"
+territory: GB
+generator: project-builder
+synthea_version: null
+synthea_patients: 0
+families:
+  count: 6
+  children_min: 1
+  children_max: 3
+  de_novo_rate: 0.05
+  disclosure_rate: 0.7

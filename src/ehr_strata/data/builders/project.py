@@ -20,6 +20,15 @@ writes each web template node once:
 Every node is named by its web template ``id``; the archetype IDs, at-codes,
 names and paths come from the web template the caller passes in. Coded values
 are given by their label in the template ("Chronic", "Indefinite").
+
+Issue 125 adds what the hereditary data needs: a problem or family history
+name may carry a code from an external terminology (a MONDO identifier of the
+variant catalogue), a family history entry may be about a relative
+(``PARTY_RELATED``), and a variant result writes the catalogue ``name``
+verbatim as the DV_PARSABLE value of the element "Variant" (web template id ``variant``) of
+``CLUSTER.genomic_variant_result.v1`` (ADR-0012). Its formalism is
+:data:`VARIANT_FORMALISM`, since the name is ClinVar's label for the allele
+and is not asserted to be strict HGVS (ADR-0012 amendment).
 """
 
 from __future__ import annotations
@@ -32,8 +41,10 @@ from ehr_strata.data.builders.draft import (
     Coded,
     CompositionDraft,
     DateTime,
+    Parsable,
     Quantity,
     Relative,
+    Term,
     Text,
 )
 from ehr_strata.data.builders.ips import BodyWeight
@@ -42,6 +53,10 @@ from ehr_strata.data.builders.web_template import TemplateViolation, WebTemplate
 PROJECT_TEMPLATE_ID = "ehr_strata.project_summary.v0"
 """Template ID of the generated project template."""
 
+VARIANT_FORMALISM = "text/plain"
+"""Formalism of the DV_PARSABLE "Variant": the catalogue name is plain text,
+ClinVar's label for the allele, not asserted to be strict HGVS (ADR-0012)."""
+
 
 @dataclass(frozen=True)
 class QualifiedProblem:
@@ -49,10 +64,13 @@ class QualifiedProblem:
 
     ``name`` is free text and must begin with ``SYNTHETIC``; ``active``,
     ``course_label`` and ``episodicity`` are labels of the template's lists
-    (for example "Active", "Chronic", "Ongoing").
+    (for example "Active", "Chronic", "Ongoing"). With ``code``, a
+    ``(terminology, code)`` pair from a primary source, the name is written
+    as a coded text with ``name`` as its display.
     """
 
     name: str
+    code: tuple[str, str] | None = None
     onset: datetime | None = None
     resolution: datetime | None = None
     active: str | None = None
@@ -86,24 +104,32 @@ class MedicationOrder:
 
 @dataclass(frozen=True)
 class FamilyHistory:
-    """A family history with one problem of the family."""
+    """A family history with one problem of the family.
+
+    ``code`` codes the problem's name as in :class:`QualifiedProblem`;
+    ``about`` makes the entry's subject the relative it is about.
+    """
 
     problem: str
+    code: tuple[str, str] | None = None
+    about: Relative | None = None
 
 
 @dataclass(frozen=True)
 class VariantResult:
     """A laboratory test result whose analyte holds one genomic variant result.
 
-    ``allelic_state`` is a label of the template's list ("Heterozygous"). No
-    variant string is written: HGVS expressions come only from the variant
-    catalogue (#125).
+    ``allelic_state`` is a label of the template's list ("Heterozygous").
+    ``variant`` is written as the element "Variant" as given: the caller passes the
+    ``name`` of a variant catalogue row, verbatim (#125); the builder never
+    makes one up.
     """
 
     test_name: str
     analyte_name: str
     allelic_state: str
     time: datetime
+    variant: str | None = None
 
 
 def build_project_summary(
@@ -157,18 +183,25 @@ def build_project_summary(
         draft.set((*event, "weight"), Quantity(body_weight.magnitude, body_weight.unit))
         draft.set((*event, "time"), DateTime(body_weight.time))
     if family_history is not None:
+        entry = ("family_history_summary",)
         draft.set(
-            ("family_history_summary", "per_problem", "problem_diagnosis_name"),
-            Text(family_history.problem),
+            (*entry, "per_problem", "problem_diagnosis_name"),
+            _name(family_history.problem, family_history.code),
         )
+        if family_history.about is not None:
+            draft.set_subject(entry, family_history.about)
     if variant_result is not None:
         _variant(draft, variant_result)
     return draft.build()
 
 
+def _name(text: str, code: tuple[str, str] | None) -> Text | Term:
+    return Text(text) if code is None else Term(text, *code)
+
+
 def _problem(draft: CompositionDraft, problem: QualifiedProblem) -> None:
     entry = ("problem_diagnosis",)
-    draft.set((*entry, "problem_diagnosis_name"), Text(problem.name))
+    draft.set((*entry, "problem_diagnosis_name"), _name(problem.name, problem.code))
     if problem.onset is not None:
         draft.set((*entry, "date_time_of_onset"), DateTime(problem.onset))
     if problem.resolution is not None:
@@ -191,4 +224,7 @@ def _variant(draft: CompositionDraft, result: VariantResult) -> None:
     draft.set((*event, "test_name"), Text(result.test_name))
     analyte = (*event, "laboratory_analyte_result")
     draft.set((*analyte, "analyte_name"), Text(result.analyte_name))
-    draft.set((*analyte, "genomic_variant_result", "allelic_state"), Coded(result.allelic_state))
+    cluster = (*analyte, "genomic_variant_result")
+    if result.variant is not None:
+        draft.set((*cluster, "variant"), Parsable(result.variant, VARIANT_FORMALISM))
+    draft.set((*cluster, "allelic_state"), Coded(result.allelic_state))

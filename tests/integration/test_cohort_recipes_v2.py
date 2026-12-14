@@ -45,6 +45,7 @@ from support.index_database import index_databases
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 CI50_V2 = Path("cohorts/ci50-v2.yaml")
+EVAL500_V2 = Path("cohorts/eval500-v2.yaml")
 TEMPLATES = Path("third_party/ckm/templates")
 FAMILY_HISTORY = "openEHR-EHR-EVALUATION.family_history.v2"
 
@@ -65,7 +66,7 @@ async def test_ci50_v2_loads_variants_family_history_and_every_tier(
     # 1. Fifty patients, no filler, the same manifest again.
     assert len(first.load.patients) == 50
     assert first.generator == "project-builder"
-    assert first.load.filler_entries == frozenset()
+    assert len(first.load.filler_entries) == 0
     assert second == first
 
     # 2. Each carrier's own EHR holds the catalogue variant at at0101.
@@ -111,6 +112,9 @@ async def test_ci50_v2_loads_variants_family_history_and_every_tier(
     assert counts.filler_skipped == 0
     assert all(counts.tiers[tier] > 0 for tier in (0, 1, 2)), counts
     assert all(counts.bands[band] > 0 for band in ("current", "past")), counts
+    # Exact at the reference instant: the recipe fixes every value.
+    assert counts.tiers == {0: 384, 1: 184, 2: 24}
+    assert counts.bands == {"current": 100, "past": 284}
 
     # 5. The link builder's hereditary edges on the loaded cohort.
     cohort_ehrs = set(first.load.patients.values())
@@ -139,6 +143,7 @@ async def test_ci50_v2_loads_variants_family_history_and_every_tier(
     print(f"ci50-v2 hereditary edges: {by_type}")
     assert by_type.get("condition_to_variant", 0) > 0
     assert by_type.get("patient_to_relative", 0) > 0
+    assert by_type == {"condition_to_variant": 36, "patient_to_relative": 5}
     for row in found_edges["patient_to_relative"]:
         assert row.src_tier == 2
         assert row.dst_tier == 2
@@ -161,3 +166,15 @@ async def test_a_changed_v2_recipe_under_the_same_ids_is_refused(
             client, Recipe.from_yaml(changed), template_directory=repo_root / TEMPLATES
         )
     assert caught.value.generator_ids
+
+
+async def test_eval500_v2_manifest_has_500_patients_and_50_family_variant_trio_probands(
+    client: OpenEhrClient, repo_root: Path
+) -> None:
+    recipe = load_recipe(repo_root / EVAL500_V2)
+    manifest = await build_cohort(client, recipe, template_directory=repo_root / TEMPLATES)
+    summary = manifest.summary()
+    print(f"eval500-v2: {summary}")
+    assert summary["patients"] == 500
+    assert summary["probands_with_family_variant_trio"] >= 50
+    assert summary["filler_entries"] == 0
