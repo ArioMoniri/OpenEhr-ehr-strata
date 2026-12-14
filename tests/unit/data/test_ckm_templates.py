@@ -48,7 +48,11 @@ DROPPED_TEMPLATES = {
 # on 2026-12-14 although it is built on superseded archetypes (ADR-0024).
 IPS_FILE = "international_patient_summary.opt"
 IPS_ID = "International Patient Summary"
-EXPECTED_TEMPLATE_IDS = {IPS_FILE: IPS_ID}
+# The project template generated from the mirror by
+# scripts/build_project_template.py (#134, ADR-0026).
+PROJECT_FILE = "ehr_strata_project_summary.opt"
+PROJECT_ID = "ehr_strata.project_summary.v0"
+EXPECTED_TEMPLATE_IDS = {IPS_FILE: IPS_ID, PROJECT_FILE: PROJECT_ID}
 # The archetypes of the IPS draft that are not in the mirror at the pinned
 # commit (ADR-0005 amendment of 2026-12-13, ADR-0024). Read from the OPT and
 # the mirror's history, not chosen.
@@ -95,7 +99,7 @@ def test_every_opt_and_only_those_are_attributed(repo_root: Path, opt_files: lis
     assert set(attribution) == {path.name for path in opt_files}
 
 
-def test_the_template_set_is_the_ips_draft_alone(
+def test_the_template_set_is_the_ips_draft_and_the_project_template(
     opt_files: list[Path],
 ) -> None:
     found = {path.name: parse_opt(path.read_bytes()).template_id for path in opt_files}
@@ -134,6 +138,38 @@ def test_ips_draft_attribution_records_source_and_the_missing_licence(repo_root:
     assert template.other_details["licence"] == ""
     assert entry.fields["Licence stated in the file"] == "none"
     assert entry.fields["Licence"] == "CC BY-SA 4.0"
+
+
+def test_project_template_attribution_records_the_generator_and_its_licence(
+    repo_root: Path,
+) -> None:
+    entry = load_attribution(repo_root)[PROJECT_FILE]
+    data = (repo_root / TEMPLATES / PROJECT_FILE).read_bytes()
+    template = parse_opt(data)
+    assert entry.fields["SHA-256"] == hashlib.sha256(data).hexdigest()
+    assert entry.fields["Template ID"] == template.template_id == PROJECT_ID
+    assert entry.fields["Template UID"] == template.uid
+    assert entry.fields["Root archetype"] == template.root_archetype_id
+    assert entry.fields["Generator"] == "scripts/build_project_template.py"
+    assert MIRROR_COMMIT in entry.fields["Source"]
+    assert template.other_details["licence"] == "CC BY-SA 4.0"
+    assert entry.fields["Licence"] == "CC BY-SA 4.0"
+    # Every archetype is in the mirror at the pinned commit, and every
+    # archetype states CC BY-SA 4.0.
+    assert superseded_rows(repo_root, PROJECT_FILE) == {}
+    assert all(row["commit"] == MIRROR_COMMIT[:7] for row in entry.archetypes.values())
+
+
+def test_project_template_uses_only_at_codes_the_archetypes_define(
+    repo_root: Path, manifest: dict[str, Any]
+) -> None:
+    template = parse_opt((repo_root / TEMPLATES / PROJECT_FILE).read_bytes())
+    recorded = undefined_at_codes(repo_root, PROJECT_FILE)
+    assert set(recorded) == set(template.archetypes)
+    for archetype_id, codes in template.archetypes.items():
+        defined = set(manifest["archetypes"][archetype_id]["term_codes"])
+        assert codes <= defined, archetype_id
+        assert recorded[archetype_id] == set(), archetype_id
 
 
 def test_ips_draft_superseded_archetypes_are_recorded_against_the_mirror_history(

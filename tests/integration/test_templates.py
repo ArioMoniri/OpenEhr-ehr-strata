@@ -8,7 +8,8 @@ Criterion 1: ``strata templates upload`` uploads every OPT in
 The command is run as the installed console script, against the EHRbase that
 ``make up`` started. EHRbase has no way to remove a template, so a test that
 needs a template the server has never seen uploads a copy under a new random
-ID. The template set is the 2020 CKM IPS draft composition template (ADR-0024);
+ID. The template set is the 2020 CKM IPS draft composition template (ADR-0024)
+and the project template generated from the CKM mirror (#134, ADR-0026);
 the two SECTION-rooted IPS templates were dropped on 2026-12-14 (#121), so
 the tests that pinned what EHRbase 2.40.0 did with them went with them.
 """
@@ -201,7 +202,8 @@ def test_the_upload_sends_no_section_template(repo_root: Path, stack: Any) -> No
         ehrbase_url=stack.ehrbase_url,
     )
     assert run.returncode == 0, run.stderr
-    assert set(outcomes(run.stdout)) == {UPLOAD_FILE}
+    # The set is the IPS draft and the generated project template (#134).
+    assert set(outcomes(run.stdout)) == {UPLOAD_FILE, "ehr_strata_project_summary.opt"}
     for template_id in DROPPED_IDS:
         assert template_id not in run.stdout
 
