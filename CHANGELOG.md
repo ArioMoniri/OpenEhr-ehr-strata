@@ -7,6 +7,14 @@ Keep a Changelog; the project has not made a release yet.
 
 ### Added
 - `docs/presentation/RESULTS.md`: slide-ready results for the fellowship presentation.
+- Project composition template `ehr_strata.project_summary.v0` (#134,
+  ADR-0026): generated reproducibly from twelve current archetypes of the CKM
+  mirror at `1801d13` by `scripts/build_project_template.py`, written to
+  `third_party/ckm/templates/` (CC BY-SA 4.0); EHRbase 2.40.0 accepts it; the
+  builder `build_project_summary` commits one entry of each type, and tier
+  model 0.4 puts each in Tier 0, 1 or 2 with no filler. `CompositionDraft`
+  writes elements with a choice of types, instruction narratives and
+  activity action patterns.
 - README: pilot result and its limitations.
 - Evaluation smoke run (#50): `make eval-smoke` and the workflow
   `.github/workflows/eval-smoke.yml` build ci50, run every arm and ablation of
