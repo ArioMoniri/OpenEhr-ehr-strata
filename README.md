@@ -15,14 +15,14 @@ ready for clinical use.
 ## Results so far
 
 These are engineering results: what is built and how it was verified, not
-evaluation findings. Measured on `main` at `1f21e6a` (2026-12-14).
+evaluation findings. Measured on `main` at `f7f212d` (2026-12-14).
 
 | Check | Result |
 |---|---|
 | Lint, format | clean |
 | Type check (`mypy --strict`) | no issues in 60 source files |
-| Unit, contract and property tests | 3,564 passed |
-| Integration tests against EHRbase 2.40.0 (no mocks) | 431 passed, none skipped |
+| Unit, contract and property tests | 3,587 passed |
+| Integration tests against EHRbase 2.40.0 (no mocks) | 432 passed, none skipped |
 | Licence check | 42 distributions pass, 2 by recorded exceptions (ADR-0010) |
 
 What works:
@@ -31,6 +31,10 @@ What works:
   AQL, assigns tiers from `rules/tier_model.yaml` and writes one index schema
   per tier. A failed or interrupted cycle withdraws records rather than show
   them in the wrong tier; the index can be dropped and rebuilt from EHRbase.
+- **Tier model 0.3.** Tier 1 is assigned from entries (adverse reaction risk,
+  medication summary, indefinite medication orders, problems qualified Chronic
+  or Ongoing), since CKM templates fix the composition category to `event`
+  (#111). Owner-approved; clinical review by the supervisor is open.
 - **Cross-tier links.** A link builder joins records across tiers by shared
   codes, folders, compositions and family relationships.
 - **Retrieval.** Three modes behind one contract: two flat baselines (vector
@@ -64,7 +68,6 @@ before groups were bounded (#31).
 
 | Item | Effect | Issue |
 |---|---|---|
-| Tier 1 rules require the composition category `persistent`, which CKM templates never set | Tier 1 is nearly empty until fixed; must be fixed before any evaluation | #111 |
 | One record look-up per returned item | Dominates search time (200 of 208 calls at 100 per tier); a batched look-up is needed | #103 |
 | Vector index (HNSW) recall not yet measured | Flat vector search may miss records at scale | #103 |
 | A record only in Tier 0's past band is never returned | Lower recall for older acute events | #102 |
@@ -73,7 +76,7 @@ before groups were bounded (#31).
 | Entry paths can show that a hidden Tier 2 sibling exists | Accepted residual; listed in the protocol's threat notes | #105 |
 | IPS draft template states no licence; 11 of its archetypes are superseded in CKM | Licence to confirm with the openEHR Foundation | #5 |
 
-Next: the synthetic cohort (#8, #12, #13, #14), then a pilot on development
+In progress: composition builders (#8) and metrics (#48). Next: the synthetic cohort (#8, #12, #13, #14), then a pilot on development
 questions with automatic metrics only (#47 to #50), committed protocol first.
 The full evaluation needs supervisor sign-off of the protocol (#46).
 
