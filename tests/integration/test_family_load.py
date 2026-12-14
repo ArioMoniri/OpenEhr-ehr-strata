@@ -76,6 +76,7 @@ async def test_a_family_loads_as_separate_ehrs_with_relative_entries(
     rules = load_rules()
     relative_records = {}
     filler_tiers: dict[EntryRef, set[int]] = {}
+    filler_archetypes: dict[str, set[int]] = {}
     for uid in loaded.proband_compositions:
         version = await client.get_version(proband_ehr, uid)
         assert version.data is not None
@@ -88,11 +89,16 @@ async def test_a_family_loads_as_separate_ehrs_with_relative_entries(
                 relative_records[ref] = record
             else:
                 filler_tiers[ref] = tiers
+                filler_archetypes[record.provenance.archetype_node_id] = tiers
     # Every other record is the template's mandatory filler, marked as such,
-    # and is in Tier 0 only (the proband's own, not hereditary).
+    # about the proband: the allergy reaches Tier 0 and Tier 1 (tier model
+    # 0.4), the medication absence statement Tier 0 only.
     assert set(filler_tiers) == set(loaded.filler_entries)
     assert len(filler_tiers) == 2
-    assert all(tiers == {0} for tiers in filler_tiers.values()), filler_tiers
+    assert filler_archetypes == {
+        "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1": {0, 1},
+        "openEHR-EHR-EVALUATION.absence.v2": {0},
+    }, filler_archetypes
 
     # One link per affected relative, naming exactly that relative's entry.
     assert {link.relative_ehr_id for link in loaded.links} == {

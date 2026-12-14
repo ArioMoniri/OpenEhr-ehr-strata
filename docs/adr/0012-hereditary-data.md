@@ -164,9 +164,10 @@ neither `CLUSTER.genomic_variant_result` nor `EVALUATION.family_history`
 - The template's mandatory sections are filled with the fixed medication
   absence statement and an allergy whose substance is
   `SYNTHETIC no allergy recorded` (`ehr_strata.data.families.load.NO_ALLERGY`).
-  These are about the proband and are in Tier 0. The loader returns them as
+  These are about the proband: the allergy is in Tier 0 and Tier 1 (tier
+  model 0.4, #123), the medication absence statement in Tier 0 only. The loader returns them as
   `LoadedFamily.filler_entries`. Ground truth, the question generator and the
-  evaluation must exclude them, either by those entry references or by that
+  evaluation must exclude them, preferably through `filler_entries` or by that
   exact substance text and the medication absence entry.
 - Deferred to #125: variant results and `condition_to_variant` data, once a
   project template on current archetypes with the genomic variant cluster

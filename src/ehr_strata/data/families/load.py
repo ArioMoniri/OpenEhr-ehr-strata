@@ -21,8 +21,9 @@ family history entry is the IPS ``problem_diagnosis`` about the relative, and
 no variant result is written to any EHR: the variant, and who carries it, is
 in the ground truth only. The template's mandatory sections are filled, once per
 composition, with the fixed medication absence statement and an allergy entry
-whose substance is ``NO_ALLERGY``. These are about the proband and land in
-Tier 0; ``LoadedFamily.filler_entries`` names them so that ground truth and
+whose substance is ``NO_ALLERGY``. These are about the proband: the allergy
+is in Tier 0 and Tier 1 (tier model 0.4), the absence statement in Tier 0.
+``LoadedFamily.filler_entries`` names them so that ground truth and
 evaluation can exclude them.
 
 One ``RelativeLink`` is returned per relative with an entry, naming that entry
