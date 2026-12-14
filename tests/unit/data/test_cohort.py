@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -30,14 +30,17 @@ from ehr_strata.data.cohort import (
     DEFAULT_OUTPUT_ROOT,
     PAST_EPISODE,
     RECENT_EPISODE,
+    MEDICATIONS,
     CohortDesign,
     ProjectComposition,
     Recipe,
     design_cohort,
     load_recipe,
     output_path,
+    normal_text,
     patient_rng,
     project_contents,
+    project_family,
 )
 from ehr_strata.data.families.load import NO_ALLERGY
 from ehr_strata.data.loader import ID_PATTERN
@@ -276,3 +279,68 @@ def test_v2_contents_are_a_function_of_the_recipe(repo_root: Path) -> None:
     first = project_contents(_design(repo_root, CI50_V2))
     second = project_contents(_design(repo_root, CI50_V2))
     assert first == second
+
+
+def test_v2_affected_problems_are_chronic_and_orders_indefinite(repo_root: Path) -> None:
+    design = _design(repo_root, CI50_V2)
+    contents = project_contents(design)
+    orders = [v for c in contents.values() for k, v in _entries(c) if k == "medication_order"]
+    assert len(orders) == len(design.patient_ids)
+    assert {o.direction_duration for o in orders} == {"Indefinite"}
+    for family in design.families:
+        code = ("MONDO", family.locus.condition.disease_curie)
+        for member in family.members:
+            for kind, value in _entries(contents[member.member_id]):
+                if kind == "problem" and value.code == code:
+                    assert value.course_label == "Chronic"
+                    assert value.episodicity == "Ongoing"
+                    assert value.active == "Active"
+
+
+@pytest.mark.parametrize("recipe", [CI50_V2, EVAL500_V2])
+def test_no_indefinite_order_is_dated_before_the_problem_it_treats(
+    repo_root: Path, recipe: Path
+) -> None:
+    contents = project_contents(_design(repo_root, recipe))
+    for patient_id, compositions in contents.items():
+        onsets = {
+            v.name: v.onset
+            for c in compositions
+            for k, v in c.entries.items()
+            if k == "problem" and v.course_label == "Chronic" and v.code is None
+        }
+        assert onsets, patient_id
+        for composition in compositions:
+            order = composition.entries.get("medication_order")
+            if order is None:
+                continue
+            treated = [name for name, med in MEDICATIONS.items() if med == order.medication]
+            assert treated, order
+            for name in treated:
+                if name in onsets:
+                    assert onsets[name] is not None
+                    assert composition.start_time >= onsets[name], patient_id
+
+
+def test_v2_history_names_the_relative_and_is_dated_60_days_back(repo_root: Path) -> None:
+    design = _design(repo_root, CI50_V2)
+    contents = project_contents(design)
+    for family in design.families:
+        _, history = project_family(design.recipe, family)
+        relatives = design.affected_relatives(family)
+        assert list(history.values()) == [(r,) for r in relatives]
+        by_id = {c.generator_id: c for c in contents[family.proband_id]}
+        for generator_id, (relative,) in history.items():
+            assert generator_id.startswith(f"{family.proband_id}-family-history-")
+            composition = by_id[generator_id]
+            entry = composition.entries["family_history"]
+            assert entry.about.relationship == family.relationship_to_proband(relative)
+            assert composition.start_time == design.recipe.reference_instant - timedelta(days=60)
+            assert composition.episode == PAST_EPISODE
+
+
+def test_the_drift_fingerprint_treats_utc_offset_and_z_alike() -> None:
+    assert normal_text("2021-12-09T12:00:00+00:00") == normal_text("2021-12-09T12:00:00Z")
+    assert normal_text("2021-12-09T13:00:00+01:00") == normal_text("2021-12-09T12:00:00Z")
+    assert normal_text("2021-12-09T12:00:00+00:00") != normal_text("2021-12-09T12:00:01Z")
+    assert normal_text("SYNTHETIC asthma") == "SYNTHETIC asthma"
