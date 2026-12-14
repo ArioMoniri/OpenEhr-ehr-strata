@@ -1,6 +1,6 @@
 # Pilot protocol
 
-Version: pilot-1
+Version: pilot-2
 
 This is the protocol of the **pilot run**, decided by the project owner on
 2026-12-14. It is **not the evaluation** and not the evaluation protocol:
@@ -42,7 +42,9 @@ refuses a protocol that is not committed in the run's history.
 Of the tiered arm, one at a time:
 - `no_links`: no edge is followed.
 - `no_time`: no time weighting.
-- `no_tier2`: Tier 2 is not searched.
+- `no_tier2`: Tier 2 is not searched. The run is scored on the same
+  relevant set as the full system: a relevant Tier 2 entry it does not
+  return counts as a miss (ADR-0023, amendment of 2026-12-14).
 
 So the pilot is six runs: `tiered` with `none`, `no_links`, `no_time` and
 `no_tier2`; `flat_vector` with `none`; `flat_aql` with `none`.
@@ -54,7 +56,10 @@ So the pilot is six runs: `tiered` with `none`, `no_links`, `no_time` and
   filters unchanged (numbers stay numbers), the default time weighting and
   `max_tier` 2.
 - The scope holds Tier 2 only for a run made with the Tier 2 scope (a
-  `strata_reader_t2` login); the harness records `tier2_included`.
+  `strata_reader_t2` login); the harness records `tier2_included` from that
+  scope only, never from the ablation, so all six runs share it and are
+  reported together. Only a run made without the Tier 2 scope is scored
+  with Tier 2 entries removed from the relevant set.
 - Embedding: the index's embedder (the hashing embedder while the model
   decision of ADR-0006 is pending); rule file `rules/tier_model.yaml`; no
   clinician overrides.
