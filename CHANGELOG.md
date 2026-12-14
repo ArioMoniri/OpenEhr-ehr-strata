@@ -370,3 +370,4 @@ Keep a Changelog; the project has not made a release yet.
   with the index database stopped. ADR-0022 amended; new AQL facts, among
   them which archetype node ids AQL takes, in `docs/openehr-client.md`
   (#36).
+- Evaluation file formats in `ehr_strata.contracts.eval`: question sets with split and content hash, ground truth by generator ID resolved through the manifest, run files with provenance, protocol and a Tier 2 mark, ratings CSV with "not rated" as a status, `results.csv`, and pilot versus final reports. ADR-0023, `docs/eval/FORMATS.md` (#45).

@@ -96,7 +96,7 @@ def test_rating_subset_only_in_the_evaluation_split() -> None:
 
 def test_question_refuses_naive_as_of_and_blank_text() -> None:
     with pytest.raises(ValidationError):
-        _question(as_of=datetime(2026, 1, 1))  # noqa: DTZ001
+        _question(as_of=datetime(2026, 1, 1))
     with pytest.raises(ValidationError):
         _question(text="   ")
 
@@ -292,7 +292,7 @@ def test_arms_and_ablations() -> None:
     assert ev.ARM_MODE["flat_aql_order"] == "flat_aql"
     with pytest.raises(ValidationError, match="tiered"):
         _run(ablation="no_links")
-    assert _run(ablation="no_tier2", questions=()).ablation == "no_tier2"
+    assert _run(ablation="no_tier2", questions=(), tier2_included=False).ablation == "no_tier2"
 
 
 def test_no_tier2_run_holds_no_tier2_item() -> None:
@@ -306,7 +306,14 @@ def test_without_tier2_drops_and_reranks() -> None:
     assert run.tier2_included is False
     data = json.loads(run.model_dump_json())
     data["questions"][0]["items"].append(
-        {**data["questions"][0]["items"][0], "record_id": "x", "rank": 2, "tier2": True}
+        {
+            **data["questions"][0]["items"][0],
+            "record_id": "x",
+            "rank": 2,
+            "tier2": True,
+            "tiers": [2],
+            "band": None,
+        }
     )
     with pytest.raises(ValidationError, match="Tier 2"):
         ev.RunFile.model_validate(data)
@@ -480,7 +487,7 @@ def test_report_kind_pilot_cannot_be_presented_as_final() -> None:
     with pytest.raises(ValueError, match="pilot"):
         ev.report_kind([_result()], claim="final")
     with pytest.raises(ValueError, match="mix"):
-        ev.report_kind([_result(), _result(run_kind="final", mode="flat_aql")])
+        ev.report_kind([_result(), _result(run_kind="final", mode="flat_vector")])
     with pytest.raises(ValueError, match="empty"):
         ev.report_kind([])
 
@@ -493,6 +500,15 @@ def test_final_report_needs_ratings_and_pilot_refuses_them() -> None:
     assert ev.report_kind(final, ratings=rated) == "final"
     with pytest.raises(ValueError, match="pilot"):
         ev.report_kind([_result()], ratings=rated)
+
+
+def test_blinding_key_maps_one_label_to_one_arm() -> None:
+    entry = ev.BlindingEntry(question_id="q", blinded_label="A", arm="tiered", ablation="none")
+    key = ev.BlindingKey(entries=(entry,))
+    assert ev.BlindingKey.model_validate_json(key.model_dump_json()) == key
+    other = ev.BlindingEntry(question_id="q", blinded_label="A", arm="flat_aql", ablation="none")
+    with pytest.raises(ValidationError, match="one arm"):
+        ev.BlindingKey(entries=(entry, other))
 
 
 def test_models_are_pydantic_and_strict() -> None:

@@ -1,0 +1,670 @@
+"""The evaluation file formats: questions, ground truth, run outputs, ratings and results.
+
+What each file is and why it looks as it does is in ADR-0023 and
+``docs/eval/FORMATS.md``; ``tests/contract/test_eval_contract.py`` pins it.
+
+Four guarantees run through every format:
+
+* every retrieved item keeps its composition UID and entry path (project
+  rule 2), and every run states the arm, ablation, index version, commit and
+  protocol that produced it;
+* question sets carry their split and a content hash, and runs and results
+  name the hash and the protocol they ran under, so that a run on evaluation
+  questions cannot pass for development work;
+* a run and a results row say whether they are a pilot or the final
+  evaluation, and ``report_kind`` refuses to present a pilot as final;
+* "not rated" is a status, never a relevance value, and a rater is a code
+  and a role, never a name.
+
+Nothing here judges a record clinically (project rule 4): a grade or a
+relevance value says whether an item answers a retrieval question.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
+from typing import IO, Any, Final, Literal, Self
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from ehr_strata.contracts.index import StructuredFilter
+from ehr_strata.contracts.records import OBJECT_VERSION_ID_PATTERN, ensure_aware
+from ehr_strata.contracts.retrieval import (
+    ABLATIONS_OF_THE_TIERED_MODE,
+    K_PER_TIER_MAX,
+    Ablation,
+    IndexVersion,
+    LayeredContext,
+    RetrievalMode,
+)
+from ehr_strata.contracts.tiers import Band, Tier
+
+__all__ = [
+    "ARM_MODE",
+    "FORMAT_VERSION",
+    "RATINGS_COLUMNS",
+    "RESULTS_COLUMNS",
+    "AblationLabel",
+    "Arm",
+    "BlindingEntry",
+    "BlindingKey",
+    "CohortRef",
+    "GroundTruth",
+    "Judgement",
+    "ManifestEntry",
+    "ProtocolRef",
+    "Question",
+    "QuestionRun",
+    "QuestionSet",
+    "RaterRole",
+    "RatingRow",
+    "ResultRow",
+    "RunFile",
+    "RunItem",
+    "RunKind",
+    "Split",
+    "check_disjoint_splits",
+    "read_ratings_csv",
+    "read_results_csv",
+    "report_kind",
+    "report_title",
+    "resolve_ground_truth",
+    "write_ratings_csv",
+    "write_results_csv",
+]
+
+FORMAT_VERSION: Final = "1"
+
+Split = Literal["development", "evaluation"]
+"""Tuning uses only the development split; the evaluation split is scored once."""
+
+RunKind = Literal["pilot", "final"]
+"""``pilot``: automatic metrics on a synthetic cohort, no clinician ratings,
+not the evaluation. ``final``: the evaluation run of the committed protocol."""
+
+Arm = Literal["tiered", "flat_vector", "flat_aql", "flat_aql_order"]
+"""The compared systems. ``flat_aql_order`` is the flat AQL mode with no
+question filtering, the pure AQL order decided on issue 108."""
+
+ARM_MODE: Final[Mapping[str, RetrievalMode]] = {
+    "tiered": "tiered",
+    "flat_vector": "flat_vector",
+    "flat_aql": "flat_aql",
+    "flat_aql_order": "flat_aql",
+}
+"""The retrieval mode each arm runs; a run's results must come from it."""
+
+AblationLabel = Literal["none", "no_links", "no_time", "no_tier2"]
+"""One ablation per run; ``none`` is the full arm."""
+
+RaterRole = Literal["physician", "nurse", "pharmacist", "other_clinician"]
+
+_HEX40 = r"^[0-9a-f]{40}$"
+_HEX64 = r"^[0-9a-f]{64}$"
+_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+_INDEX_FREE_ARMS: Final = frozenset({"flat_aql", "flat_aql_order"})
+
+
+def _not_bool(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError(f"an integer is expected, not {value!r}")
+    return value
+
+
+def _ablation_fits(arm: str, ablation: str) -> None:
+    if ablation in ABLATIONS_OF_THE_TIERED_MODE and ARM_MODE[arm] != "tiered":
+        raise ValueError(f"ablation {ablation!r} exists only in the tiered mode, not in {arm!r}")
+
+
+def _sha256(payload: object) -> str:
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# Questions -------------------------------------------------------------------
+
+
+class Question(BaseModel, frozen=True, extra="forbid"):
+    """One ward-style question about one generated patient."""
+
+    question_id: str = Field(pattern=_ID)
+    question_type: str = Field(pattern=_ID)
+    patient_generator_id: str = Field(pattern=_ID)
+    """The patient's generator ID; the manifest gives the EHR ID."""
+    text: str = Field(min_length=1)
+    as_of: datetime
+    """Reference instant of the request."""
+    filters: tuple[StructuredFilter, ...] = ()
+    for_rating: bool = False
+    """In the subset that goes to the clinician raters (evaluation split only)."""
+
+    _aware = field_validator("as_of")(ensure_aware)
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("question text is blank")
+        return value
+
+
+def _question_set_hash(split: str, questions: Sequence[Question]) -> str:
+    return _sha256({"split": split, "questions": [q.model_dump(mode="json") for q in questions]})
+
+
+class QuestionSet(BaseModel, frozen=True, extra="forbid"):
+    """A question file: one split, its questions and their content hash.
+
+    The hash covers the split and every question, so a question edited or
+    moved between splits after a run no longer matches what the run names.
+    Build one with ``QuestionSet.build``.
+    """
+
+    format_version: Literal["1"] = FORMAT_VERSION
+    split: Split
+    questions: tuple[Question, ...]
+    content_sha256: str = Field(pattern=_HEX64)
+
+    @classmethod
+    def build(cls, split: Split, questions: Iterable[Question]) -> QuestionSet:
+        """Return the question set with its content hash computed."""
+        qs = tuple(questions)
+        return cls(split=split, questions=qs, content_sha256=_question_set_hash(split, qs))
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        ids = [q.question_id for q in self.questions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("every question ID appears once")
+        if self.split != "evaluation" and any(q.for_rating for q in self.questions):
+            raise ValueError("the rating subset is drawn from the evaluation split only")
+        if self.content_sha256 != _question_set_hash(self.split, self.questions):
+            raise ValueError("content_sha256 does not match the split and questions")
+        return self
+
+
+def check_disjoint_splits(development: QuestionSet, evaluation: QuestionSet) -> None:
+    """Refuse a development and an evaluation set that share a patient.
+
+    Raises:
+        ValueError: if the splits are not development then evaluation, or a
+            patient generator ID appears in both.
+    """
+    if development.split != "development" or evaluation.split != "evaluation":
+        raise ValueError("expected the development split, then the evaluation split")
+    shared = {q.patient_generator_id for q in development.questions} & {
+        q.patient_generator_id for q in evaluation.questions
+    }
+    if shared:
+        raise ValueError(f"patients in both splits: {sorted(shared)}")
+
+
+# Ground truth -------------------------------------------------------------
+
+
+class Judgement(BaseModel, frozen=True, extra="forbid"):
+    """One relevant entry for one question, named by generator ID and entry path.
+
+    Grades are 1 (partly relevant) to 3 (essential); an entry with no
+    judgement is not relevant. UIDs come only from the manifest.
+    """
+
+    question_id: str = Field(pattern=_ID)
+    generator_id: str = Field(pattern=_ID)
+    """The composition's generator ID, resolved through the manifest."""
+    entry_path: str = Field(min_length=1)
+    grade: int = Field(ge=1, le=3)
+
+    _grade_int = field_validator("grade", mode="before")(_not_bool)
+
+
+class GroundTruth(BaseModel, frozen=True, extra="forbid"):
+    """The ground-truth file of one question set, derived from the generator."""
+
+    format_version: Literal["1"] = FORMAT_VERSION
+    question_set_sha256: str = Field(pattern=_HEX64)
+    judgements: tuple[Judgement, ...]
+
+    @model_validator(mode="after")
+    def _unique(self) -> Self:
+        keys = [(j.question_id, j.generator_id, j.entry_path) for j in self.judgements]
+        if len(keys) != len(set(keys)):
+            raise ValueError("an entry is judged once per question")
+        return self
+
+
+class ManifestEntry(BaseModel, frozen=True, extra="forbid"):
+    """What the loader's manifest says about one generated composition."""
+
+    ehr_id: UUID
+    composition_uid: str = Field(pattern=OBJECT_VERSION_ID_PATTERN)
+
+
+def resolve_ground_truth(
+    truth: GroundTruth, questions: QuestionSet, manifest: Mapping[str, ManifestEntry]
+) -> dict[str, dict[tuple[str, str], int]]:
+    """Return, per question, the grade of each relevant (composition UID, entry path).
+
+    Every question of the set has an entry, empty if nothing is relevant.
+
+    Raises:
+        ValueError: if the ground truth is for another question set or names
+            a question that is not in it.
+        KeyError: if a generator ID is not in the manifest.
+    """
+    if truth.question_set_sha256 != questions.content_sha256:
+        raise ValueError("the ground truth is for another question set")
+    resolved: dict[str, dict[tuple[str, str], int]] = {
+        q.question_id: {} for q in questions.questions
+    }
+    for j in truth.judgements:
+        if j.question_id not in resolved:
+            raise ValueError(f"question {j.question_id} is not in the question set")
+        if j.generator_id not in manifest:
+            raise KeyError(f"generator ID {j.generator_id} is not in the manifest")
+        uid = manifest[j.generator_id].composition_uid
+        resolved[j.question_id][(uid, j.entry_path)] = j.grade
+    return resolved
+
+
+# Runs -------------------------------------------------------------------------
+
+
+class ProtocolRef(BaseModel, frozen=True, extra="forbid"):
+    """The committed evaluation protocol (issue 46) a run follows."""
+
+    version: str = Field(min_length=1)
+    commit: str = Field(pattern=_HEX40)
+    """Commit that holds the protocol; it must predate the run's commit."""
+    sha256: str = Field(pattern=_HEX64)
+    """SHA-256 of the protocol file's bytes."""
+
+
+class CohortRef(BaseModel, frozen=True, extra="forbid"):
+    """The generated cohort: recipe and seed, never the data itself."""
+
+    kind: Literal["synthetic"] = "synthetic"
+    recipe: str = Field(min_length=1)
+    seed: int = Field(ge=0)
+    size: int = Field(ge=1)
+
+
+class RunItem(BaseModel, frozen=True, extra="forbid"):
+    """One retrieved item at one rank, with its provenance."""
+
+    rank: int = Field(ge=1)
+    record_id: str = Field(min_length=1)
+    ehr_id: UUID
+    composition_uid: str = Field(pattern=OBJECT_VERSION_ID_PATTERN)
+    entry_path: str = Field(min_length=1)
+    tiers: tuple[Tier, ...] = Field(min_length=1)
+    band: Band | None
+    score: float = Field(allow_inf_nan=False)
+    is_entry: bool
+    tier2: bool
+    """The item is in Tier 2; a report for a reader without the Tier 2 scope drops it."""
+
+    @model_validator(mode="after")
+    def _tier2_mark(self) -> Self:
+        if list(self.tiers) != sorted(set(self.tiers)):
+            raise ValueError("tiers are ascending, without repeats")
+        if self.tier2 != (2 in self.tiers):
+            raise ValueError("tier2 is set if and only if 2 is in tiers")
+        return self
+
+
+class QuestionRun(BaseModel, frozen=True, extra="forbid"):
+    """The output of one arm for one question: ``ranked()`` cut at k."""
+
+    question_id: str = Field(pattern=_ID)
+    mode: RetrievalMode
+    ablations: tuple[Ablation, ...]
+    index_version: IndexVersion
+    latency_ms: float = Field(ge=0, allow_inf_nan=False)
+    items: tuple[RunItem, ...]
+
+    @classmethod
+    def from_context(
+        cls, question_id: str, ctx: LayeredContext, *, k: int, latency_ms: float
+    ) -> QuestionRun:
+        """Return the first ``k`` items of ``ctx.ranked()`` with their provenance."""
+        items = tuple(
+            RunItem(
+                rank=rank,
+                record_id=item.record_id,
+                ehr_id=item.provenance.ehr_id,
+                composition_uid=item.provenance.composition_uid,
+                entry_path=item.provenance.entry_path,
+                tiers=tuple(sorted(item.tiers)),
+                band=item.band,
+                score=item.score,
+                is_entry=item.is_entry,
+                tier2=2 in item.tiers,
+            )
+            for rank, item in enumerate(ctx.ranked()[:k], start=1)
+        )
+        return cls(
+            question_id=question_id,
+            mode=ctx.mode,
+            ablations=tuple(sorted(ctx.ablations)),
+            index_version=ctx.index_version,
+            latency_ms=latency_ms,
+            items=items,
+        )
+
+
+class RunFile(BaseModel, frozen=True, extra="forbid"):
+    """The stored output of one arm and ablation over one question set."""
+
+    format_version: Literal["1"] = FORMAT_VERSION
+    run_kind: RunKind
+    arm: Arm
+    ablation: AblationLabel
+    protocol: ProtocolRef
+    commit: str = Field(pattern=_HEX40)
+    """Clean commit the run was made from; a dirty tree has none."""
+    question_set_sha256: str = Field(pattern=_HEX64)
+    split: Split
+    cohort: CohortRef
+    k: int = Field(ge=1, le=3 * K_PER_TIER_MAX)
+    """Total cut-off of ``ranked()``, the same for every arm."""
+    index_version: IndexVersion
+    tier2_included: bool = True
+    """False when Tier 2 items were removed for a reader without the scope."""
+    questions: tuple[QuestionRun, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        _ablation_fits(self.arm, self.ablation)
+        if self.run_kind == "final" and self.split != "evaluation":
+            raise ValueError("a final run is on the evaluation split")
+        if self.ablation == "no_tier2" and self.tier2_included:
+            raise ValueError("a no_tier2 run includes no Tier 2: set tier2_included false")
+        expected = () if self.ablation == "none" else (self.ablation,)
+        ids: set[str] = set()
+        for q in self.questions:
+            if q.question_id in ids:
+                raise ValueError(f"question {q.question_id} appears twice")
+            ids.add(q.question_id)
+            if q.mode != ARM_MODE[self.arm]:
+                raise ValueError(f"question {q.question_id}: mode {q.mode!r} is not {self.arm!r}'s")
+            if q.ablations != expected:
+                raise ValueError(f"question {q.question_id}: ablations are not the run's")
+            if q.index_version != self.index_version:
+                raise ValueError(f"question {q.question_id}: another index version")
+            if len(q.items) > self.k:
+                raise ValueError(f"question {q.question_id} has more than k items")
+            if [i.rank for i in q.items] != list(range(1, len(q.items) + 1)):
+                raise ValueError(f"question {q.question_id}: rank is not 1, 2, ...")
+            if len({i.record_id for i in q.items}) != len(q.items):
+                raise ValueError(f"question {q.question_id}: an item appears twice")
+            if not self.tier2_included and any(i.tier2 for i in q.items):
+                raise ValueError(f"question {q.question_id} holds a Tier 2 item")
+        return self
+
+    def without_tier2(self) -> RunFile:
+        """Return the run with every Tier 2 item removed and the ranks closed up."""
+        data = self.model_dump()
+        for q in data["questions"]:
+            kept = [i for i in q["items"] if not i["tier2"]]
+            for rank, item in enumerate(kept, start=1):
+                item["rank"] = rank
+            q["items"] = kept
+        data["tier2_included"] = False
+        return RunFile.model_validate(data)
+
+
+# Ratings -----------------------------------------------------------------------
+
+
+class RatingRow(BaseModel, frozen=True, extra="forbid"):
+    """One rater's judgement of one item for one question, blind to the arm.
+
+    ``relevance`` is 0 (not relevant) to 3 (essential) when ``status`` is
+    ``rated`` and empty when it is ``not_rated``; no value stands for "not
+    rated". The rater is a code and a role, never a name.
+    """
+
+    rater_id: str = Field(pattern=r"^R[0-9]{1,3}$")
+    rater_role: RaterRole
+    question_id: str = Field(pattern=_ID)
+    item_id: str = Field(min_length=1)
+    """The item's ``record_id``."""
+    blinded_label: str = Field(pattern=r"^[A-Z]$")
+    """Stands for an arm; the key is in a separate ``BlindingKey`` file."""
+    status: Literal["rated", "not_rated"]
+    relevance: int | None = Field(ge=0, le=3)
+
+    _relevance_int = field_validator("relevance", mode="before")(_not_bool)
+
+    @model_validator(mode="after")
+    def _status_matches(self) -> Self:
+        if (self.status == "rated") != (self.relevance is not None):
+            raise ValueError("relevance is given if and only if status is rated")
+        return self
+
+
+class BlindingEntry(BaseModel, frozen=True, extra="forbid"):
+    """Which arm and ablation a blinded label stands for in one question."""
+
+    question_id: str = Field(pattern=_ID)
+    blinded_label: str = Field(pattern=r"^[A-Z]$")
+    arm: Arm
+    ablation: AblationLabel
+
+
+class BlindingKey(BaseModel, frozen=True, extra="forbid"):
+    """The key that unblinds a rating sheet; kept from the raters until they finish."""
+
+    format_version: Literal["1"] = FORMAT_VERSION
+    entries: tuple[BlindingEntry, ...]
+
+    @model_validator(mode="after")
+    def _unique(self) -> Self:
+        labels = [(e.question_id, e.blinded_label) for e in self.entries]
+        arms = [(e.question_id, e.arm, e.ablation) for e in self.entries]
+        if len(labels) != len(set(labels)) or len(arms) != len(set(arms)):
+            raise ValueError("a label stands for one arm per question, and an arm has one label")
+        return self
+
+
+RATINGS_COLUMNS: Final[tuple[str, ...]] = tuple(RatingRow.model_fields)
+
+
+# Results ----------------------------------------------------------------------
+
+
+_Metric = Field(ge=0, le=1, allow_inf_nan=False)
+_OptionalMetric = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+
+class ResultRow(BaseModel, frozen=True, extra="forbid"):
+    """One row of ``results.csv``: one arm and ablation over one question set."""
+
+    run_kind: RunKind
+    cohort_kind: Literal["synthetic"]
+    cohort_size: int = Field(ge=1)
+    question_count: int = Field(ge=1)
+    split: Split
+    mode: Arm
+    ablation: AblationLabel
+    commit: str = Field(pattern=_HEX40)
+    protocol_version: str = Field(min_length=1)
+    protocol_sha256: str = Field(pattern=_HEX64)
+    question_set_sha256: str = Field(pattern=_HEX64)
+    rules_version: str = Field(min_length=1)
+    embedding_model_id: str | None = Field(min_length=1)
+    index_as_of: datetime
+    tier2_included: bool
+    k: int = Field(ge=1)
+    recall_at_k: float = _Metric
+    precision_at_k: float = _Metric
+    ndcg_at_k: float = _Metric
+    mrr: float = _Metric
+    latency_ms_p50: float = Field(ge=0, allow_inf_nan=False)
+    latency_ms_p95: float = Field(ge=0, allow_inf_nan=False)
+    bootstrap_seed: int | None = Field(default=None, ge=0)
+    recall_at_k_ci_low: float | None = _OptionalMetric
+    recall_at_k_ci_high: float | None = _OptionalMetric
+    precision_at_k_ci_low: float | None = _OptionalMetric
+    precision_at_k_ci_high: float | None = _OptionalMetric
+    ndcg_at_k_ci_low: float | None = _OptionalMetric
+    ndcg_at_k_ci_high: float | None = _OptionalMetric
+    mrr_ci_low: float | None = _OptionalMetric
+    mrr_ci_high: float | None = _OptionalMetric
+
+    _aware = field_validator("index_as_of")(ensure_aware)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        _ablation_fits(self.mode, self.ablation)
+        if self.run_kind == "final" and self.split != "evaluation":
+            raise ValueError("a final result is on the evaluation split")
+        if self.ablation == "no_tier2" and self.tier2_included:
+            raise ValueError("a no_tier2 row includes no Tier 2")
+        if (self.embedding_model_id is None) != (self.mode in _INDEX_FREE_ARMS):
+            raise ValueError("embedding_model_id is empty for the flat AQL arms and only there")
+        any_ci = False
+        for metric in ("recall_at_k", "precision_at_k", "ndcg_at_k", "mrr"):
+            low = getattr(self, f"{metric}_ci_low")
+            high = getattr(self, f"{metric}_ci_high")
+            if (low is None) != (high is None):
+                raise ValueError(f"{metric}: give both ci bounds or neither")
+            if low is not None:
+                any_ci = True
+                if not low <= getattr(self, metric) <= high:
+                    raise ValueError(f"{metric}: the ci does not contain the value")
+        if any_ci and self.bootstrap_seed is None:
+            raise ValueError("a bootstrap ci names its seed")
+        return self
+
+
+RESULTS_COLUMNS: Final[tuple[str, ...]] = tuple(ResultRow.model_fields)
+
+
+# CSV ---------------------------------------------------------------------------
+
+
+def _cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def _write(rows: Iterable[BaseModel], columns: Sequence[str], out: IO[str]) -> None:
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([_cell(getattr(row, c)) for c in columns])
+
+
+def _read(source: IO[str], columns: Sequence[str]) -> list[dict[str, str | None]]:
+    reader = csv.reader(source)
+    header = next(reader, None)
+    if header is None or tuple(header) != tuple(columns):
+        raise ValueError(f"the header is not {','.join(columns)}")
+    rows: list[dict[str, str | None]] = []
+    for line in reader:
+        if len(line) != len(columns):
+            raise ValueError(f"row {reader.line_num} has {len(line)} cells, not {len(columns)}")
+        rows.append({c: (v if v != "" else None) for c, v in zip(columns, line, strict=True)})
+    return rows
+
+
+def write_ratings_csv(rows: Iterable[RatingRow], out: IO[str]) -> None:
+    """Write a ratings CSV; ``not_rated`` rows have an empty relevance cell."""
+    _write(rows, RATINGS_COLUMNS, out)
+
+
+def read_ratings_csv(source: IO[str]) -> list[RatingRow]:
+    """Read and validate a ratings CSV.
+
+    Raises:
+        ValueError: on another header, an invalid row, or the same rater,
+            question and item twice.
+    """
+    rows = [RatingRow.model_validate(r) for r in _read(source, RATINGS_COLUMNS)]
+    keys = [(r.rater_id, r.question_id, r.item_id) for r in rows]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a rater rates an item of a question twice")
+    return rows
+
+
+def write_results_csv(rows: Iterable[ResultRow], out: IO[str]) -> None:
+    """Write ``results.csv``."""
+    _write(rows, RESULTS_COLUMNS, out)
+
+
+def _result_key(row: ResultRow) -> tuple[object, ...]:
+    return (row.run_kind, row.question_set_sha256, row.mode, row.ablation, row.k)
+
+
+def read_results_csv(source: IO[str]) -> list[ResultRow]:
+    """Read and validate ``results.csv``.
+
+    Raises:
+        ValueError: on another header, an invalid row, or the same run kind,
+            question set, mode, ablation and k twice.
+    """
+    rows = [ResultRow.model_validate(r) for r in _read(source, RESULTS_COLUMNS)]
+    keys = [_result_key(r) for r in rows]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a combination of mode, ablation and k appears twice")
+    return rows
+
+
+# Reports -----------------------------------------------------------------------
+
+
+_TITLES: Final[Mapping[str, str]] = {
+    "pilot": (
+        "PILOT run: synthetic cohort, automatic metrics only, no clinician ratings. "
+        "Not the evaluation."
+    ),
+    "final": "Evaluation results",
+}
+
+
+def report_title(kind: RunKind) -> str:
+    """Return the heading a report of ``kind`` must carry."""
+    return _TITLES[kind]
+
+
+def report_kind(
+    rows: Sequence[ResultRow],
+    *,
+    claim: RunKind | None = None,
+    ratings: Sequence[RatingRow] | None = None,
+) -> RunKind:
+    """Return whether ``rows`` make a pilot or a final report, refusing anything else.
+
+    Raises:
+        ValueError: if ``rows`` is empty or mixes run kinds, protocols or
+            question sets; if a pilot is claimed as final or comes with
+            ratings; if a final report has no rated item.
+    """
+    if not rows:
+        raise ValueError("no results: the report would be empty")
+    kinds = {r.run_kind for r in rows}
+    if len(kinds) > 1:
+        raise ValueError("the results mix pilot and final runs")
+    if len({(r.protocol_sha256, r.question_set_sha256) for r in rows}) > 1:
+        raise ValueError("the results mix protocols or question sets")
+    kind: RunKind = rows[0].run_kind
+    if kind == "pilot":
+        if claim == "final":
+            raise ValueError("a pilot run cannot be presented as the final evaluation")
+        if ratings:
+            raise ValueError("a pilot run has no clinician ratings")
+    elif not ratings or not any(r.status == "rated" for r in ratings):
+        raise ValueError("a final report needs the clinician ratings; none is rated")
+    return kind
