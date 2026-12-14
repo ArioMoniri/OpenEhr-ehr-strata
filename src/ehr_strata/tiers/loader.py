@@ -35,7 +35,7 @@ def load_rules(path: str | os.PathLike[str] | None = None) -> RuleSet:
 
     Args:
         path: the rule file. ``None`` reads the rule file that ships with the
-            package (version 0.3, ``rules/tier_model.yaml`` in the repository).
+            package (version 0.4, ``rules/tier_model.yaml`` in the repository).
 
     Returns:
         The immutable rule set. Each call reads the file again; nothing is

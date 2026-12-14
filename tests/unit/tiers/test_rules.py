@@ -26,6 +26,7 @@ from tier_factory import (
     ACUTE,
     ACUTE_ON_CHRONIC,
     ADVERSE_REACTION,
+    ADVERSE_REACTION_V1,
     ANALYTE_CLUSTER,
     AS_OF,
     BLOOD_PRESSURE,
@@ -119,6 +120,8 @@ FIRES: dict[str, list[Case]] = {
         case(archetype=ADVERSE_REACTION),
         case(archetype=ADVERSE_REACTION, age_days=3000),
         case(archetype=ADVERSE_REACTION, composition_category="persistent", age_days=3000),
+        case(archetype=ADVERSE_REACTION_V1),
+        case(archetype=ADVERSE_REACTION_V1, age_days=3000),
         case(archetype=MEDICATION_SUMMARY, age_days=400),
         case(archetype=MEDICATION_SUMMARY, composition_category="episodic"),
     ],
@@ -334,8 +337,8 @@ def test_every_rule_in_the_file_has_both_kinds_of_case(rules: RuleSet) -> None:
     assert all(FIRES[rule_id] and DOES_NOT_FIRE[rule_id] for rule_id in in_file)
 
 
-def test_rule_file_is_version_0_3_with_both_windows(rules: RuleSet) -> None:
-    assert rules.version == "0.3"
+def test_rule_file_is_version_0_4_with_both_windows(rules: RuleSet) -> None:
+    assert rules.version == "0.4"
     assert rules.settings.recent_days == 30
     assert rules.settings.episode_window_days == 14
     assert all(rule.description for rule in rules.rules)
@@ -674,6 +677,8 @@ def test_unknown_recent_alone_makes_a_record_current(rules: RuleSet, archetype: 
 KNOWN_ENTRY_ARCHETYPES = [
     "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
     "openEHR-EHR-EVALUATION.adverse_reaction_risk.v2",
+    # Issue 120: the allergy entry of the IPS draft template (ADR-0024).
+    "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1",
     "openEHR-EHR-EVALUATION.medication_summary.v1",
     "openEHR-EHR-INSTRUCTION.medication_order.v3",
     "openEHR-EHR-INSTRUCTION.service_request.v1",
@@ -689,8 +694,8 @@ KNOWN_ENTRY_ARCHETYPES = [
 ]
 
 
-def test_the_known_list_has_fourteen_distinct_archetypes() -> None:
-    assert len(set(KNOWN_ENTRY_ARCHETYPES)) == 14
+def test_the_known_list_has_fifteen_distinct_archetypes() -> None:
+    assert len(set(KNOWN_ENTRY_ARCHETYPES)) == 15
 
 
 @pytest.mark.parametrize("archetype", KNOWN_ENTRY_ARCHETYPES)
@@ -700,7 +705,9 @@ def test_old_entry_of_a_known_archetype_in_an_event_composition_is_tier_0_past(
     result = _assign(rules, archetype=archetype, age_days=400)
     # Issue 111: the adverse reaction risk and the medication summary are
     # Tier 1 by their archetype as well.
-    expected = {0, 1} if archetype in (ADVERSE_REACTION, MEDICATION_SUMMARY) else {0}
+    expected = (
+        {0, 1} if archetype in (ADVERSE_REACTION, ADVERSE_REACTION_V1, MEDICATION_SUMMARY) else {0}
+    )
     assert result.tiers == frozenset(expected)
     assert result.band == "past"
     assert "T0-PAST-EVENT" in result.rules_fired
@@ -716,7 +723,7 @@ def test_old_entry_of_a_known_archetype_in_a_persistent_composition_has_tier_1_o
     result = _assign(rules, archetype=archetype, composition_category="persistent", age_days=400)
     assert "PERSISTENT-COMPOSITION-NO-RULE" in result.rules_fired
     assert result.band is None
-    if archetype in (ADVERSE_REACTION, MEDICATION_SUMMARY):
+    if archetype in (ADVERSE_REACTION, ADVERSE_REACTION_V1, MEDICATION_SUMMARY):
         assert result.tiers == frozenset({1})
     else:
         assert result.tiers == frozenset()
@@ -811,3 +818,15 @@ def test_an_entry_dated_after_as_of_is_current(rules: RuleSet) -> None:
         "T0-RECENT-OBSERVATION-OR-INSTRUCTION",
         "UNKNOWN-ARCHETYPE-RECENT",
     )
+
+
+def test_a_recent_v1_adverse_reaction_risk_is_tier_1_not_unknown(rules: RuleSet) -> None:
+    # Issue 120: the IPS draft's allergy no longer lands in Tier 0 through
+    # UNKNOWN-ARCHETYPE-RECENT, and outside an event composition it is in
+    # Tier 1 alone.
+    result = _assign(
+        rules, archetype=ADVERSE_REACTION_V1, composition_category="persistent", age_days=3
+    )
+    assert result.tiers == frozenset({1})
+    assert "T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY" in result.rules_fired
+    assert not any(rule.startswith("UNKNOWN-ARCHETYPE") for rule in result.rules_fired)
