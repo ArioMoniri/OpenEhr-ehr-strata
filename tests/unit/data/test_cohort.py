@@ -17,22 +17,31 @@ made from is checked, which needs no template and no CDR.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from ehr_strata.cli import build_parser
+from ehr_strata.data.builders import QualifiedProblem
 from ehr_strata.data.cohort import (
     DEFAULT_OUTPUT_ROOT,
+    PAST_EPISODE,
+    RECENT_EPISODE,
     CohortDesign,
+    ProjectComposition,
     Recipe,
     design_cohort,
     load_recipe,
     output_path,
     patient_rng,
+    project_contents,
 )
+from ehr_strata.data.families.load import NO_ALLERGY
 from ehr_strata.data.loader import ID_PATTERN
+from ehr_strata.data.variants import load_catalogue
 
 CI50 = Path("cohorts/ci50.yaml")
 EVAL500 = Path("cohorts/eval500.yaml")
@@ -141,3 +150,129 @@ def test_the_recipe_cannot_claim_synthea_patients(repo_root: Path) -> None:
     raw = (repo_root / CI50).read_text(encoding="utf-8")
     with pytest.raises(ValueError):
         Recipe.from_yaml(raw.replace("synthea_patients: 0", "synthea_patients: 5"))
+
+
+# --- Recipes on the project template (issue 125) --------------------------------
+
+CI50_V2 = Path("cohorts/ci50-v2.yaml")
+EVAL500_V2 = Path("cohorts/eval500-v2.yaml")
+CATALOGUE_NAMES = {v.name for v in load_catalogue()}
+
+
+def test_the_old_recipes_are_untouched_and_the_v2_recipes_use_the_project_template(
+    repo_root: Path,
+) -> None:
+    assert load_recipe(repo_root / CI50).generator == "ips-builder"
+    assert load_recipe(repo_root / EVAL500).generator == "ips-builder"
+    ci = _design(repo_root, CI50_V2)
+    assert ci.recipe.recipe == "ci50-v2"
+    assert ci.recipe.generator == "project-builder"
+    assert len(set(ci.patient_ids)) == 50
+    assert ci.summary()["probands_with_family_variant_trio"] >= 1
+    big = _design(repo_root, EVAL500_V2)
+    assert big.recipe.recipe == "eval500-v2"
+    assert big.recipe.generator == "project-builder"
+    assert len(set(big.patient_ids)) == 500
+    assert big.summary()["probands_with_family_variant_trio"] >= 50
+
+
+def _entries(contents: Sequence[ProjectComposition]) -> list[tuple[str, Any]]:
+    return [(kind, value) for c in contents for kind, value in c.entries.items()]
+
+
+@pytest.mark.parametrize("recipe", [CI50_V2, EVAL500_V2])
+def test_every_v2_patient_has_only_real_entries(repo_root: Path, recipe: Path) -> None:
+    design = _design(repo_root, recipe)
+    contents = project_contents(design)
+    assert set(contents) == set(design.patient_ids)
+    for patient_id, compositions in contents.items():
+        assert compositions, patient_id
+        ids = [c.generator_id for c in compositions]
+        assert len(ids) == len(set(ids))
+        for composition in compositions:
+            assert composition.entries, composition.generator_id
+            assert composition.episode in {PAST_EPISODE, RECENT_EPISODE}
+            assert composition.start_time <= design.recipe.reference_instant
+        for kind, value in _entries(compositions):
+            # No filler: nothing stands in for a mandatory section.
+            assert NO_ALLERGY not in repr(value), (patient_id, kind)
+            assert kind in {
+                "problem",
+                "adverse_reaction",
+                "medication_statement",
+                "medication_order",
+                "body_weight",
+                "family_history",
+                "variant_result",
+            }
+
+
+def test_unrelated_v2_patients_get_acute_and_chronic_problems_allergies_medication_weights(
+    repo_root: Path,
+) -> None:
+    design = _design(repo_root, CI50_V2)
+    contents = project_contents(design)
+    members = {m.member_id for f in design.families for m in f.members}
+    unrelated = [p for p in design.patient_ids if p not in members]
+    assert unrelated
+    kinds: dict[str, int] = {}
+    courses: set[str | None] = set()
+    for patient_id in unrelated:
+        entries = _entries(contents[patient_id])
+        for kind, value in entries:
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if isinstance(value, QualifiedProblem):
+                courses.add(value.course_label)
+        assert "family_history" not in dict(entries)
+        assert "variant_result" not in dict(entries)
+    assert {"Acute", "Chronic"} <= courses
+    for kind in (
+        "problem",
+        "adverse_reaction",
+        "medication_statement",
+        "medication_order",
+        "body_weight",
+    ):
+        assert kinds.get(kind, 0) > 0, kind
+
+
+@pytest.mark.parametrize("recipe", [CI50_V2, EVAL500_V2])
+def test_v2_families_get_history_in_the_proband_ehr_and_variants_in_each_carrier_ehr(
+    repo_root: Path, recipe: Path
+) -> None:
+    design = _design(repo_root, recipe)
+    contents = project_contents(design)
+    for family in design.families:
+        truth = {m["member_id"]: m for m in family.ground_truth()["members"]}
+        for member in family.members:
+            entries = _entries(contents[member.member_id])
+            variants = [v for k, v in entries if k == "variant_result"]
+            if truth[member.member_id]["carrier"]:
+                assert len(variants) == 1, member.member_id
+                assert variants[0].variant == family.locus.variant.name
+                assert variants[0].variant in CATALOGUE_NAMES
+            else:
+                assert variants == []
+            histories = [v for k, v in entries if k == "family_history"]
+            if member.member_id == family.proband_id:
+                about = sorted(h.about.relationship for h in histories)
+                expected = sorted(
+                    family.relationship_to_proband(r) for r in design.affected_relatives(family)
+                )
+                assert about == expected
+                for history in histories:
+                    assert history.code == ("MONDO", family.locus.condition.disease_curie)
+            else:
+                assert histories == []
+            coded = [
+                v
+                for k, v in entries
+                if k == "problem" and v.code == ("MONDO", family.locus.condition.disease_curie)
+            ]
+            assert len(coded) == (1 if truth[member.member_id]["affected"] else 0)
+
+
+def test_v2_contents_are_a_function_of_the_recipe(repo_root: Path) -> None:
+    first = project_contents(_design(repo_root, CI50_V2))
+    second = project_contents(_design(repo_root, CI50_V2))
+    assert first == second
