@@ -10,7 +10,7 @@ Keep a Changelog; the project has not made a release yet.
   plan into EHRbase with deterministic EHR and composition IDs, event
   compositions filed into one episode FOLDER each, and a manifest of generator
   IDs, EHR IDs, composition UIDs, episodes and filler entries whose
-  `eval_view()` is the evaluation's `Manifest`.
+  `eval_view()` is the evaluation's `Manifest` (ADR-0025).
 - Hereditary generator (#12): seeded synthetic families with Mendelian
   genotypes from the variant catalogue, family history entries about relatives
   in the proband's EHR, relative links with disclosure flags and the ground

@@ -11,16 +11,24 @@ hereditary generator, recipes) is not the loader's job (issue 14).
 cohort and the generator IDs, so loading the same plan again finds what is
 there instead of writing it again:
 
-- one EHR per patient, with the ID ``uuid5(LOADER_NAMESPACE, "<recipe>/<seed>/<patient>")``
+- one EHR per patient, with the ID ``uuid5(LOADER_NAMESPACE, "ehr/<recipe>/<seed>/<patient>")``
   and an EHR_STATUS subject whose external ID is the patient generator ID in
   the namespace ``ehr-strata/<recipe>/<seed>``;
 - one composition per planned composition, committed with the versioned
-  object ID ``uuid5(LOADER_NAMESPACE, "<recipe>/<seed>/<patient>/<composition>")``
+  object ID ``uuid5(LOADER_NAMESPACE, "composition/<recipe>/<seed>/<patient>/<composition>")``
   and the EHR's system ID, version 1 (EHRbase 2.40.0 accepts a supplied
   ``OBJECT_VERSION_ID`` whose system ID is its own);
 - one directory per EHR, holding the folder ``EPISODE_PARENT`` with one
   sub-folder per episode. A composition already filed is not filed again,
   and the directory is only written when something is missing.
+
+The recipe and every generator ID must match ``ID_PATTERN`` (the evaluation
+contract's ID pattern, which has no ``/``), so no two names can coincide; the
+kind prefix keeps EHR and composition IDs apart. The scheme is ADR-0025.
+
+The loader never compares content: if the plan's content for a generator ID
+changes, the composition already in the CDR is kept and the change is
+ignored. A changed recipe needs a new recipe name or seed.
 
 A load that stops part way leaves only complete EHRs, compositions and folder
 versions, and loading the plan again carries on from there. A composition of
@@ -71,6 +79,7 @@ from ehr_strata.openehr.errors import NotFoundError, ValidationError
 
 __all__ = [
     "EPISODE_PARENT",
+    "ID_PATTERN",
     "LOADER_NAMESPACE",
     "CohortPlan",
     "CompositionRejected",
@@ -97,10 +106,11 @@ EPISODE_PARENT = "episodes"
 EVENT_CATEGORY = "433"
 """openEHR terminology code of the composition category "event"."""
 
+ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+"""What a recipe name and a generator ID must match (``contracts.eval`` IDs)."""
+
 _ROOT_NAME = "root"
 _FOLDER_ARCHETYPE = "openEHR-EHR-FOLDER.generic.v1"
-# PARTY_REF.namespace must match this (openEHR RM, OBJECT_REF.namespace).
-_NAMESPACE_SAFE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.:/&?=+-]*$")
 
 
 class CompositionRejected(Exception):
@@ -178,12 +188,21 @@ def subject_namespace(cohort: CohortRef) -> str:
 
 def ehr_id_of(cohort: CohortRef, patient_id: str) -> UUID:
     """The EHR ID the loader gives patient ``patient_id`` of ``cohort``."""
-    return uuid5(LOADER_NAMESPACE, f"{cohort.recipe}/{cohort.seed}/{patient_id}")
+    _require_id(cohort.recipe, patient_id)
+    return uuid5(LOADER_NAMESPACE, f"ehr/{cohort.recipe}/{cohort.seed}/{patient_id}")
 
 
 def composition_object_id(cohort: CohortRef, patient_id: str, composition_id: str) -> UUID:
     """The versioned object ID the loader gives a composition."""
-    return uuid5(LOADER_NAMESPACE, f"{cohort.recipe}/{cohort.seed}/{patient_id}/{composition_id}")
+    _require_id(cohort.recipe, patient_id, composition_id)
+    name = f"composition/{cohort.recipe}/{cohort.seed}/{patient_id}/{composition_id}"
+    return uuid5(LOADER_NAMESPACE, name)
+
+
+def _require_id(*ids: str) -> None:
+    for value in ids:
+        if not ID_PATTERN.match(value):
+            raise ValueError(f"{value!r} is not a valid recipe name or generator ID")
 
 
 def _category(composition: Mapping[str, Any]) -> str | None:
@@ -200,14 +219,12 @@ def _check(plan: CohortPlan) -> None:
             f"the cohort's size is {plan.cohort.size}"
             f" but the plan has {len(plan.patients)} patients"
         )
-    if not _NAMESPACE_SAFE.match(subject_namespace(plan.cohort)):
-        raise ValueError("the recipe name cannot be used in a subject namespace")
+    _require_id(plan.cohort.recipe)
     seen: set[str] = set()
     for patient in plan.patients:
         ids = [patient.generator_id, *(c.generator_id for c in patient.compositions)]
         for generator_id in ids:
-            if not generator_id:
-                raise ValueError("a generator ID is empty")
+            _require_id(generator_id)
             if generator_id in seen:
                 raise ValueError(f"generator ID {generator_id} is used twice")
             seen.add(generator_id)
