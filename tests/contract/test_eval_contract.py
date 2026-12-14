@@ -133,7 +133,7 @@ def test_rating_subset_only_in_the_evaluation_split() -> None:
 
 def test_question_refuses_naive_as_of_and_blank_text() -> None:
     with pytest.raises(ValidationError):
-        _question(as_of=datetime(2026, 1, 1))  # noqa: DTZ001
+        _question(as_of=datetime(2026, 1, 1))
     with pytest.raises(ValidationError):
         _question(text="   ")
 
