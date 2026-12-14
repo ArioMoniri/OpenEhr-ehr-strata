@@ -1,4 +1,4 @@
-# ehr-strata tier rules, version 0.3 (SPEC section 6, ADR-0013, ADR-0016).
+# ehr-strata tier rules, version 0.4 (SPEC section 6, ADR-0013, ADR-0016).
 #
 # This file is data: changing a rule needs no code change. Its vocabulary is
 # fixed by rules/tier_model.schema.json (ADR-0015); what each predicate means
@@ -40,6 +40,15 @@
 #   direction_duration at0066: Indefinite at0067,
 #                      Indefinite - not to be discontinued at0068
 #
+# Version 0.4 (issue 120, ADR-0016 amendment of 2026-12-14, second): the
+# allergy entry of the IPS draft template (CKM 1013.26.376, ADR-0024),
+# openEHR-EHR-EVALUATION.adverse_reaction_risk.v1, is a known archetype and is
+# Tier 1 like v2. Its ID was read from the ADL at CKM mirror commit f50b6225
+# (2023-09-11, revision 1.2.3, deprecated), the last commit that held it. The
+# rule reads no at-code of it. No rule reads CLUSTER.problem_qualifier.v1:
+# that template carries no course label (at0077) or episodicity (at0001), so
+# no problem reaches Tier 1 from it.
+#
 # Version 0.3 (issue 111, ADR-0016 amendment of 2026-12-14): no Tier 1 rule
 # reads the composition category. The CKM composition archetypes the project
 # uses fix it to event (ADR-0005), so Tier 1 comes from the entry archetype
@@ -51,7 +60,7 @@
 # resolution or is Inactive; that every adverse reaction risk and medication
 # summary is Tier 1 whatever its status; and that hereditary entries are in Tier 2 only.
 
-version: "0.3"
+version: "0.4"
 
 settings:
   # Days back from as_of that still count as recent.
@@ -64,6 +73,8 @@ settings:
 known_archetypes:
   - openEHR-EHR-EVALUATION.problem_diagnosis.v1
   - openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
+  # The IPS draft template (issue 120, ADR-0024).
+  - openEHR-EHR-EVALUATION.adverse_reaction_risk.v1
   - openEHR-EHR-EVALUATION.medication_summary.v1
   - openEHR-EHR-INSTRUCTION.medication_order.v3
   - openEHR-EHR-INSTRUCTION.service_request.v1
@@ -193,12 +204,14 @@ rules:
     description: >-
       Adverse reaction risk or medication summary entry, in a composition of
       any category. Both archetypes record a standing fact about the patient
-      rather than an episode. Replaces T1-PERSISTENT of version 0.2.
+      rather than an episode. Replaces T1-PERSISTENT of version 0.2;
+      version 0.4 adds adverse_reaction_risk.v1 of the IPS draft (issue 120).
     assign: [1]
     when:
       all:
         - any:
             - archetype: openEHR-EHR-EVALUATION.adverse_reaction_risk.v2
+            - archetype: openEHR-EHR-EVALUATION.adverse_reaction_risk.v1
             - archetype: openEHR-EHR-EVALUATION.medication_summary.v1
         - *not_hereditary
 

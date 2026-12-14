@@ -6,6 +6,10 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Rule file 0.4: `EVALUATION.adverse_reaction_risk.v1` of the IPS draft is a
+  known archetype and Tier 1, so one committed IPS composition reaches Tiers
+  0, 1 and 2; its problems cannot reach Tier 1, as the template has no course
+  label or episodicity (#120).
 - README: tier model 0.3 in the status, test counts refreshed.
 - `ehr_strata.eval.metrics`: recall@k, precision@k, graded nDCG@k, MRR,
   type 7 latency percentiles and a seeded percentile bootstrap, scored into

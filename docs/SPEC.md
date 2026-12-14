@@ -128,8 +128,8 @@ Components and their package paths:
 
 ## 6. Tier model
 
-Version 0.3 of the rules is in `rules/tier_model.yaml` (issues T3, #69 and
-#111).
+Version 0.4 of the rules is in `rules/tier_model.yaml` (issues T3, #69,
+#111 and #120).
 Summary:
 
 - **Tier 0:** entries in `event` compositions inside the current episode
@@ -139,7 +139,8 @@ Summary:
   composition category (the CKM problem list and medication list
   compositions are `event`, ADR-0005; decision of 2026-12-14, #111):
   problem/diagnosis entries marked chronic, acute-on-chronic or ongoing;
-  adverse reaction risk and medication summary entries; medication orders
+  adverse reaction risk (v2, and v1 of the IPS draft template, #120) and
+  medication summary entries; medication orders
   whose therapeutic direction has an indefinite duration (long-term).
 - **Tier 2:** family history entries; entries that contain a genomic variant
   result; any entry whose subject is a relative (`PARTY_RELATED`). The
@@ -160,7 +161,7 @@ Summary:
   in the rule file, and no others. Unknown archetype: Tier 0 if recent,
   otherwise unassigned and reported.
 - Compositions of category `episodic` or `persistent` have no tier rule in
-  v0.3: an entry there gets a tier only from a rule that reads the entry
+  v0.3 and v0.4: an entry there gets a tier only from a rule that reads the entry
   itself, and is otherwise unassigned and reported.
 - The two windows live in the rule file's `settings` and nowhere else:
   `recent_days` is 30 and `episode_window_days` is 14 (accepted by the fellow
@@ -177,6 +178,7 @@ CKM mirror at commit `1801d13`, 2026-12-10; see `data/SOURCES.md`):
 | Episodicity | `CLUSTER.problem_qualifier.v2` `at0001`: New `at0034`, Ongoing `at0035` |
 | Resolution | `EVALUATION.problem_diagnosis.v1` `at0030` Date/time of resolution |
 | Long-term medication | `CLUSTER.therapeutic_direction.v1` `at0066` Direction duration: Indefinite `at0067`, Indefinite - not to be discontinued `at0068` |
+| IPS draft (#120) | Its `CLUSTER.problem_qualifier.v1` carries only `at0003`, `at0083`, `at0089`, `at0071`: no course label or episodicity, so no problem reaches Tier 1 from it (ADR-0016) |
 | Entry subject | `ENTRY.subject` is `PARTY_RELATED` |
 | Archetype | e.g. `EVALUATION.family_history.v2` (the entry's, `provenance.archetype_node_id`) |
 | Contained archetype | e.g. `CLUSTER.genomic_variant_result.v1` in a slot of the entry (`contained_archetypes`) |
