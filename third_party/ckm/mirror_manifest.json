@@ -6,15 +6,22 @@
  "licence_note": "The mirror's LICENSE file names CC BY-SA 3.0 Unported; the archetype files themselves state CC BY-SA 4.0. See third_party/ckm/ATTRIBUTION.md.",
  "adl_file_count": 691,
  "detailed": [
+  "openEHR-EHR-ACTION.care_plan.v0",
+  "openEHR-EHR-ACTION.medication.v1",
+  "openEHR-EHR-ACTION.procedure.v1",
   "openEHR-EHR-CLUSTER.adverse_reaction_event.v1",
   "openEHR-EHR-CLUSTER.clinical_evidence.v1",
+  "openEHR-EHR-CLUSTER.device.v1",
   "openEHR-EHR-CLUSTER.dosage.v2",
   "openEHR-EHR-CLUSTER.family_prevalence.v1",
   "openEHR-EHR-CLUSTER.genomic_substitution_variant.v1",
   "openEHR-EHR-CLUSTER.genomic_variant_result.v1",
   "openEHR-EHR-CLUSTER.laboratory_test_analyte.v1",
   "openEHR-EHR-CLUSTER.problem_qualifier.v2",
+  "openEHR-EHR-CLUSTER.specimen.v1",
   "openEHR-EHR-CLUSTER.therapeutic_direction.v1",
+  "openEHR-EHR-CLUSTER.timing_daily.v1",
+  "openEHR-EHR-CLUSTER.timing_nondaily.v1",
   "openEHR-EHR-COMPOSITION.advance_care.v0",
   "openEHR-EHR-COMPOSITION.care_plan.v0",
   "openEHR-EHR-COMPOSITION.encounter.v1",
@@ -26,15 +33,22 @@
   "openEHR-EHR-COMPOSITION.therapeutic_precautions.v0",
   "openEHR-EHR-EVALUATION.absence.v2",
   "openEHR-EHR-EVALUATION.adverse_reaction_risk.v2",
+  "openEHR-EHR-EVALUATION.alcohol_consumption_summary.v1",
+  "openEHR-EHR-EVALUATION.clinical_synopsis.v1",
+  "openEHR-EHR-EVALUATION.device_summary.v0",
+  "openEHR-EHR-EVALUATION.estimated_date_delivery.v0",
   "openEHR-EHR-EVALUATION.exclusion_global.v1",
   "openEHR-EHR-EVALUATION.family_history.v2",
   "openEHR-EHR-EVALUATION.medication_summary.v1",
+  "openEHR-EHR-EVALUATION.pregnancy_summary.v0",
   "openEHR-EHR-EVALUATION.problem_diagnosis.v1",
   "openEHR-EHR-INSTRUCTION.medication_order.v3",
   "openEHR-EHR-INSTRUCTION.service_request.v1",
   "openEHR-EHR-OBSERVATION.blood_pressure.v2",
+  "openEHR-EHR-OBSERVATION.body_mass_index.v2",
   "openEHR-EHR-OBSERVATION.body_temperature.v2",
   "openEHR-EHR-OBSERVATION.body_weight.v2",
+  "openEHR-EHR-OBSERVATION.head_circumference.v1",
   "openEHR-EHR-OBSERVATION.height.v2",
   "openEHR-EHR-OBSERVATION.laboratory_test_result.v1",
   "openEHR-EHR-OBSERVATION.pulse.v2",
@@ -942,6 +956,122 @@
     "at0033",
     "at0034",
     "at0035"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "ACTION",
+     "occurrences": "1..1",
+     "text": "Care Plan"
+    },
+    {
+     "path": "/ism_transition[at0003]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care plan Need Identified"
+    },
+    {
+     "path": "/ism_transition[at0008]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Developed"
+    },
+    {
+     "path": "/ism_transition[at0034]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Postponed"
+    },
+    {
+     "path": "/ism_transition[at0033]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Cancelled"
+    },
+    {
+     "path": "/ism_transition[at0018]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Scheduled"
+    },
+    {
+     "path": "/ism_transition[at0006]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Commenced"
+    },
+    {
+     "path": "/ism_transition[at0020]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Reviewed"
+    },
+    {
+     "path": "/ism_transition[at0035]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Suspended"
+    },
+    {
+     "path": "/ism_transition[at0032]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Aborted"
+    },
+    {
+     "path": "/ism_transition[at0010]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Expired"
+    },
+    {
+     "path": "/ism_transition[at0013]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Care Plan Completed"
+    },
+    {
+     "path": "/description[at0019]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/description[at0019]/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Care Plan Name"
+    },
+    {
+     "path": "/description[at0019]/items[at0021]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/description[at0019]/items[at0025]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Reason"
+    },
+    {
+     "path": "/protocol[at0015]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0015]/items[at0016]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Care Plan ID"
+    },
+    {
+     "path": "/protocol[at0015]/items[at0017]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Expiry Date"
+    }
    ]
   },
   "openEHR-EHR-ACTION.health_education.v1": {
@@ -1121,6 +1251,350 @@
     "at0156",
     "at0157",
     "at0158"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "ACTION",
+     "occurrences": "1..1",
+     "text": "Medication management"
+    },
+    {
+     "path": "/ism_transition[at0109]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication recommended"
+    },
+    {
+     "path": "/ism_transition[at0145]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription awaiting authorisation"
+    },
+    {
+     "path": "/ism_transition[at0013]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication course postponed"
+    },
+    {
+     "path": "/ism_transition[at0012]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication course cancelled"
+    },
+    {
+     "path": "/ism_transition[at0150]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription cancelled"
+    },
+    {
+     "path": "/ism_transition[at0016]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication start date/condition set"
+    },
+    {
+     "path": "/ism_transition[at0153]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication authorised"
+    },
+    {
+     "path": "/ism_transition[at0002]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription issued"
+    },
+    {
+     "path": "/ism_transition[at0003]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription dispensed"
+    },
+    {
+     "path": "/ism_transition[at0106]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription re-authorised"
+    },
+    {
+     "path": "/ism_transition[at0010]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription re-issued"
+    },
+    {
+     "path": "/ism_transition[at0148]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication prepared"
+    },
+    {
+     "path": "/ism_transition[at0157]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication double checked"
+    },
+    {
+     "path": "/ism_transition[at0004]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication course commenced"
+    },
+    {
+     "path": "/ism_transition[at0041]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Minor change to order"
+    },
+    {
+     "path": "/ism_transition[at0005]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication reassessed"
+    },
+    {
+     "path": "/ism_transition[at0006]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Dose administered"
+    },
+    {
+     "path": "/ism_transition[at0018]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Dose administration omitted"
+    },
+    {
+     "path": "/ism_transition[at0044]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Dose administration deferred"
+    },
+    {
+     "path": "/ism_transition[at0158]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Dose administration aborted"
+    },
+    {
+     "path": "/ism_transition[at0008]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription supply delayed"
+    },
+    {
+     "path": "/ism_transition[at0009]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Administrations suspended"
+    },
+    {
+     "path": "/ism_transition[at0011]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription re-authorisation pending"
+    },
+    {
+     "path": "/ism_transition[at0015]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication course stopped"
+    },
+    {
+     "path": "/ism_transition[at0039]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Major change to order"
+    },
+    {
+     "path": "/ism_transition[at0151]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription invalid or expired"
+    },
+    {
+     "path": "/ism_transition[at0007]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Medication course completed"
+    },
+    {
+     "path": "/ism_transition[at0152]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Prescription fulfilled"
+    },
+    {
+     "path": "/description[at0017]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/description[at0017]/items[at0020]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Medication item"
+    },
+    {
+     "path": "/description[at0017]/items[at0104]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Medication details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.medication(-[a-zA-Z0-9_]+)*\\.v2"
+     ]
+    },
+    {
+     "path": "/description[at0017]/items[at0131]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Amount",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.medication_supply_amount(-[a-zA-Z0-9_]+)*\\.v0|openEHR-EHR-CLUSTER\\.medication_supply_amount(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.dosage(-[a-zA-Z0-9_]+)*\\.v2"
+     ]
+    },
+    {
+     "path": "/description[at0017]/items[at0156]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Clinical indication"
+    },
+    {
+     "path": "/description[at0017]/items[at0132]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Substitution"
+    },
+    {
+     "path": "/description[at0017]/items[at0133]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Substitution reason"
+    },
+    {
+     "path": "/description[at0017]/items[at0043]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Original scheduled date/time"
+    },
+    {
+     "path": "/description[at0017]/items[at0154]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Restart date/time"
+    },
+    {
+     "path": "/description[at0017]/items[at0155]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Restart criterion"
+    },
+    {
+     "path": "/description[at0017]/items[at0021]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Reason"
+    },
+    {
+     "path": "/description[at0017]/items[at0140]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Administration details"
+    },
+    {
+     "path": "/description[at0017]/items[at0140]/items[at0147]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Route"
+    },
+    {
+     "path": "/description[at0017]/items[at0140]/items[at0141]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Body site"
+    },
+    {
+     "path": "/description[at0017]/items[at0140]/items[at0142]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Structured body site",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.anatomical_location(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.anatomical_location_circle(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.anatomical_location_relative(-[a-zA-Z0-9_]+)*\\.v2"
+     ]
+    },
+    {
+     "path": "/description[at0017]/items[at0140]/items[at0143]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Administration method"
+    },
+    {
+     "path": "/description[at0017]/items[at0140]/items[at0144]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Administration device",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/description[at0017]/items[at0053]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Additional details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.medication_authorisation(-[a-zA-Z0-9_]+)*\\.v0|openEHR-EHR-CLUSTER\\.medication_authorisation(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/description[at0017]/items[at0033]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Patient guidance"
+    },
+    {
+     "path": "/description[at0017]/items[at0149]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Double-checked?"
+    },
+    {
+     "path": "/description[at0017]/items[at0025]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Sequence number"
+    },
+    {
+     "path": "/description[at0017]/items[at0024]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/protocol[at0030]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0030]/items[at0103]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Order ID"
+    },
+    {
+     "path": "/protocol[at0030]/items[at0085]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-ACTION.procedure.v1": {
@@ -1171,6 +1645,269 @@
     "at0072",
     "at0073",
     "at0074"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "ACTION",
+     "occurrences": "1..1",
+     "text": "Procedure"
+    },
+    {
+     "path": "/ism_transition[at0004]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure planned"
+    },
+    {
+     "path": "/ism_transition[at0034]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "X - Procedure planned"
+    },
+    {
+     "path": "/ism_transition[at0007]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure request sent"
+    },
+    {
+     "path": "/ism_transition[at0035]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "X - Procedure request sent"
+    },
+    {
+     "path": "/ism_transition[at0038]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure postponed"
+    },
+    {
+     "path": "/ism_transition[at0039]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure cancelled"
+    },
+    {
+     "path": "/ism_transition[at0036]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure scheduled"
+    },
+    {
+     "path": "/ism_transition[at0068]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure commenced"
+    },
+    {
+     "path": "/ism_transition[at0047]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure performed"
+    },
+    {
+     "path": "/ism_transition[at0040]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure suspended"
+    },
+    {
+     "path": "/ism_transition[at0041]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure aborted"
+    },
+    {
+     "path": "/ism_transition[at0043]",
+     "rm_type": "ISM_TRANSITION",
+     "occurrences": "1..1",
+     "text": "Procedure completed"
+    },
+    {
+     "path": "/description[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/description[at0001]/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Procedure name"
+    },
+    {
+     "path": "/description[at0001]/items[at0049]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/description[at0001]/items[at0070]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Indication"
+    },
+    {
+     "path": "/description[at0001]/items[at0072]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Intent"
+    },
+    {
+     "path": "/description[at0001]/items[at0065]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Method"
+    },
+    {
+     "path": "/description[at0001]/items[at0058]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Urgency"
+    },
+    {
+     "path": "/description[at0001]/items[at0063]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Body site"
+    },
+    {
+     "path": "/description[at0001]/items[at0003]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Procedure detail",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device(-[a-zA-Z0-9_]+)*\\.v.*|openEHR-EHR-CLUSTER\\.anatomical_location(-[a-zA-Z0-9_]+)*\\.v.*|openEHR-EHR-CLUSTER\\.anatomical_location_circle(-[a-zA-Z0-9_]+)*\\.v.*|openEHR-EHR-CLUSTER\\.anatomical_location_relative(-[a-zA-Z0-9_]+)*\\.v[2-9]"
+     ]
+    },
+    {
+     "path": "/description[at0001]/items[at0071]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Impact"
+    },
+    {
+     "path": "/description[at0001]/items[at0048]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Outcome"
+    },
+    {
+     "path": "/description[at0001]/items[at0069]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Procedural difficulty"
+    },
+    {
+     "path": "/description[at0001]/items[at0006]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Complication"
+    },
+    {
+     "path": "/description[at0001]/items[at0066]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Scheduled datetime"
+    },
+    {
+     "path": "/description[at0001]/items[at0073]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Start datetime"
+    },
+    {
+     "path": "/description[at0001]/items[at0060]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "End datetime"
+    },
+    {
+     "path": "/description[at0001]/items[at0061]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Total duration"
+    },
+    {
+     "path": "/description[at0001]/items[at0074]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pathway step duration"
+    },
+    {
+     "path": "/description[at0001]/items[at0062]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Multimedia",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.media_file(-[a-zA-Z0-9_]+)*\\.v.*"
+     ]
+    },
+    {
+     "path": "/description[at0001]/items[at0067]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Procedure type"
+    },
+    {
+     "path": "/description[at0001]/items[at0014]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Reason"
+    },
+    {
+     "path": "/description[at0001]/items[at0005]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/protocol[at0053]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0053]/items[at0054]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Requestor order identifier"
+    },
+    {
+     "path": "/protocol[at0053]/items[at0055]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Requestor",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/protocol[at0053]/items[at0056]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Receiver order identifier"
+    },
+    {
+     "path": "/protocol[at0053]/items[at0057]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Receiver",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/protocol[at0053]/items[at0064]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-ACTION.review.v0": {
@@ -2490,6 +3227,143 @@
     "at0025",
     "at0026",
     "at0027"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "CLUSTER",
+     "occurrences": "1..1",
+     "text": "Medical device"
+    },
+    {
+     "path": "/items[at0001]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Device name"
+    },
+    {
+     "path": "/items[at0003]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Type"
+    },
+    {
+     "path": "/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/items[at0009]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Properties",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/items[at0021]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Unique device identifier (UDI)"
+    },
+    {
+     "path": "/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Manufacturer"
+    },
+    {
+     "path": "/items[at0005]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date of manufacture"
+    },
+    {
+     "path": "/items[at0020]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Serial number"
+    },
+    {
+     "path": "/items[at0022]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Catalogue number"
+    },
+    {
+     "path": "/items[at0023]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Model number"
+    },
+    {
+     "path": "/items[at0006]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Batch/Lot number"
+    },
+    {
+     "path": "/items[at0025]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Software version"
+    },
+    {
+     "path": "/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date of expiry"
+    },
+    {
+     "path": "/items[at0024]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Other identifier"
+    },
+    {
+     "path": "/items[at0019]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Asset management",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device_details(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.device_details(-[a-zA-Z0-9_]+)*\\.v0"
+     ]
+    },
+    {
+     "path": "/items[at0018]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Components",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0026]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/items[at0027]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Multimedia",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.media_file(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0008]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    }
    ]
   },
   "openEHR-EHR-CLUSTER.device_details.v0": {
@@ -9435,6 +10309,215 @@
     "at0098",
     "at0099",
     "at0100"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "CLUSTER",
+     "occurrences": "1..1",
+     "text": "Specimen"
+    },
+    {
+     "path": "/items[at0029]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Specimen type"
+    },
+    {
+     "path": "/items[at0098]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Specimen label"
+    },
+    {
+     "path": "/items[at0097]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Specimen description"
+    },
+    {
+     "path": "/items[at0099]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Number of fragments"
+    },
+    {
+     "path": "/items[at0001]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Laboratory specimen identifier"
+    },
+    {
+     "path": "/items[at0088]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "External identifier"
+    },
+    {
+     "path": "/items[at0034]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date/time received"
+    },
+    {
+     "path": "/items[at0008]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Sampling context"
+    },
+    {
+     "path": "/items[at0027]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Physical properties",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.specimen_measurements(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.inspection_body_fluid(-[a-zA-Z0-9_]+)*\\.v0"
+     ]
+    },
+    {
+     "path": "/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Collection method"
+    },
+    {
+     "path": "/items[at0079]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Collection description"
+    },
+    {
+     "path": "/items[at0087]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Source site"
+    },
+    {
+     "path": "/items[at0013]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Structured source site",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.anatomical_location(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.anatomical_location_circle(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.anatomical_location_relative(-[a-zA-Z0-9_]+)*\\.v2"
+     ]
+    },
+    {
+     "path": "/items[at0015]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Collection date/time"
+    },
+    {
+     "path": "/items[at0005]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Hazard warning"
+    },
+    {
+     "path": "/items[at0067]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Collection setting"
+    },
+    {
+     "path": "/items[at0070]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Specimen collector identifier"
+    },
+    {
+     "path": "/items[at0071]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Specimen collector details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.person(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.organisation(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0083]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Additional details",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/items[at0080]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Number of containers"
+    },
+    {
+     "path": "/items[at0085]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Container details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.specimen_container(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0068]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Processing details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.specimen_preparation(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.specimen_preparation(-[a-zA-Z0-9_]+)*\\.v0"
+     ]
+    },
+    {
+     "path": "/items[at0100]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Storage details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.biobank_storage(-[a-zA-Z0-9_]+)*\\.v0|openEHR-EHR-CLUSTER\\.biobank_storage(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0093]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Transport details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.specimen_transport(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0096]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Digital representation",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.media_file(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/items[at0003]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Parent specimen identifier"
+    },
+    {
+     "path": "/items[at0042]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Specimen quality issue"
+    },
+    {
+     "path": "/items[at0041]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Adequacy for testing"
+    },
+    {
+     "path": "/items[at0045]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    }
    ]
   },
   "openEHR-EHR-CLUSTER.specimen_container.v1": {
@@ -9671,6 +10754,98 @@
     "at0038",
     "at0039",
     "at0040"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "CLUSTER",
+     "occurrences": "1..1",
+     "text": "Timing - daily"
+    },
+    {
+     "path": "/items[at0003]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Frequency"
+    },
+    {
+     "path": "/items[at0014]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Interval"
+    },
+    {
+     "path": "/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Specific time"
+    },
+    {
+     "path": "/items[at0027]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Timing description"
+    },
+    {
+     "path": "/items[at0023]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Exact timing critical?"
+    },
+    {
+     "path": "/items[at0024]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "As required"
+    },
+    {
+     "path": "/items[at0025]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "'As required' criterion"
+    },
+    {
+     "path": "/items[at0039]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Specific event"
+    },
+    {
+     "path": "/items[at0039]/items[at0026]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Event name"
+    },
+    {
+     "path": "/items[at0039]/items[at0040]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Time offset"
+    },
+    {
+     "path": "/items[at0035]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "On / off cycle"
+    },
+    {
+     "path": "/items[at0035]/items[at0036]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "On"
+    },
+    {
+     "path": "/items[at0035]/items[at0037]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Off"
+    },
+    {
+     "path": "/items[at0035]/items[at0038]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Repetitions"
+    }
    ]
   },
   "openEHR-EHR-CLUSTER.timing_nondaily.v1": {
@@ -9702,6 +10877,98 @@
     "at0020",
     "at0021",
     "at0022"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "CLUSTER",
+     "occurrences": "1..1",
+     "text": "Timing - non-daily"
+    },
+    {
+     "path": "/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Repetition interval"
+    },
+    {
+     "path": "/items[at0014]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Days per time period"
+    },
+    {
+     "path": "/items[at0022]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Activities per time period"
+    },
+    {
+     "path": "/items[at0001]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Specific date"
+    },
+    {
+     "path": "/items[at0003]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..7",
+     "text": "Specific day of week"
+    },
+    {
+     "path": "/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..31",
+     "text": "Specific day of month"
+    },
+    {
+     "path": "/items[at0021]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Timing description"
+    },
+    {
+     "path": "/items[at0006]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Specific event"
+    },
+    {
+     "path": "/items[at0006]/items[at0005]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Event name"
+    },
+    {
+     "path": "/items[at0006]/items[at0009]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Time offset"
+    },
+    {
+     "path": "/items[at0010]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "On / off cycle"
+    },
+    {
+     "path": "/items[at0010]/items[at0011]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "On"
+    },
+    {
+     "path": "/items[at0010]/items[at0012]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Off"
+    },
+    {
+     "path": "/items[at0010]/items[at0013]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Repetitions"
+    }
    ]
   },
   "openEHR-EHR-CLUSTER.tnm-pathological.v1": {
@@ -11025,6 +12292,272 @@
     "at0121",
     "at0122",
     "at0127"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "EVALUATION",
+     "occurrences": "1..1",
+     "text": "Alcohol consumption summary"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/items[at0089]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Overall status"
+    },
+    {
+     "path": "/data[at0001]/items[at0043]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Overall description"
+    },
+    {
+     "path": "/data[at0001]/items[at0015]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Regular consumption commenced"
+    },
+    {
+     "path": "/data[at0001]/items[at0080]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Daily consumption commenced"
+    },
+    {
+     "path": "/data[at0001]/items[at0114]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date first intoxicated"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Per episode"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0052]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Status"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0112]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episode description"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0081]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episode label"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0013]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episode start date"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0082]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episode end date"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0030]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pattern"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0097]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Binge drinking frequency"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0113]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Binge drinking description"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0110]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Alcohol free days"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0023]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Typical consumption (alcohol units)"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0122]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Typical consumption (mass)"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Per type"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0108]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Type"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0053]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0111]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Typical consumption (alcohol units)"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0127]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Typical consumption (mass)"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0077]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Type details",
+     "slot_includes": [
+      ".*|openEHR-EHR-CLUSTER\\.alcohol_consumption\\.v0"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0029]/items[at0069]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0025]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Number of quit attempts"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0014]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Quit date"
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0026]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Episode details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.cessation_attempts(-[a-zA-Z0-9_]+)*\\.v1|openEHR-EHR-CLUSTER\\.alcohol_consumption\\.v0"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0064]/items[at0087]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episode comment"
+    },
+    {
+     "path": "/data[at0001]/items[at0086]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Overall details",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0016]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Overall quit date"
+    },
+    {
+     "path": "/data[at0001]/items[at0019]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Overall comment"
+    },
+    {
+     "path": "/protocol[at0021]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0073]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/protocol[at0021]/items[at0071]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Quit date definition"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0085]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Quit attempt definition"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0079]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Lifetime non-drinker definition"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0075]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Current drinker definition"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0076]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Former drinker definition"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0104]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Alcohol unit definition (mass)"
+    },
+    {
+     "path": "/protocol[at0021]/items[at0022]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Last updated"
+    }
    ]
   },
   "openEHR-EHR-EVALUATION.art_cycle_summary.v1": {
@@ -11218,6 +12751,41 @@
     "at0002",
     "at0003",
     "at0004"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "EVALUATION",
+     "occurrences": "1..1",
+     "text": "Clinical Synopsis"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "List"
+    },
+    {
+     "path": "/data[at0001]/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Synopsis"
+    },
+    {
+     "path": "/protocol[at0003]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0003]/items[at0004]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-EVALUATION.communication_capability.v1": {
@@ -11429,6 +12997,134 @@
     "at0021",
     "at0022",
     "at0023"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "EVALUATION",
+     "occurrences": "1..1",
+     "text": "Device summary"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/items[at0020]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Device type"
+    },
+    {
+     "path": "/data[at0001]/items[at0002]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Status"
+    },
+    {
+     "path": "/data[at0001]/items[at0015]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Device details"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Device name"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0008]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Start date"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0012]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Body site"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0013]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Structured body site",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.anatomical_location(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0014]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0010]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Structured detail",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0021]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Multimedia",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.multimedia(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0009]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "End date"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0023]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "URI to original data"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]/items[at0019]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Next review due"
+    },
+    {
+     "path": "/protocol[at0016]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0016]/items[at0018]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    },
+    {
+     "path": "/protocol[at0016]/items[at0017]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Last updated"
+    }
    ]
   },
   "openEHR-EHR-EVALUATION.differential_diagnoses.v1": {
@@ -11498,6 +13194,95 @@
     "at0011",
     "at0012",
     "at0013"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "EVALUATION",
+     "occurrences": "1..1",
+     "text": "Estimated date of delivery (EDD)"
+    },
+    {
+     "path": "/data[at0002]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Item tree"
+    },
+    {
+     "path": "/data[at0002]/items[at0003]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "EDD by date of conception"
+    },
+    {
+     "path": "/data[at0002]/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "EDD by cycle"
+    },
+    {
+     "path": "/data[at0002]/items[at0006]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "By ultrasound"
+    },
+    {
+     "path": "/data[at0002]/items[at0006]/items[at0005]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date of ultrasound"
+    },
+    {
+     "path": "/data[at0002]/items[at0006]/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Gestation by scan"
+    },
+    {
+     "path": "/data[at0002]/items[at0006]/items[at0008]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "EDD by ultrasound"
+    },
+    {
+     "path": "/data[at0002]/items[at0009]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Agreed EDD"
+    },
+    {
+     "path": "/data[at0002]/items[at0009]/items[at0010]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "EDD"
+    },
+    {
+     "path": "/data[at0002]/items[at0009]/items[at0011]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Rationale"
+    },
+    {
+     "path": "/protocol[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Item tree"
+    },
+    {
+     "path": "/protocol[at0001]/items[at0013]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Last updated"
+    },
+    {
+     "path": "/protocol[at0001]/items[at0012]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-EVALUATION.ethnicity.v1": {
@@ -12984,6 +14769,332 @@
     "at0181",
     "at0182",
     "at0183"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "EVALUATION",
+     "occurrences": "1..1",
+     "text": "Pregnancy summary"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/items[at0181]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy status"
+    },
+    {
+     "path": "/data[at0001]/items[at0146]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy label"
+    },
+    {
+     "path": "/data[at0001]/items[at0158]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy confirmed"
+    },
+    {
+     "path": "/data[at0001]/items[at0083]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy synopsis"
+    },
+    {
+     "path": "/data[at0001]/items[at0104]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Assisted reproduction?"
+    },
+    {
+     "path": "/data[at0001]/items[at0105]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Assisted reproduction type"
+    },
+    {
+     "path": "/data[at0001]/items[at0094]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Early pregnancy outcome"
+    },
+    {
+     "path": "/data[at0001]/items[at0159]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy duration"
+    },
+    {
+     "path": "/data[at0001]/items[at0174]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Pregnancy end date"
+    },
+    {
+     "path": "/data[at0001]/items[at0178]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Multiple pregnancy?"
+    },
+    {
+     "path": "/data[at0001]/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Number of fetuses"
+    },
+    {
+     "path": "/data[at0001]/items[at0008]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Onset of labour"
+    },
+    {
+     "path": "/data[at0001]/items[at0096]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Induction method"
+    },
+    {
+     "path": "/data[at0001]/items[at0097]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Reason for induction"
+    },
+    {
+     "path": "/data[at0001]/items[at0022]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Augmentation method"
+    },
+    {
+     "path": "/data[at0001]/items[at0016]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Total duration of labor"
+    },
+    {
+     "path": "/data[at0001]/items[at0118]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Perineum"
+    },
+    {
+     "path": "/data[at0001]/items[at0157]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Episiotomy"
+    },
+    {
+     "path": "/data[at0001]/items[at0119]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Estimated blood loss"
+    },
+    {
+     "path": "/data[at0001]/items[at0175]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Place of outcome"
+    },
+    {
+     "path": "/data[at0001]/items[at0173]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Place category"
+    },
+    {
+     "path": "/data[at0001]/items[at0172]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Structured place of outcome",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.address(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0161]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Additional details",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.exam-placenta(-[a-zA-Z0-9_]+)*\\.v0"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0065]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Maternal complication"
+    },
+    {
+     "path": "/data[at0001]/items[at0065]/items[at0066]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Complication"
+    },
+    {
+     "path": "/data[at0001]/items[at0065]/items[at0068]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/data[at0001]/items[at0065]/items[at0067]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date/Time of onset"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Per infant"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0036]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Label/name"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0163]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Infant outcome"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0029]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date/time of delivery"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0037]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Assigned sex"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0160]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Birth detail",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.birth_detail(-[a-zA-Z0-9_]+)*\\.v0"
+     ]
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0045]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Presenting part"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0149]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Position"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0038]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Birthweight"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0109]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Feeding"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0165]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Neonatal outcome"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0170]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Neonatal summary"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0167]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date/time of neonatal death"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0166]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Age at neonatal death"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0061]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Newborn complication"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0061]/items[at0062]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Complication"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0061]/items[at0064]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Description"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0061]/items[at0063]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Date/time of onset"
+    },
+    {
+     "path": "/data[at0001]/items[at0028]/items[at0182]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/data[at0001]/items[at0183]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/protocol[at0081]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0081]/items[at0082]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Last updated"
+    },
+    {
+     "path": "/protocol[at0081]/items[at0164]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-EVALUATION.problem_diagnosis.v1": {
@@ -16290,6 +18401,89 @@
     "at0013",
     "at0014",
     "at0015"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "OBSERVATION",
+     "occurrences": "1..1",
+     "text": "Body mass index"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "HISTORY",
+     "occurrences": "1..1",
+     "text": "history"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]",
+     "rm_type": "EVENT",
+     "occurrences": "0..*",
+     "text": "Any event"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/data[at0003]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Single"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/data[at0003]/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "1..1",
+     "text": "Body mass index"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/data[at0003]/items[at0013]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Clinical interpretation"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/data[at0003]/items[at0012]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/state[at0014]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/events[at0002]/state[at0014]/items[at0011]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Confounding factors"
+    },
+    {
+     "path": "/protocol[at0005]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0005]/items[at0006]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Method"
+    },
+    {
+     "path": "/protocol[at0005]/items[at0010]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Formula"
+    },
+    {
+     "path": "/protocol[at0005]/items[at0015]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-OBSERVATION.body_segment_area.v1": {
@@ -21200,6 +23394,86 @@
     "at0010",
     "at0011",
     "at0012"
+   ],
+   "nodes": [
+    {
+     "path": "/",
+     "rm_type": "OBSERVATION",
+     "occurrences": "1..1",
+     "text": "Head circumference"
+    },
+    {
+     "path": "/data[at0001]",
+     "rm_type": "HISTORY",
+     "occurrences": "1..1",
+     "text": "Event Series"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]",
+     "rm_type": "EVENT",
+     "occurrences": "0..*",
+     "text": "Any event"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]/data[at0003]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]/data[at0003]/items[at0004]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Head circumference"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]/data[at0003]/items[at0007]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..1",
+     "text": "Comment"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]/state[at0008]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/data[at0001]/events[at0010]/state[at0008]/items[at0009]",
+     "rm_type": "ELEMENT",
+     "occurrences": "0..*",
+     "text": "Confounding factors"
+    },
+    {
+     "path": "/data[at0001]/events[at0011]",
+     "rm_type": "POINT_EVENT",
+     "occurrences": "0..1",
+     "text": "Birth"
+    },
+    {
+     "path": "/protocol[at0005]",
+     "rm_type": "ITEM_TREE",
+     "occurrences": "1..1",
+     "text": "Tree"
+    },
+    {
+     "path": "/protocol[at0005]/items[at0006]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..1",
+     "text": "Device",
+     "slot_includes": [
+      "openEHR-EHR-CLUSTER\\.device(-[a-zA-Z0-9_]+)*\\.v1"
+     ]
+    },
+    {
+     "path": "/protocol[at0005]/items[at0012]",
+     "rm_type": "CLUSTER",
+     "occurrences": "0..*",
+     "text": "Extension",
+     "slot_includes": [
+      ".*"
+     ]
+    }
    ]
   },
   "openEHR-EHR-OBSERVATION.hearing_screening_result.v0": {

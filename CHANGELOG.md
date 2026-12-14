@@ -370,6 +370,14 @@ Keep a Changelog; the project has not made a release yet.
   with the index database stopped. ADR-0022 amended; new AQL facts, among
   them which archetype node ids AQL takes, in `docs/openehr-client.md`
   (#36).
+- The 2020 IPS draft composition template (CKM 1013.26.376, root
+  `COMPOSITION.health_summary.v1`) in `third_party/ckm/templates/`, uploaded
+  by `strata templates upload` with the two section templates. 11 of its 40
+  archetypes are superseded or withdrawn in the CKM mirror; each is recorded
+  with the last mirror commit that held it, and the at-code drift is recorded
+  exactly (ADR-0024). Integration tests commit a synthetic composition with
+  entries inside its SECTIONs to EHRbase 2.40.0 and pin the paths EHRbase
+  reports (`templates/README.md`) (#5).
 - Licence policy amended (ADR-0010, 2026-12-14, #26): `tqdm` (MPL-2.0 AND
   MIT) is a runtime exception limited to the optional `model2vec` extra, and
   0BSD, Zlib and CC0-1.0 are permissive. `scripts/check_licences.py` reads a
