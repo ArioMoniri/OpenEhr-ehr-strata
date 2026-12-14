@@ -490,3 +490,105 @@ def test_the_command_needs_the_index_dsns_from_the_environment(
     argv += ["--out", str(tmp_path), "--ehrbase-url", "http://127.0.0.1:1/ehrbase"]
     assert harness.main(argv) == 2
     assert "STRATA_INDEX_READER_DSN" in capsys.readouterr().err
+
+
+# Review of PR 131: the guards each have a test of their own --------------------------
+
+
+def _key(n: int) -> tuple[str, str]:
+    record = CORPUS.records[n - 1]
+    return (record.provenance.composition_uid, record.provenance.entry_path)
+
+
+async def test_the_excluded_keys_are_exactly_the_tier2_entries_retrieved_or_not() -> None:
+    keys = await harness._tier2_keys(Tier2Records(), {EHR_A})
+    assert keys == frozenset({_key(7)})
+    both = await harness._tier2_keys(Tier2Records(), {EHR_A, EHR_B})
+    assert both == frozenset({_key(7), _key(8)})
+
+
+async def test_without_the_tier2_scope_a_tier2_entry_never_retrieved_leaves_the_relevant_set(
+    repo: Path, tmp_path: Path
+) -> None:
+    runs = await _run(repo, tmp_path / "out", [], tier2_scope=False)
+    load = _load()
+    questions = _questions()
+    rows = await harness.score_runs(
+        runs, questions, _truth(questions, load), load, tier_source=Tier2Records()
+    )
+    retrieved = {(i.composition_uid, i.entry_path) for q in runs[0].questions for i in q.items}
+    assert _key(7) not in retrieved and _key(1) in retrieved
+    assert rows[0].recall_at_k == 1.0
+
+
+async def test_the_tier2_assignment_is_read_only_with_the_tier2_scope() -> None:
+    class NoScope(Tier2Records):
+        tier2_scope = False
+
+    with pytest.raises(ValueError, match="Tier 2 scope"):
+        await harness._tier2_keys(NoScope(), {EHR_A})
+
+
+async def test_an_index_version_that_changes_during_a_run_is_refused(
+    repo: Path, tmp_path: Path
+) -> None:
+    class Drifting(Recording):
+        async def retrieve(self, req: RetrievalRequest, scope: Scope) -> LayeredContext:
+            ctx = await super().retrieve(req, scope)
+            moved = ctx.index_version.model_copy(update={"rules_version": f"v{len(self.calls)}"})
+            return ctx.model_copy(update={"index_version": moved})
+
+    calls: list[tuple[RetrievalRequest, Scope]] = []
+    retrievers = _retrievers(calls)
+    retrievers["tiered"] = Drifting(FakeTieredRetriever(CORPUS), calls)
+    ref, commit = _protocol(repo)
+    with pytest.raises(ValueError, match="index version"):
+        await harness.run_retrieval(
+            retrievers,
+            _questions(),
+            _load().eval_view(),
+            run_kind="pilot",
+            protocol=ref,
+            commit=commit,
+            out_dir=tmp_path / "out",
+        )
+
+
+async def test_a_manifest_of_another_cohort_is_refused_before_any_retrieval(
+    repo: Path, tmp_path: Path
+) -> None:
+    calls: list[tuple[RetrievalRequest, Scope]] = []
+    ref, commit = _protocol(repo)
+    other = _load().model_copy(update={"cohort": CohortRef(recipe="other", seed=1, size=2)})
+    with pytest.raises(ValueError, match="cohort"):
+        await harness.run_retrieval(
+            _retrievers(calls),
+            _questions(),
+            other.eval_view(),
+            run_kind="pilot",
+            protocol=ref,
+            commit=commit,
+            out_dir=tmp_path / "out",
+        )
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "commit", ["a" * 39, "a" * 41, "A" * 40, "g" * 40, " " + "a" * 40, "a" * 40 + "\n"]
+)
+async def test_only_a_40_hex_commit_is_accepted_before_any_retrieval(
+    repo: Path, tmp_path: Path, commit: str
+) -> None:
+    calls: list[tuple[RetrievalRequest, Scope]] = []
+    ref, _ = _protocol(repo)
+    with pytest.raises(ValueError, match="commit"):
+        await harness.run_retrieval(
+            _retrievers(calls),
+            _questions(),
+            _load().eval_view(),
+            run_kind="pilot",
+            protocol=ref,
+            commit=commit,
+            out_dir=tmp_path / "out",
+        )
+    assert calls == []
