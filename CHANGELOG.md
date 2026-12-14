@@ -6,6 +6,7 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- README: pilot result and its limitations.
 - Evaluation smoke run (#50): `make eval-smoke` and the workflow
   `.github/workflows/eval-smoke.yml` build ci50, run every arm and ablation of
   the pilot protocol with the harness and fail if a mode errors or
