@@ -415,10 +415,11 @@ def test_a_coded_value_outside_the_list_raises() -> None:
 def test_every_project_template_has_a_builder_entry() -> None:
     # The two SECTION-rooted IPS templates were dropped from the template set
     # (#121, ADR-0024): EHRbase 2.40.0 commits no clinical composition
-    # against them, so the registry has only the composition template.
-    assert set(BUILDERS) == {"International Patient Summary"}
+    # against them. The generated project template has its builder (#134).
+    assert set(BUILDERS) == {"International Patient Summary", "ehr_strata.project_summary.v0"}
     assert all(builder is not None for builder in BUILDERS.values())
     assert builder_for("International Patient Summary") is BUILDERS["International Patient Summary"]
+    assert builder_for("ehr_strata.project_summary.v0") is builders.build_project_summary
 
 
 @pytest.mark.parametrize("template_id", ["IPS Problem List", "IPS Allergies and Intolerances"])
@@ -508,3 +509,111 @@ def test_the_ips_builder_refuses_another_template() -> None:
             allergies=[],
             territory="GB",
         )
+
+
+# --- #134: instructions, activities and elements with a choice of types -------
+
+_ORDER = "/content[openEHR-EHR-INSTRUCTION.minimal.v1]"
+_ACTIVITY = f"{_ORDER}/activities[at0001]"
+_CHOICE = f"{_ACTIVITY}/description[at0002]/items[at0003]"
+
+
+def _with_instruction() -> dict[str, Any]:
+    """A test double: an INSTRUCTION whose activity has an element of two types."""
+    document = copy.deepcopy(MINIMAL_WEB_TEMPLATE)
+    choice = {
+        "id": "duration",
+        "name": "Duration",
+        "rmType": "ELEMENT",
+        "nodeId": "at0003",
+        "min": 0,
+        "max": 1,
+        "aqlPath": _CHOICE,
+        "children": [
+            {
+                "id": "coded_text_value",
+                "name": "Duration",
+                "rmType": "DV_CODED_TEXT",
+                "nodeId": "at0003",
+                "min": 1,
+                "max": 1,
+                "aqlPath": f"{_CHOICE}/value",
+                "inputs": [
+                    {
+                        "suffix": "code",
+                        "type": "CODED_TEXT",
+                        "list": [{"value": "at0004", "label": "Open"}],
+                        "terminology": "local",
+                    }
+                ],
+            },
+            {
+                "id": "text_value",
+                "name": "Duration",
+                "rmType": "DV_TEXT",
+                "nodeId": "at0003",
+                "min": 1,
+                "max": 1,
+                "aqlPath": f"{_CHOICE}/value",
+                "inputs": [{"type": "TEXT"}],
+            },
+        ],
+    }
+    document["tree"]["children"].insert(
+        2,
+        {
+            "id": "order",
+            "name": "Order",
+            "rmType": "INSTRUCTION",
+            "nodeId": "openEHR-EHR-INSTRUCTION.minimal.v1",
+            "min": 0,
+            "max": -1,
+            "aqlPath": _ORDER,
+            "children": [
+                {
+                    "id": "activity",
+                    "name": "Activity",
+                    "rmType": "ACTIVITY",
+                    "nodeId": "at0001",
+                    "min": 0,
+                    "max": -1,
+                    "aqlPath": _ACTIVITY,
+                    "children": [choice],
+                },
+            ],
+        },
+    )
+    return document
+
+
+CHOICE = ("order", "activity", "duration")
+
+
+def test_an_element_of_several_types_is_written_with_the_one_value_set() -> None:
+    draft = _draft(_with_instruction())
+    draft.set((*CHOICE, "coded_text_value"), Coded("Open"))
+    composition = draft.build()
+    (instruction,) = composition["content"]
+    (activity,) = instruction["activities"]
+    (element,) = activity["description"]["items"]
+    assert element["archetype_node_id"] == "at0003"
+    assert element["name"]["value"] == "Duration"
+    assert element["value"]["defining_code"]["code_string"] == "at0004"
+    known = {_strip_names(p) for p in WebTemplate.from_json(_with_instruction()).locatable_paths()}
+    assert {path for path, _ in _nodes(composition)} <= known
+
+
+def test_an_element_of_several_types_takes_one_value_only() -> None:
+    draft = _draft(_with_instruction())
+    draft.set((*CHOICE, "coded_text_value"), Coded("Open"))
+    draft.set((*CHOICE, "text_value"), Text("SYNTHETIC open"))
+    with pytest.raises(TemplateViolation, match="one value of one type"):
+        draft.build()
+
+
+def test_an_instruction_gets_a_synthetic_narrative_and_its_activity_an_action_pattern() -> None:
+    draft = _draft(_with_instruction())
+    draft.set((*CHOICE, "text_value"), Text("SYNTHETIC open"))
+    (instruction,) = draft.build()["content"]
+    assert instruction["narrative"] == {"_type": "DV_TEXT", "value": "SYNTHETIC Order"}
+    assert instruction["activities"][0]["action_archetype_id"] == "/.*/"

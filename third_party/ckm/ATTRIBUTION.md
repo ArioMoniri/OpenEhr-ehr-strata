@@ -6,13 +6,16 @@ Knowledge Manager (CKM) and is licensed under the
 (CC BY-SA 4.0), whose legal code is in `LICENSE` next to this file. It is not
 covered by the Apache-2.0 grant of the rest of the repository.
 
-- **Templates:** one operational template (OPT 1.4) in `templates/`,
-  downloaded from openEHR CKM, unmodified: the 2020 IPS draft composition
-  template. Details below. The two CKM IPS section templates that were here
-  were dropped on 2026-12-14 (#121, ADR-0024) and are no longer distributed.
-- **Archetypes:** the archetypes that template uses are embedded in the OPT
-  file (their definitions and term definitions, as CKM's OPT generator wrote
-  them). No ADL file is vendored.
+- **Templates:** two operational templates (OPT 1.4) in `templates/`: the
+  2020 IPS draft composition template, downloaded from openEHR CKM,
+  unmodified; and the project template `ehr_strata_project_summary.opt`,
+  generated from the CKM mirror's archetypes by
+  `scripts/build_project_template.py` (#134, ADR-0026). Details below. The
+  two CKM IPS section templates that were here were dropped on 2026-12-14
+  (#121, ADR-0024) and are no longer distributed.
+- **Archetypes:** the archetypes each template uses are embedded in its OPT
+  file (their definitions and English term definitions, as CKM's OPT
+  generator or the project's generator wrote them). No ADL file is vendored.
 - **Manifest:** `mirror_manifest.json` lists, for every ADL file of the CKM
   mirror at commit `1801d13`, its archetype ID, path, git blob ID, SHA-256,
   revision, lifecycle state and the at-codes it defines, and for the
@@ -23,9 +26,10 @@ covered by the Apache-2.0 grant of the rest of the repository.
   licence.
 
 Copyright of the archetypes is held by their authors and custodians as
-stated in each archetype (see the tables below). The template
-names no copyright holder or custodian (see below). Changes: none to the OPT
-file; the manifest is an extract.
+stated in each archetype (see the tables below). The IPS template
+names no copyright holder or custodian (see below). Changes: none to the IPS
+OPT file; the project template is an adaptation (see its section); the
+manifest is an extract.
 
 ## The CKM mirror and its licence statements
 
@@ -152,11 +156,54 @@ this repository says where its definition came from.
 | `openEHR-EHR-OBSERVATION.exclusion_pregnancy.v0` | 0.0.1-alpha | in_development | `local/archetypes/entry/observation/openEHR-EHR-OBSERVATION.exclusion_pregnancy.v0.adl` | `0ec04bd1` | `51455049` (2022-04-08) | none | © openEHR Foundation | CC BY-SA 4.0 | none |
 | `openEHR-EHR-OBSERVATION.imaging_exam_result.v0` | 0.0.1-alpha | in_development | `local/archetypes/entry/observation/openEHR-EHR-OBSERVATION.imaging_exam_result.v0.adl` | `af6126eb` | `35b492bd` (2022-05-19) | `openEHR-EHR-OBSERVATION.imaging_exam_result.v1` | © openEHR Foundation | CC BY-SA 4.0 | `at0005`, `at0007`, `at0009`, `at0010`, `at0011`, `at0012`, `at0013`, `at0024`, `at0032`, `at0033`, `at0034`, `at0035`, `at0036`, `at0037`, `at0038`, `at0039`, `at0040`, `at0053`, `at0054` |
 
+### ehr_strata_project_summary.opt
+
+| Field | Value |
+|---|---|
+| Template ID | `ehr_strata.project_summary.v0` |
+| Template UID | `7ba3ae8b-528a-5fc7-881e-117125229933` |
+| Concept | ehr-strata project summary |
+| Root archetype | `openEHR-EHR-COMPOSITION.health_summary.v1` |
+| Generator | `scripts/build_project_template.py` |
+| Source | `https://github.com/openEHR/CKM-mirror@1801d1317c2bdedfae19e039417d82dba1f86d2d` |
+| SHA-256 | `aaf65924f9d50354957446393b268be0b6af58c89b45145de6ed4595af50c873` |
+| Licence stated in the file | CC BY-SA 4.0 |
+| Licence | `CC BY-SA 4.0` |
+| Modification | adaptation: the archetypes' definitions and English term definitions, slots filled and entries placed in `content`; no element removed, renamed or narrowed (ADR-0026) |
+
+Generated in code from the ADL files of the archetypes below at the pinned
+commit (each read with `git cat-file` and checked against its git blob in
+`mirror_manifest.json`); the same bytes on every run. It is an adaptation of
+archetypes that state CC BY-SA 4.0 and is licensed CC BY-SA 4.0. The OPT
+records each archetype's revision and git blob in its `description`. Term
+bindings, annotations and languages other than English are not carried
+(ADR-0026). `EVALUATION.family_history.v2` is in development: no version of
+it is published at `1801d13`. Checked by
+`tests/unit/test_build_project_template.py` and
+`tests/unit/data/test_ckm_templates.py`.
+
+| Archetype ID | Revision | Lifecycle state | Path in the mirror | Mirror commit | Git blob | Copyright | Licence stated | At-codes not defined at the commit |
+|---|---|---|---|---|---|---|---|---|
+| `openEHR-EHR-CLUSTER.genomic_variant_result.v1` | 1.1.1 | published | `local/archetypes/cluster/openEHR-EHR-CLUSTER.genomic_variant_result.v1.adl` | `1801d13` | `b48d20ce6b30dd7341c1e792bd312bb4b98f7ad2` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-CLUSTER.laboratory_test_analyte.v1` | 1.2.3 | published | `local/archetypes/cluster/openEHR-EHR-CLUSTER.laboratory_test_analyte.v1.adl` | `1801d13` | `399a9e58cd2927015943b97ed5cc3d0e05f6708e` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-CLUSTER.problem_qualifier.v2` | 2.1.1 | published | `local/archetypes/cluster/openEHR-EHR-CLUSTER.problem_qualifier.v2.adl` | `1801d13` | `c192beeb0f0651f8cb6e9458420a769052808a16` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-CLUSTER.therapeutic_direction.v1` | 1.4.2 | published | `local/archetypes/cluster/openEHR-EHR-CLUSTER.therapeutic_direction.v1.adl` | `1801d13` | `01c1e8053990def9cd0c550a8fe62e5786fba869` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-COMPOSITION.health_summary.v1` | 1.0.4 | published | `local/archetypes/composition/openEHR-EHR-COMPOSITION.health_summary.v1.adl` | `1801d13` | `e33f8b6b072803a13a58bf2f57e23ae30f210fed` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-EVALUATION.adverse_reaction_risk.v2` | 2.0.2 | published | `local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.adverse_reaction_risk.v2.adl` | `1801d13` | `59017d06702b62198938b76f6a90b9211b5ad6db` | © Australian Digital Health Agency, openEHR Foundation, HL7 International, Nasjonal IKT | CC BY-SA 4.0 | none |
+| `openEHR-EHR-EVALUATION.family_history.v2` | 2.0.5-alpha | in_development | `local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.family_history.v2.adl` | `1801d13` | `170aeb9a326abb8349f8b6ecc9cdb8f9c97cf088` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-EVALUATION.medication_summary.v1` | 1.0.1 | published | `local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.medication_summary.v1.adl` | `1801d13` | `f58c1d129bf78f4149cbfe30476e9f2e0ac8ee2d` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-EVALUATION.problem_diagnosis.v1` | 1.7.4 | published | `local/archetypes/entry/evaluation/openEHR-EHR-EVALUATION.problem_diagnosis.v1.adl` | `1801d13` | `ca0ee99838f1fd0ba9918df6ae22c5caf6279248` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-INSTRUCTION.medication_order.v3` | 3.2.1 | published | `local/archetypes/entry/instruction/openEHR-EHR-INSTRUCTION.medication_order.v3.adl` | `1801d13` | `f37190f72ae6dd9787ae1faa63a710ab92cdd22d` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-OBSERVATION.body_weight.v2` | 2.1.12 | published | `local/archetypes/entry/observation/openEHR-EHR-OBSERVATION.body_weight.v2.adl` | `1801d13` | `6fe14039fb9da81f3a04fd903006388be615cb32` | © openEHR Foundation | CC BY-SA 4.0 | none |
+| `openEHR-EHR-OBSERVATION.laboratory_test_result.v1` | 1.2.8 | published | `local/archetypes/entry/observation/openEHR-EHR-OBSERVATION.laboratory_test_result.v1.adl` | `1801d13` | `c5c6d8e9c288b12299c8cbd06795b1c39d41774b` | © openEHR Foundation | CC BY-SA 4.0 | none |
+
 ## What the templates are, and are not, good for
 
 The IPS draft composition template is rooted in
 `openEHR-EHR-COMPOSITION.health_summary.v1` and holds its entries inside
 fourteen `SECTION.adhoc.v1` sections, three of them mandatory. EHRbase 2.40.0
 accepts it and commits compositions with entries inside its sections
-(`templates/README.md`). It is the template set's only template until a
-template on current archetypes replaces it (ADR-0024).
+(`templates/README.md`). The project template
+`ehr_strata_project_summary.opt` is on current archetypes of the mirror and
+holds one entry of each kind the tier rules read, directly in `content`
+(ADR-0026).

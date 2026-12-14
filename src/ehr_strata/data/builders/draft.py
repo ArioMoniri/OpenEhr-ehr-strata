@@ -50,6 +50,9 @@ SYNTHETIC_MARKER = "SYNTHETIC"
 RM_VERSION = "1.0.4"
 """Reference model release written into ``archetype_details``."""
 
+ANY_ACTION = "/.*/"
+"""``ACTIVITY.action_archetype_id`` written when the archetype does not constrain it."""
+
 _ENTRY_TYPES = frozenset({"OBSERVATION", "EVALUATION", "INSTRUCTION", "ACTION", "ADMIN_ENTRY"})
 _STRUCTURE_TYPES = _ENTRY_TYPES | {"SECTION", "CLUSTER", "EVENT", "POINT_EVENT", "ACTIVITY"}
 _LIST_ATTRIBUTES = frozenset({"content", "items", "events", "activities"})
@@ -477,6 +480,9 @@ class CompositionDraft:
             }
             self._attach(container, step.attribute, element)
             return
+        if node.rm_type == "ELEMENT" and step.node_id is not None:
+            self._render_choice(node, ids, step, container)
+            return
         if node.rm_type not in _STRUCTURE_TYPES or step.node_id is None:
             raise TemplateViolation(f"the builders cannot write a {node.rm_type} ({node.id!r})")
         rm_type = "POINT_EVENT" if node.rm_type == "EVENT" else node.rm_type
@@ -496,6 +502,12 @@ class CompositionDraft:
             created["encoding"] = _code_phrase("IANA_character-sets", "UTF-8")
             relative = self._subjects.get(ids)
             created["subject"] = relative.canonical() if relative else {"_type": "PARTY_SELF"}
+        if rm_type == "INSTRUCTION":
+            # RM attribute the web template leaves to the caller; not clinical content.
+            created["narrative"] = _text(f"{SYNTHETIC_MARKER} {node.name}")
+        if rm_type == "ACTIVITY":
+            # Any ACTION archetype may record this activity: the pattern EHRbase writes too.
+            created["action_archetype_id"] = ANY_ACTION
         if rm_type in {"SECTION", "CLUSTER"}:
             created["items"] = []
         self._attach(container, step.attribute, created)
@@ -504,6 +516,35 @@ class CompositionDraft:
             _finish_history(node, created)
         if rm_type == "POINT_EVENT" and "time" not in created:
             raise TemplateViolation(f"the mandatory time of the event {node.id!r} is missing")
+
+    def _render_choice(
+        self,
+        node: WebTemplateNode,
+        ids: tuple[str, ...],
+        step: Step,
+        container: dict[str, Any],
+    ) -> None:
+        """Write an ELEMENT whose value may be one of several data value types.
+
+        The web template lists one child per type, each at the ELEMENT's
+        ``/value``; exactly one of them may be set.
+        """
+        chosen = [
+            self._values[(*ids, child.id)]
+            for child in node.children
+            if (*ids, child.id) in self._values
+        ]
+        if len(chosen) != 1:
+            raise TemplateViolation(
+                f"the element {node.id!r} takes one value of one type, not {len(chosen)}"
+            )
+        element = {
+            "_type": "ELEMENT",
+            "name": _text(node.name),
+            "archetype_node_id": step.node_id,
+            "value": chosen[0],
+        }
+        self._attach(container, step.attribute, element)
 
 
 def _is_node_code(node_id: str) -> bool:
