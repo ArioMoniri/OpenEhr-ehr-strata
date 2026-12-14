@@ -1,0 +1,210 @@
+"""The composition builders against the real EHRbase 2.40.0 (issue 8).
+
+The web template is fetched from the running server after the project's
+templates are uploaded; the builder reads every path from it. Compositions
+are committed with EHRbase's default validation settings
+(``ehrbase.validation.*`` all on, see ADR-0004) and read back. Every text
+value is synthetic and marked so.
+
+Of the three project templates only "International Patient Summary" can hold
+a composition with clinical content on EHRbase 2.40.0 (``templates/README.md``),
+so that is the one committed here; the two SECTION templates are refused by
+``builder_for`` with the reason (see the unit tests).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ehr_strata.canonical import flatten
+from ehr_strata.data.builders import (
+    IPS_TEMPLATE_ID,
+    Allergy,
+    BodyWeight,
+    Problem,
+    Relative,
+    TemplateViolation,
+    WebTemplate,
+    build_international_patient_summary,
+)
+from ehr_strata.data.templates import find_templates, upload_templates
+from ehr_strata.openehr import Ehr, OpenEhrClient
+from ehr_strata.tiers import assign, load_rules
+
+pytestmark = [pytest.mark.integration, pytest.mark.anyio]
+
+TEMPLATES = Path("third_party/ckm/templates")
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+@pytest.fixture
+async def client(stack: Any) -> AsyncIterator[OpenEhrClient]:
+    async with OpenEhrClient(str(stack.ehrbase_url)) as openehr:
+        yield openehr
+
+
+@pytest.fixture
+async def template(client: OpenEhrClient, repo_root: Path) -> WebTemplate:
+    await upload_templates(client, find_templates(repo_root / TEMPLATES))
+    return WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
+
+
+@pytest.fixture
+async def ehr(client: OpenEhrClient) -> Ehr:
+    return await client.create_ehr()
+
+
+def _summary(template: WebTemplate, **overrides: Any) -> dict[str, Any]:
+    arguments: dict[str, Any] = {
+        "start_time": NOW - timedelta(days=1),
+        "problems": [
+            Problem("SYNTHETIC essential hypertension", onset=NOW - timedelta(days=3)),
+            Problem(
+                "SYNTHETIC familial hypercholesterolaemia",
+                about=Relative("mother"),
+                section="past_history_of_illnesses",
+            ),
+        ],
+        "allergies": [Allergy("SYNTHETIC penicillin", criticality="High")],
+        "body_weight": BodyWeight(72.5, "kg", NOW - timedelta(hours=2)),
+        "territory": "GB",
+    }
+    arguments.update(overrides)
+    return build_international_patient_summary(template, **arguments)
+
+
+def _nodes(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            for child in value if isinstance(value, list) else [value]:
+                if isinstance(child, dict) and "archetype_node_id" in child:
+                    child_path = f"{path}/{key}[{child['archetype_node_id']}]"
+                    yield child_path, child
+                    yield from _nodes(child, child_path)
+                elif isinstance(child, dict):
+                    yield from _nodes(child, f"{path}/{key}")
+
+
+def _strip_names(aql_path: str) -> str:
+    return re.sub(r" and name/value='[^']*'", "", aql_path)
+
+
+async def test_ehrbase_accepts_the_ips_builder_output(
+    client: OpenEhrClient, ehr: Ehr, template: WebTemplate
+) -> None:
+    composition = _summary(template)
+
+    created = await client.create_composition(ehr.ehr_id, composition)
+
+    stored = (await client.get_composition(ehr.ehr_id, created.uid)).data
+    assert stored is not None
+    assert stored["category"]["defining_code"]["code_string"] == "433"
+    assert stored["context"]["start_time"]["value"].startswith(
+        (NOW - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    )
+
+
+async def test_values_read_back_at_the_web_template_paths(
+    client: OpenEhrClient, ehr: Ehr, template: WebTemplate
+) -> None:
+    created = await client.create_composition(ehr.ehr_id, _summary(template))
+    paths = {
+        ("problem_list", "problem_diagnosis", "problem_diagnosis_name"): (
+            "SYNTHETIC essential hypertension"
+        ),
+        ("allergies_intolerances", "allergy_intolerance", "substance"): "SYNTHETIC penicillin",
+    }
+    for ids, expected in paths.items():
+        aql_path = template.node(*ids).aql_path
+        result = await client.query(
+            f"SELECT c{aql_path}/value FROM EHR e CONTAINS COMPOSITION c WHERE c/uid/value = $uid",
+            {"uid": created.uid},
+        )
+        assert [row[0] for row in result.rows] == [expected]
+
+    weight_path = template.node("vital_signs", "body_weight", "any_event", "weight").aql_path
+    result = await client.query(
+        f"SELECT c{weight_path}/magnitude, c{weight_path}/units "
+        "FROM EHR e CONTAINS COMPOSITION c WHERE c/uid/value = $uid",
+        {"uid": created.uid},
+    )
+    assert [list(row) for row in result.rows] == [[72.5, "kg"]]
+
+
+async def test_the_relative_entry_is_stored_with_party_related(
+    client: OpenEhrClient, ehr: Ehr, template: WebTemplate
+) -> None:
+    created = await client.create_composition(ehr.ehr_id, _summary(template))
+    path = template.node("past_history_of_illnesses", "problem_diagnosis").aql_path
+    result = await client.query(
+        f"SELECT c{path}/subject FROM EHR e CONTAINS COMPOSITION c WHERE c/uid/value = $uid",
+        {"uid": created.uid},
+    )
+    ((subject,),) = result.rows
+    assert subject["_type"] == "PARTY_RELATED"
+    assert subject["relationship"]["defining_code"]["code_string"] == "10"
+    assert subject["relationship"]["defining_code"]["terminology_id"]["value"] == "openehr"
+
+
+async def test_every_archetype_path_written_is_from_the_web_template(
+    template: WebTemplate,
+) -> None:
+    composition = _summary(template)
+    known = {_strip_names(path) for path in template.locatable_paths()}
+    names = template.locatable_names()
+
+    written = list(_nodes(composition))
+    assert len(written) > 10
+    for path, node in written:
+        assert path in known, path
+        if path in names:
+            assert node["name"]["value"] == names[path], path
+
+
+async def test_the_committed_entries_reach_tier_0_and_tier_2(
+    client: OpenEhrClient, ehr: Ehr, template: WebTemplate
+) -> None:
+    created = await client.create_composition(ehr.ehr_id, _summary(template))
+    version = await client.get_version(ehr.ehr_id, created.uid)
+    assert version.data is not None
+    result = flatten(version.data, ehr_id=ehr.ehr_id, time_committed=version.time_committed)
+    rules = load_rules()
+    tiers_by_archetype: dict[str, set[int]] = {}
+    for record in result.records:
+        assignment = assign(record, rules, NOW)
+        tiers = {int(tier) for tier in assignment.tiers}
+        tiers_by_archetype.setdefault(record.provenance.archetype_node_id, set()).update(tiers)
+        if record.subject_is_relative:
+            assert tiers == {2}
+
+    assert {0, 2} <= set().union(*tiers_by_archetype.values())
+    # Tier 1 cannot be reached with this template: its allergy entry is
+    # adverse_reaction_risk.v1 and its problem qualifier problem_qualifier.v1,
+    # both superseded (ADR-0024), while tier model 0.3 reads the v2 archetypes.
+    assert 1 not in set().union(*tiers_by_archetype.values())
+
+
+async def test_wrong_units_raise_before_anything_is_sent(template: WebTemplate) -> None:
+    with pytest.raises(TemplateViolation, match="unit"):
+        _summary(template, body_weight=BodyWeight(72.5, "g", NOW))
+
+
+async def test_a_missing_mandatory_section_raises_before_anything_is_sent(
+    template: WebTemplate,
+) -> None:
+    with pytest.raises(TemplateViolation, match="mandatory"):
+        _summary(template, allergies=[])
+
+
+async def test_two_problems_in_one_section_raise(template: WebTemplate) -> None:
+    with pytest.raises(TemplateViolation, match="already"):
+        _summary(
+            template,
+            problems=[Problem("SYNTHETIC one"), Problem("SYNTHETIC two")],
+        )

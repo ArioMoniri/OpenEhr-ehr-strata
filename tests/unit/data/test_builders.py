@@ -1,0 +1,425 @@
+"""Unit tests for ``ehr_strata.data.builders`` (issue 8).
+
+No server here. The web template below is the one EHRbase 2.40.0 returns for
+the EHRbase test template ``minimal_observation.en.v1``
+(``third_party/ehrbase/test-templates/minimal_observation.opt``), cut down to
+the keys the builders read. ``_with_quantity`` turns a copy of it into a test
+double whose one element is a mandatory ``DV_QUANTITY`` in kg, to test unit
+and mandatory checks without a CKM-derived template in the test tree. The
+builders against the real IPS template and the real EHRbase are tested in
+``tests/integration/test_builders.py``.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from ehr_strata.data.builders import (
+    BUILDERS,
+    CompositionDraft,
+    Coded,
+    DateTime,
+    NotCommittableTemplateError,
+    NotSyntheticError,
+    Quantity,
+    Relative,
+    TemplateViolation,
+    Text,
+    WebTemplate,
+    builder_for,
+)
+
+START = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+_SUBJECT_INPUTS = [{"suffix": "id", "type": "TEXT"}, {"suffix": "name", "type": "TEXT"}]
+
+MINIMAL_WEB_TEMPLATE: dict[str, Any] = {
+    "templateId": "minimal_observation.en.v1",
+    "defaultLanguage": "en",
+    "languages": ["en"],
+    "tree": {
+        "id": "minimal",
+        "name": "Minimal",
+        "rmType": "COMPOSITION",
+        "nodeId": "openEHR-EHR-COMPOSITION.minimal.v1",
+        "min": 1,
+        "max": 1,
+        "children": [
+            {
+                "id": "category",
+                "name": "category",
+                "rmType": "DV_CODED_TEXT",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/category",
+                "inputs": [
+                    {
+                        "suffix": "code",
+                        "type": "CODED_TEXT",
+                        "list": [{"value": "433", "label": "event"}],
+                        "terminology": "openehr",
+                    }
+                ],
+                "inContext": True,
+            },
+            {
+                "id": "minimal",
+                "name": "Minimal",
+                "rmType": "OBSERVATION",
+                "nodeId": "openEHR-EHR-OBSERVATION.minimal.v1",
+                "min": 0,
+                "max": -1,
+                "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]",
+                "children": [
+                    {
+                        "id": "text",
+                        "name": "text",
+                        "rmType": "DV_TEXT",
+                        "nodeId": "at0004",
+                        "min": 0,
+                        "max": 1,
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/data[at0001]"
+                        "/events[at0002]/data[at0003]/items[at0004]/value",
+                        "inputs": [{"type": "TEXT"}],
+                    },
+                    {
+                        "id": "time",
+                        "name": "time",
+                        "rmType": "DV_DATE_TIME",
+                        "min": 1,
+                        "max": 1,
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/data[at0001]"
+                        "/events[at0002]/time",
+                        "inputs": [{"type": "DATETIME"}],
+                        "inContext": True,
+                    },
+                    {
+                        "id": "subject",
+                        "name": "subject",
+                        "rmType": "PARTY_PROXY",
+                        "min": 1,
+                        "max": 1,
+                        "aqlPath": "/content[openEHR-EHR-OBSERVATION.minimal.v1]/subject",
+                        "inputs": _SUBJECT_INPUTS,
+                        "inContext": True,
+                    },
+                ],
+            },
+            {
+                "id": "context",
+                "name": "context",
+                "rmType": "EVENT_CONTEXT",
+                "min": 1,
+                "max": 1,
+                "aqlPath": "/context",
+                "children": [
+                    {
+                        "id": "start_time",
+                        "name": "start_time",
+                        "rmType": "DV_DATE_TIME",
+                        "min": 1,
+                        "max": 1,
+                        "aqlPath": "/context/start_time",
+                        "inContext": True,
+                    },
+                    {
+                        "id": "setting",
+                        "name": "setting",
+                        "rmType": "DV_CODED_TEXT",
+                        "min": 1,
+                        "max": 1,
+                        "aqlPath": "/context/setting",
+                        "inContext": True,
+                    },
+                ],
+            },
+        ],
+    },
+}
+
+TEXT = ("minimal", "text")
+TIME = ("minimal", "time")
+
+
+def _with_quantity() -> dict[str, Any]:
+    """A test double: the minimal template with its element a mandatory DV_QUANTITY in kg."""
+    document = copy.deepcopy(MINIMAL_WEB_TEMPLATE)
+    element = document["tree"]["children"][1]["children"][0]
+    element.update(
+        {
+            "rmType": "DV_QUANTITY",
+            "min": 1,
+            "inputs": [
+                {"suffix": "magnitude", "type": "DECIMAL"},
+                {
+                    "suffix": "unit",
+                    "type": "CODED_TEXT",
+                    "list": [
+                        {
+                            "value": "kg",
+                            "label": "kg",
+                            "validation": {
+                                "range": {"min": 0.0, "minOp": ">=", "max": 1000.0, "maxOp": "<="}
+                            },
+                        }
+                    ],
+                },
+            ],
+        }
+    )
+    return document
+
+
+def _draft(document: dict[str, Any] | None = None) -> CompositionDraft:
+    return CompositionDraft(
+        WebTemplate.from_json(document or MINIMAL_WEB_TEMPLATE),
+        start_time=START,
+        setting="other care",
+        composer="SYNTHETIC composer",
+        territory="GB",
+    )
+
+
+def _nodes(node: Any, path: str = "") -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every LOCATABLE in a canonical composition with its path, predicates by node id only."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            children = value if isinstance(value, list) else [value]
+            for child in children:
+                if isinstance(child, dict) and "archetype_node_id" in child:
+                    child_path = f"{path}/{key}[{child['archetype_node_id']}]"
+                    yield child_path, child
+                    yield from _nodes(child, child_path)
+                elif isinstance(child, dict):
+                    yield from _nodes(child, f"{path}/{key}")
+
+
+def _strip_names(aql_path: str) -> str:
+    return re.sub(r" and name/value='[^']*'", "", aql_path)
+
+
+# --- the composition ---------------------------------------------------------
+
+
+def test_builds_category_context_start_time_and_setting_from_the_web_template() -> None:
+    draft = _draft()
+    draft.set(TEXT, Text("SYNTHETIC note"))
+    draft.set(TIME, DateTime(START))
+    composition = draft.build()
+
+    assert composition["_type"] == "COMPOSITION"
+    assert composition["archetype_node_id"] == "openEHR-EHR-COMPOSITION.minimal.v1"
+    assert composition["archetype_details"]["template_id"]["value"] == "minimal_observation.en.v1"
+    assert composition["category"]["defining_code"] == {
+        "_type": "CODE_PHRASE",
+        "terminology_id": {"_type": "TERMINOLOGY_ID", "value": "openehr"},
+        "code_string": "433",
+    }
+    assert composition["category"]["value"] == "event"
+    assert composition["context"]["start_time"]["value"] == "2026-12-01T09:30:00+00:00"
+    assert composition["context"]["setting"]["defining_code"]["code_string"] == "238"
+    assert composition["context"]["setting"]["value"] == "other care"
+    assert composition["territory"]["code_string"] == "GB"
+    assert composition["composer"] == {"_type": "PARTY_IDENTIFIED", "name": "SYNTHETIC composer"}
+
+
+def test_writes_the_element_and_the_rm_structure_the_web_template_path_names() -> None:
+    draft = _draft()
+    draft.set(TEXT, Text("SYNTHETIC note"))
+    draft.set(TIME, DateTime(START))
+    (observation,) = draft.build()["content"]
+
+    assert observation["_type"] == "OBSERVATION"
+    assert observation["subject"] == {"_type": "PARTY_SELF"}
+    history = observation["data"]
+    assert (history["_type"], history["archetype_node_id"]) == ("HISTORY", "at0001")
+    assert history["origin"]["value"] == "2026-12-01T09:30:00+00:00"
+    (event,) = history["events"]
+    assert (event["_type"], event["archetype_node_id"]) == ("POINT_EVENT", "at0002")
+    assert event["time"]["value"] == "2026-12-01T09:30:00+00:00"
+    (element,) = event["data"]["items"]
+    assert element["archetype_node_id"] == "at0004"
+    assert element["name"]["value"] == "text"
+    assert element["value"] == {"_type": "DV_TEXT", "value": "SYNTHETIC note"}
+
+
+def test_every_archetype_path_written_is_one_the_web_template_gives() -> None:
+    draft = _draft()
+    draft.set(TEXT, Text("SYNTHETIC note"))
+    draft.set(TIME, DateTime(START))
+    composition = draft.build()
+    template = WebTemplate.from_json(MINIMAL_WEB_TEMPLATE)
+    known = {_strip_names(path) for path in template.locatable_paths()}
+
+    written = [path for path, _ in _nodes(composition)]
+    assert written
+    assert set(written) <= known
+
+
+def test_the_builder_sources_type_no_archetype_id_or_at_code() -> None:
+    """Paths, archetype IDs and at-codes come from the web template, never from the code."""
+    import ehr_strata.data.builders as package
+    from importlib import resources
+
+    sources = [
+        entry.read_text(encoding="utf-8")
+        for entry in resources.files(package).iterdir()
+        if entry.name.endswith(".py")
+    ]
+    assert sources
+    for source in sources:
+        assert re.search(r"openEHR-EHR-", source) is None
+        assert re.search(r"\bat[0-9]{4}\b", source) is None
+        assert re.search(r"\[at[0-9]", source) is None
+
+
+def test_a_relative_subject_is_party_related_with_a_coded_relationship() -> None:
+    draft = _draft()
+    draft.set(TEXT, Text("SYNTHETIC note"))
+    draft.set(TIME, DateTime(START))
+    draft.set_subject(("minimal",), Relative("mother"))
+    (observation,) = draft.build()["content"]
+
+    assert observation["subject"] == {
+        "_type": "PARTY_RELATED",
+        "name": "SYNTHETIC relative",
+        "relationship": {
+            "_type": "DV_CODED_TEXT",
+            "value": "mother",
+            "defining_code": {
+                "_type": "CODE_PHRASE",
+                "terminology_id": {"_type": "TERMINOLOGY_ID", "value": "openehr"},
+                "code_string": "10",
+            },
+        },
+    }
+
+
+def test_an_unknown_relationship_is_refused() -> None:
+    with pytest.raises(ValueError, match="relationship"):
+        Relative("third cousin twice removed")
+
+
+def test_an_unknown_setting_is_refused() -> None:
+    with pytest.raises(ValueError, match="setting"):
+        CompositionDraft(
+            WebTemplate.from_json(MINIMAL_WEB_TEMPLATE),
+            start_time=START,
+            setting="spaceship",
+            composer="SYNTHETIC composer",
+            territory="GB",
+        )
+
+
+def test_a_naive_start_time_is_refused() -> None:
+    with pytest.raises(TemplateViolation, match="time zone"):
+        CompositionDraft(
+            WebTemplate.from_json(MINIMAL_WEB_TEMPLATE),
+            start_time=datetime(2026, 12, 1, 9, 30),
+            setting="other care",
+            composer="SYNTHETIC composer",
+            territory="GB",
+        )
+
+
+# --- values that break the template raise before anything is sent -----------
+
+
+def test_wrong_units_raise() -> None:
+    draft = _draft(_with_quantity())
+    with pytest.raises(TemplateViolation, match="unit"):
+        draft.set(TEXT, Quantity(70.0, "[lb_av]"))
+
+
+def test_a_magnitude_out_of_range_raises() -> None:
+    draft = _draft(_with_quantity())
+    with pytest.raises(TemplateViolation, match="range"):
+        draft.set(TEXT, Quantity(1000.5, "kg"))
+
+
+def test_a_quantity_in_range_with_allowed_units_is_written_as_a_number() -> None:
+    draft = _draft(_with_quantity())
+    draft.set(TEXT, Quantity(72.5, "kg"))
+    draft.set(TIME, DateTime(START))
+    (observation,) = draft.build()["content"]
+    (element,) = observation["data"]["events"][0]["data"]["items"]
+    assert element["value"] == {"_type": "DV_QUANTITY", "magnitude": 72.5, "units": "kg"}
+
+
+def test_a_missing_mandatory_element_raises_on_build() -> None:
+    draft = _draft(_with_quantity())
+    draft.set(TIME, DateTime(START))
+    with pytest.raises(TemplateViolation, match="mandatory"):
+        # The observation exists (its time is set) but its element is not.
+        draft.build()
+
+
+def test_a_value_of_the_wrong_type_raises() -> None:
+    draft = _draft()
+    with pytest.raises(TemplateViolation, match="DV_TEXT"):
+        draft.set(TEXT, Quantity(1.0, "kg"))
+
+
+def test_a_path_the_web_template_does_not_have_raises() -> None:
+    draft = _draft()
+    with pytest.raises(TemplateViolation, match="no node"):
+        draft.set(("minimal", "no_such_element"), Text("SYNTHETIC note"))
+
+
+def test_setting_the_same_element_twice_raises() -> None:
+    draft = _draft()
+    draft.set(TEXT, Text("SYNTHETIC one"))
+    with pytest.raises(TemplateViolation, match="already"):
+        draft.set(TEXT, Text("SYNTHETIC two"))
+
+
+def test_free_text_must_be_marked_synthetic() -> None:
+    draft = _draft()
+    with pytest.raises(NotSyntheticError):
+        draft.set(TEXT, Text("Hypertension"))
+
+
+def test_a_coded_value_outside_the_list_raises() -> None:
+    document = copy.deepcopy(MINIMAL_WEB_TEMPLATE)
+    element = document["tree"]["children"][1]["children"][0]
+    element["rmType"] = "DV_CODED_TEXT"
+    element["inputs"] = [
+        {
+            "suffix": "code",
+            "type": "CODED_TEXT",
+            "list": [{"value": "at0005", "label": "Present"}],
+            "terminology": "local",
+        }
+    ]
+    draft = _draft(document)
+    with pytest.raises(TemplateViolation, match="not one of"):
+        draft.set(TEXT, Coded("Absent"))
+    draft.set(TEXT, Coded("Present"))
+    draft.set(TIME, DateTime(START))
+    (observation,) = draft.build()["content"]
+    (element_out,) = observation["data"]["events"][0]["data"]["items"]
+    assert element_out["value"]["defining_code"]["code_string"] == "at0005"
+    assert element_out["value"]["value"] == "Present"
+
+
+# --- one builder per template -------------------------------------------------
+
+
+def test_every_project_template_has_a_builder_entry() -> None:
+    assert set(BUILDERS) == {
+        "International Patient Summary",
+        "IPS Problem List",
+        "IPS Allergies and Intolerances",
+    }
+
+
+@pytest.mark.parametrize("template_id", ["IPS Problem List", "IPS Allergies and Intolerances"])
+def test_the_section_templates_are_refused_with_the_reason(template_id: str) -> None:
+    with pytest.raises(NotCommittableTemplateError, match="SECTION"):
+        builder_for(template_id)
