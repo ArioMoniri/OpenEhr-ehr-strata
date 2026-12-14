@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from datetime import UTC, datetime
 
 import pytest
@@ -382,3 +383,22 @@ def test_bootstrap_bounds_ordered_and_within_data(values: list[float], seed: int
     low, high = bootstrap_ci(values, seed=seed, resamples=200)
     # The mean of resampled values carries one rounding step.
     assert min(values) - 1e-12 <= low <= high <= max(values) + 1e-12
+
+
+def test_bootstrap_matches_an_independent_reference_loop() -> None:
+    values = [((i * 37) % 101) / 101 for i in range(17)]
+    seed, resamples = 11, 3000
+    rng = random.Random(seed)
+    n = len(values)
+    means = sorted(
+        math.fsum(values[rng.randrange(n)] for _ in range(n)) / n for _ in range(resamples)
+    )
+
+    def type7(p: float) -> float:
+        h = (len(means) - 1) * p
+        lo = math.floor(h)
+        hi = min(lo + 1, len(means) - 1)
+        return means[lo] + (h - lo) * (means[hi] - means[lo])
+
+    expected = (type7(0.025), type7(0.975))
+    assert bootstrap_ci(values, seed=seed, resamples=resamples) == pytest.approx(expected)

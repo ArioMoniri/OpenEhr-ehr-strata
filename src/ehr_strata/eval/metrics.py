@@ -224,7 +224,9 @@ def result_row(
 
     Raises:
         ValueError: if a run without Tier 2 has no ``tier2_keys``, or no
-            question has a relevant item.
+            question has a relevant item, or (through ``ResultRow``) a
+            bootstrap interval misses its point estimate, which can happen
+            with very few resamples; such a row is refused, never clamped.
     """
     if not run.tier2_included and tier2_keys is None:
         raise ValueError("a run without Tier 2 needs the index's tier assignment (tier2_keys)")
