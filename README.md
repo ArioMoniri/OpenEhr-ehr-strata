@@ -6,10 +6,76 @@ linked tiers (Tier 0 acute, Tier 1 chronic, Tier 2 hereditary) and returns them
 in the order a clinician reads a record. It is a fellowship project for openEHR
 International.
 
-**Status: early development.** This repository currently holds the planning
-documents, the package skeleton and a Compose stack that starts EHRbase and an
-empty index database. There is no ingestion or retrieval yet. Nothing here is
-ready for use.
+**Status: in development (December 2026).** Ingestion, the tier model, the
+per-tier index, cross-tier links and all three retrieval modes are built and
+tested against a real EHRbase. The synthetic cohort and the evaluation have not
+been run yet, so there are **no evaluation results** so far. Nothing here is
+ready for clinical use.
+
+## Results so far
+
+These are engineering results: what is built and how it was verified, not
+evaluation findings. Measured on `main` at `1f21e6a` (2026-12-14).
+
+| Check | Result |
+|---|---|
+| Lint, format | clean |
+| Type check (`mypy --strict`) | no issues in 60 source files |
+| Unit, contract and property tests | 3,564 passed |
+| Integration tests against EHRbase 2.40.0 (no mocks) | 431 passed, none skipped |
+| Licence check | 42 distributions pass, 2 by recorded exceptions (ADR-0010) |
+
+What works:
+
+- **Ingestion.** A worker reads compositions through the openEHR REST API and
+  AQL, assigns tiers from `rules/tier_model.yaml` and writes one index schema
+  per tier. A failed or interrupted cycle withdraws records rather than show
+  them in the wrong tier; the index can be dropped and rebuilt from EHRbase.
+- **Cross-tier links.** A link builder joins records across tiers by shared
+  codes, folders, compositions and family relationships.
+- **Retrieval.** Three modes behind one contract: two flat baselines (vector
+  search, and AQL) and the tiered mode, which enters at current Tier 0
+  records by fused vector and text search (reciprocal rank fusion) and follows
+  stored links into Tier 1 and then Tier 2. Every returned item carries its
+  composition UID and path.
+- **Tier 2 access control.** Tier 2 has its own index and database role; it is
+  read only by callers with the Tier 2 scope, and links into a relative's
+  record are closed by default.
+- **Evaluation formats.** Question sets, ground truth, run files, ratings and
+  results are hashed so later edits show. A pilot runs on development
+  questions only and cannot be relabelled as final. Metrics (precision,
+  recall, nDCG, MRR, latency percentiles, bootstrap confidence intervals) are
+  defined in [`docs/eval/FORMATS.md`](docs/eval/FORMATS.md).
+- **Templates.** The CKM International Patient Summary draft (2020) uploads to
+  EHRbase, and entries inside its sections commit and read back.
+
+Measured performance (local stack, tiered mode, all tiers in scope):
+
+| Corpus | Results per tier | Store calls | Time per search |
+|---|---|---|---|
+| Standard test corpus | 10 | 13 | 8.9 ms |
+| One synthetic EHR, 960 records | 10 | 28 | 35 ms |
+| One synthetic EHR, 960 records | 100 | 208 | 148 ms |
+
+Link building over 1,000 records: 2.4 s and 10 MB, down from 184 s and 3.4 GB
+before groups were bounded (#31).
+
+## Known limits and performance work needed
+
+| Item | Effect | Issue |
+|---|---|---|
+| Tier 1 rules require the composition category `persistent`, which CKM templates never set | Tier 1 is nearly empty until fixed; must be fixed before any evaluation | #111 |
+| One record look-up per returned item | Dominates search time (200 of 208 calls at 100 per tier); a batched look-up is needed | #103 |
+| Vector index (HNSW) recall not yet measured | Flat vector search may miss records at scale | #103 |
+| A record only in Tier 0's past band is never returned | Lower recall for older acute events | #102 |
+| Link groups above `max_group_size` (64) get no group edges | Recall depends on a provisional bound | #86 |
+| No AQL-ordered baseline, no archetype fallback | One baseline arm missing from the comparison | #108 |
+| Entry paths can show that a hidden Tier 2 sibling exists | Accepted residual; listed in the protocol's threat notes | #105 |
+| IPS draft template states no licence; 11 of its archetypes are superseded in CKM | Licence to confirm with the openEHR Foundation | #5 |
+
+Next: the synthetic cohort (#8, #12, #13, #14), then a pilot on development
+questions with automatic metrics only (#47 to #50), committed protocol first.
+The full evaluation needs supervisor sign-off of the protocol (#46).
 
 ## Scope and non-goals
 
