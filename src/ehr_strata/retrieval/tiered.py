@@ -43,7 +43,7 @@ What it does, for a request ``req`` and a scope ``scope``:
 4. **Scores of expanded items.** The relevance of a candidate first found
    at a hop is the largest, over the edges of that hop that reach it, of
    ``source relevance * edge weight * link_decay``, with the weight clipped
-   to ``[0, 1]`` (a non-finite weight counts as 0) and the source's
+   to ``[0, 1]`` and the source's
    relevance its own (fused, for an entry item; propagated, for an
    expanded one), before time weighting. One relation counts once
    (ADR-0020): edges are combined by the maximum, never summed. Each
@@ -215,10 +215,8 @@ class _Listed:
 
 
 def _weight(edge: Edge) -> float:
-    w = edge.weight
-    if not math.isfinite(w):
-        return 0.0
-    return min(1.0, max(0.0, w))
+    # Edge refuses non-finite weights; a weight outside [0, 1] is clipped.
+    return min(1.0, max(0.0, edge.weight))
 
 
 def _edge_key(edge: Edge) -> tuple[str, str, str, str]:

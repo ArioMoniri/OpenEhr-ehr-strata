@@ -20,7 +20,9 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -30,6 +32,7 @@ from ehr_strata.contracts import (
     EdgeType,
     EhrAccessError,
     LayeredContext,
+    RetrievalRequest,
     Retriever,
     Scope,
     Tier,
@@ -39,6 +42,7 @@ from ehr_strata.contracts import (
 from ehr_strata.embed import HashingEmbedder
 from ehr_strata.retrieval.flat_vector import EmbedderMismatchError
 from ehr_strata.retrieval.fusion import FusionConfig, fuse
+from ehr_strata.retrieval.scoring import time_factors
 from ehr_strata.retrieval.tiered import TieredConfig, TieredRetriever
 from support.fake_retriever import (
     EHR_A,
@@ -48,6 +52,7 @@ from support.fake_retriever import (
     standard_filtered_request,
     standard_request,
 )
+from support.index_examples import make_assignment, make_record
 from support.memory_index_store import MemoryIndexStore
 from support.retriever_suite import RetrievalCorpus, RetrieverCase, RetrieverSuite, with_changes
 from support.vector_corpus import (
@@ -464,3 +469,215 @@ async def test_a_tier1_record_past_in_tier0_is_reachable_as_context() -> None:
     (item,) = [i for i in ctx.tier1 if i.record_id == r16.record_id]
     assert item.tiers == frozenset({0, 1}) and item.band == "past"
     assert item.reached_by == (edge,)
+
+
+# --- review of PR #113: tests that pin each part against its mutant ------------------------
+
+NOW = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+LONG_AGO = datetime(2016, 1, 1, tzinfo=UTC)
+
+
+def _corpus(
+    layout: Sequence[tuple[int, set[Tier], str, datetime | None, UUID]],
+    links: Sequence[tuple[int, int, EdgeType, float]],
+) -> tuple[RetrievalCorpus, dict[int, str]]:
+    """Records ``(n, tiers, text, time, EHR)`` and edges ``(src, dst, type, weight)``."""
+    records = {n: make_record(n, ehr_id=ehr, entry_time=when) for n, _, _, when, ehr in layout}
+    ids = {n: r.record_id for n, r in records.items()}
+    edges = tuple(
+        Edge(
+            src_record_id=ids[src],
+            dst_record_id=ids[dst],
+            edge_type=kind,
+            source=f"test_{kind}",
+            evidence={"n": f"{src}-{dst}"},
+            weight=weight,
+        )
+        for src, dst, kind, weight in links
+    )
+    base = standard_corpus()
+    corpus = RetrievalCorpus(
+        records=tuple(records.values()),
+        assignments={ids[n]: make_assignment(records[n], tiers) for n, tiers, _, _, _ in layout},
+        texts={ids[n]: text for n, _, text, _, _ in layout},
+        edges=edges,
+        index_version=base.index_version,
+    )
+    return corpus_for(corpus, EMBEDDER), ids
+
+
+def _req(**changes: Any) -> RetrievalRequest:
+    return with_changes(standard_request("tiered"), **changes)
+
+
+def _ids(items: Sequence[Any]) -> list[str]:
+    return [i.record_id for i in items]
+
+
+async def test_a_candidate_reachable_only_through_a_cut_item_is_not_listed() -> None:
+    # 1 -> 2 (w 1) and 1 -> 3 (w 0.8) in hop 1; 3 -> 4 in hop 2. Strong recency
+    # puts 4 (recent) above 3 (old); k = 2 cuts hop 1 to 2 and then must take 3,
+    # not 4, which is reachable only through 3.
+    corpus, ids = _corpus(
+        [
+            (1, {0}, "chest pain", NOW, EHR_A),
+            (2, {1}, "a", NOW, EHR_A),
+            (3, {1}, "b", LONG_AGO, EHR_A),
+            (4, {1}, "c", NOW, EHR_A),
+        ],
+        [(1, 2, "rm_link", 1.0), (1, 3, "rm_link", 0.8), (3, 4, "rm_link", 1.0)],
+    )
+    retriever = await build(corpus)
+    req = _req(k_per_tier=2, time={"recency": 10.0})
+    ctx = await retriever.retrieve(req, FULL)
+    assert set(_ids(ctx.tier1)) == {ids[2], ids[3]}
+    wide = await retriever.retrieve(_req(k_per_tier=3, time={"recency": 10.0}), FULL)
+    assert set(_ids(wide.tier1)) == {ids[2], ids[3], ids[4]}
+
+
+async def test_nothing_is_followed_onward_from_a_relatives_record() -> None:
+    corpus, ids = _corpus(
+        [
+            (1, {0}, "chest pain", NOW, EHR_A),
+            (2, {2}, "family history", NOW, EHR_A),
+            (3, {2}, "relative's result", NOW, EHR_B),
+            (4, {2}, "relative's other result", NOW, EHR_B),
+            (5, {0}, "filler", NOW, EHR_C),
+        ],
+        [
+            (1, 2, "condition_to_family_history", 1.0),
+            (2, 3, "patient_to_relative", 1.0),
+            (3, 4, "patient_to_relative", 1.0),
+        ],
+    )
+    retriever = await build(corpus, replace(OPEN, max_hops=3))
+    ctx = await retriever.retrieve(_req(), FULL)
+    assert set(_ids(ctx.tier2)) == {ids[2], ids[3]}
+
+
+async def test_fan_out_keeps_the_heaviest_edges_per_source_and_type() -> None:
+    corpus, ids = _corpus(
+        [
+            (1, {0}, "chest pain", NOW, EHR_A),
+            (2, {1}, "a", NOW, EHR_A),
+            (3, {1}, "b", NOW, EHR_A),
+            (4, {1}, "c", NOW, EHR_A),
+            (5, {0}, "filler", NOW, EHR_B),
+            (6, {0}, "filler", NOW, EHR_C),
+        ],
+        [(1, 2, "rm_link", 0.2), (1, 3, "rm_link", 0.9), (1, 4, "rm_link", 0.5)],
+    )
+    retriever = await build(corpus, replace(DEFAULT, fan_out=2))
+    ctx = await retriever.retrieve(_req(), FULL)
+    assert set(_ids(ctx.tier1)) == {ids[3], ids[4]}
+
+
+async def test_fan_out_breaks_equal_weights_by_destination_id() -> None:
+    layout = [(1, {0}, "chest pain", NOW, EHR_A)] + [(n, {1}, "x", NOW, EHR_A) for n in (2, 3, 4)]
+    corpus, ids = _corpus(layout, [(1, n, "rm_link", 1.0) for n in (2, 3, 4)])
+    retriever = await build(corpus, replace(DEFAULT, fan_out=1))
+    ctx = await retriever.retrieve(_req(), FULL)
+    assert _ids(ctx.tier1) == [min(ids[2], ids[3], ids[4])]
+
+
+async def test_expanded_tiers_are_time_weighted() -> None:
+    corpus, _ = _corpus(
+        [
+            (1, {0}, "chest pain", NOW, EHR_A),
+            (2, {1}, "a", LONG_AGO, EHR_A),
+            (3, {2}, "b", LONG_AGO, EHR_A),
+        ],
+        [(1, 2, "rm_link", 1.0), (1, 3, "condition_to_family_history", 1.0)],
+    )
+    retriever = await build(corpus)
+    timed = await retriever.retrieve(_req(), FULL)
+    untimed = await retriever.retrieve(_req(ablations={"no_time"}), FULL)
+    for tier in (1, 2):
+        (a,), (b,) = timed.in_tier(tier), untimed.in_tier(tier)
+        factor = time_factors([a.entry_time], timed.as_of, TimeWeighting())[0]
+        assert a.score == pytest.approx(b.score * factor)
+        assert a.score < b.score
+
+
+async def test_the_entry_set_does_not_depend_on_k_per_tier() -> None:
+    # With primacy the anchor is the earliest candidate; a search cut at k
+    # would move it, and with it every score.
+    layout = [
+        (n, {0}, f"chest pain {'x' * n}", NOW - timedelta(days=40 * n), EHR_A) for n in range(1, 8)
+    ]
+    corpus, _ = _corpus(layout, [])
+    retriever = await build(corpus)
+    time = {"recency": 1.0, "primacy": 1.0}
+    small = await retriever.retrieve(_req(k_per_tier=1, time=time), FULL)
+    large = await retriever.retrieve(_req(k_per_tier=100, time=time), FULL)
+    assert len(large.tier0) == 7
+    assert small.tier0 == large.tier0[:1]
+
+
+async def test_equal_scores_are_ordered_and_cut_by_record_id() -> None:
+    layout = [(n, {0}, "chest pain", NOW, EHR_A) for n in (1, 2, 3)] + [
+        (n, {1}, "same", NOW, EHR_A) for n in (4, 5, 6)
+    ]
+    links = [(m, n, "rm_link", 1.0) for m in (1, 2, 3) for n in (4, 5, 6)]
+    corpus, ids = _corpus(layout, links)
+    retriever = await build(corpus)
+    full = await retriever.retrieve(_req(), FULL)
+    assert _ids(full.tier0) == sorted(ids[n] for n in (1, 2, 3))
+    cut = await retriever.retrieve(_req(k_per_tier=1), FULL)
+    assert _ids(cut.tier0) == [min(ids[n] for n in (1, 2, 3))]
+    # Tier 1: equal scores again, ordered and cut by record ID.
+    tier1_full = sorted(ids[n] for n in (4, 5, 6))
+    assert _ids(full.tier1) == tier1_full
+    assert _ids(cut.tier1) == tier1_full[:1]
+
+
+async def test_tier1_is_read_through_the_reader_and_tier2_through_its_own() -> None:
+    reader, reader_t2 = await readers(CORPUS)
+    retriever = TieredRetriever(reader, EMBEDDER, tier2_reader=reader_t2, config=OPEN)
+    await retriever.retrieve(standard_request("tiered"), FULL)
+    assert ("neighbours", 1) in reader.calls
+    assert all(call[1] != 1 for call in reader_t2.calls if call[0] == "neighbours")
+    assert ("neighbours", 2) in reader_t2.calls
+
+
+async def test_the_tier2_store_must_have_the_index_embedder() -> None:
+    store = MemoryIndexStore(EMBEDDER.dim)
+    await upsert_corpus(store, CORPUS, EMBEDDER)
+    meta = meta_for(CORPUS, EMBEDDER)
+    reader = MemoryTieredReader(store, meta, tier2=False)
+    other = MemoryTieredReader(store, replace(meta, embedding_model_id="another-model"), tier2=True)
+    retriever = TieredRetriever(reader, EMBEDDER, tier2_reader=other)
+    with pytest.raises(EmbedderMismatchError):
+        await retriever.retrieve(standard_request("tiered"), FULL)
+    no_t2 = Scope(tiers=frozenset({0, 1}), ehr_ids=EVERY_EHR)
+    assert (await retriever.retrieve(standard_request("tiered"), no_t2)).tier0
+
+
+async def test_an_edge_weight_above_one_is_clipped() -> None:
+    corpus, _ = _corpus(
+        [(1, {0}, "chest pain", NOW, EHR_A), (2, {1}, "a", NOW, EHR_A)],
+        [(1, 2, "rm_link", 3.0)],
+    )
+    retriever = await build(corpus)
+    ctx = await retriever.retrieve(_req(ablations={"no_time"}), FULL)
+    (entry,), (linked,) = ctx.tier0, ctx.tier1
+    assert linked.score == pytest.approx(entry.score * DEFAULT.link_decay)
+
+
+async def test_a_later_hop_edge_into_an_earlier_candidate_is_listed() -> None:
+    # 1 -> 2 (w 1) and 1 -> 3 (w 0.9) in hop 1, 2 -> 3 in hop 2: 3 keeps its
+    # hop-1 relevance and is reached by both edges, 2 being listed first.
+    corpus, ids = _corpus(
+        [
+            (1, {0}, "chest pain", NOW, EHR_A),
+            (2, {1}, "a", NOW, EHR_A),
+            (3, {1}, "b", NOW, EHR_A),
+        ],
+        [(1, 2, "rm_link", 1.0), (1, 3, "rm_link", 0.9), (2, 3, "rm_link", 1.0)],
+    )
+    retriever = await build(corpus)
+    ctx = await retriever.retrieve(_req(ablations={"no_time"}), FULL)
+    (entry,) = ctx.tier0
+    three = next(i for i in ctx.tier1 if i.record_id == ids[3])
+    assert {e.src_record_id for e in three.reached_by} == {ids[1], ids[2]}
+    assert three.score == pytest.approx(entry.score * 0.9 * DEFAULT.link_decay)

@@ -874,7 +874,7 @@ are data, `TieredConfig` (defaults in brackets). What it settled:
   relevance is its fused value. A candidate first reached at a hop has the
   relevance `max over the edges of that hop that reach it of (source
   relevance * w * link_decay)`, where `w` is the edge weight clipped to
-  `[0, 1]` (non-finite: 0) and `link_decay` [0.5] is in `(0, 1]`. The
+  `[0, 1]` (`Edge` refuses a non-finite weight) and `link_decay` [0.5] is in `(0, 1]`. The
   source's relevance is its own before time weighting, so time is applied
   once per item, never compounded along a path. Edges are combined by the
   maximum: one relation between two records counts once however many edges

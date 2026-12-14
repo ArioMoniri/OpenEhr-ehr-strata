@@ -115,3 +115,9 @@ def test_scores_are_finite_and_not_negative() -> None:
 def _better_low(distances: dict[str, float]) -> dict[str, float]:
     """Distances as higher-is-better values, for the list form ``reciprocal_rank_fusion`` reads."""
     return {key: -value for key, value in distances.items()}
+
+
+@pytest.mark.parametrize("method", ["rrf", "weighted"])
+def test_the_closer_vector_ranks_higher(method: str) -> None:
+    fused = fuse({"near": 0.1, "far": 0.9}, {}, FusionConfig(method=method))  # type: ignore[arg-type]
+    assert fused["near"] > fused["far"]
