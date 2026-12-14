@@ -7,6 +7,9 @@ Keep a Changelog; the project has not made a release yet.
 
 ### Added
 - README: tier model 0.3 in the status, test counts refreshed.
+- `ehr_strata.eval.metrics`: recall@k, precision@k, graded nDCG@k, MRR,
+  type 7 latency percentiles and a seeded percentile bootstrap, scored into
+  `ResultRow` values as `docs/eval/FORMATS.md` defines them (#48).
 - README: current status, verified results on `main`, measured search
   performance, and the known limits and performance work still needed.
 - Rule file 0.3: Tier 1 by entry archetypes and qualifiers, not by the
