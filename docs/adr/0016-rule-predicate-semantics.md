@@ -496,3 +496,51 @@ an acute one.
 - **`EVALUATION.medication_summary.v1` for long-term medication** instead of
   the order's direction duration: it is in Tier 1 by itself under 1, but a
   long-term order recorded without a summary would be missed.
+
+## Amendment of 2026-12-14 (second): Tier 1 from the IPS draft template (#120)
+
+### Problem
+The only template with clinical content that EHRbase 2.40.0 commits is the
+2020 IPS draft, CKM `1013.26.376` (ADR-0024). It is built on superseded
+archetypes. Its allergy entry is `openEHR-EHR-EVALUATION.adverse_reaction_risk.v1`,
+which rule file 0.3 did not know: a recent allergy landed in Tier 0 through
+UNKNOWN-ARCHETYPE-RECENT, an old one was unassigned, and no entry of the
+template reached Tier 1.
+
+### What the template carries
+The template's problem/diagnosis entries (sections Problem List, Past History
+of Illnesses and Functional Status) hold `CLUSTER.problem_qualifier.v1` with
+four elements only, read from the OPT and from EHRbase's web template:
+
+| Element | Codes allowed by the template |
+|---|---|
+| `at0003` Active/Inactive? | Active `at0026`, Inactive `at0027` |
+| `at0083` Resolution phase | Resolved `at0084`, `at0097` ("Relapsed") |
+| `at0089` Remission status | `at0090` ("In remission") |
+| `at0071` First occurrence? | coded, `at0096` ("Recurrence") |
+
+`at0096` and `at0097` are not defined in `problem_qualifier.v1` at its last
+mirror commit `3a02ff48` (`third_party/ckm/ATTRIBUTION.md`), and `at0071` is
+a DV_BOOLEAN in the archetype. **This template carries no course label
+(`at0077`) and no episodicity (`at0001`), so no problem can reach Tier 1 from
+it.** The v1 ADL at `3a02ff48` (revision 1.0.2) defines both with the same
+codes and paths as v2 (Chronic `at0079`, Acute-on-chronic `at0094`, Ongoing
+`at0035`), but there is nothing in the template for a rule to match, so no
+v1 qualifier rule and no v1 extraction key is added.
+
+### Decision
+The project owner approved on 2026-12-14 that rule file 0.4 lists
+`openEHR-EHR-EVALUATION.adverse_reaction_risk.v1` under `known_archetypes`
+and in T1-ADVERSE-REACTION-OR-MEDICATION-SUMMARY beside v2. The archetype ID
+was read from the ADL at CKM mirror commit `f50b6225` (2023-09-11, revision
+1.2.3, deprecated), the last commit that held it; the rule reads no at-code
+of it. One committed IPS composition now reaches Tier 0 (the problem and the
+body weight), Tier 1 (the allergy) and Tier 2 (an entry about a relative).
+Medications stay out of reach until a template on current archetypes exists
+(ADR-0024 option (c)).
+
+### Alternatives considered
+- **A v1 problem-qualifier rule and extraction keys**: not chosen; the
+  template has no element for them to read.
+- **A wildcard `adverse_reaction_risk.v*`**: not chosen; only the two
+  versions read from the mirror are named.

@@ -30,6 +30,9 @@ MEDICATION_ORDER = "openEHR-EHR-INSTRUCTION.medication_order.v3"
 MEDICATION_ACTION = "openEHR-EHR-ACTION.medication.v1"
 MEDICATION_SUMMARY = "openEHR-EHR-EVALUATION.medication_summary.v1"
 ADVERSE_REACTION = "openEHR-EHR-EVALUATION.adverse_reaction_risk.v2"
+# The superseded v1 of the IPS draft template (ADR-0024); revision 1.2.3 at
+# CKM mirror commit f50b6225, the last that held it (issue 120).
+ADVERSE_REACTION_V1 = "openEHR-EHR-EVALUATION.adverse_reaction_risk.v1"
 LAB_RESULT = "openEHR-EHR-OBSERVATION.laboratory_test_result.v1"
 BLOOD_PRESSURE = "openEHR-EHR-OBSERVATION.blood_pressure.v2"
 FAMILY_HISTORY = "openEHR-EHR-EVALUATION.family_history.v2"
