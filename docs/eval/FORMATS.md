@@ -59,6 +59,10 @@ Header: `run_kind`, `arm` (`tiered`, `flat_vector`, `flat_aql`,
 the middle two in the tiered arm only), `protocol` (version, commit,
 sha256), `commit` (40 hex, clean tree), `question_set_sha256`, `split`,
 `cohort`, `k` (at most 300), `index_version`, `tier2_included`.
+`tier2_included` records the caller's scope (whether the run was made with
+the Tier 2 scope), never the ablation. A `no_tier2` run holds no Tier 2
+item and is scored on the same relevant set as the full system: a relevant
+Tier 2 entry it does not return is a miss (ADR-0023, amendment for #49).
 `check_run_against(run, questions)` checks hash, split, cohort and that
 every question of the run is in the set.
 
