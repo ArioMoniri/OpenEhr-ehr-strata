@@ -343,14 +343,16 @@ IPS_ID = "International Patient Summary"
 IPS_ROOT = "openEHR-EHR-COMPOSITION.health_summary.v1"
 SECTION_ARCHETYPE = "openEHR-EHR-SECTION.adhoc.v1"
 # (section name, entry archetype, entry name, ELEMENT name, synthetic text), as
-# the template's web template names them.
+# the template's web template names them. A text that starts with SYNTHETIC gets
+# a per-test marker appended.
 IPS_ENTRIES = (
     (
         "Medication Summary",
         "openEHR-EHR-EVALUATION.absence.v2",
         "Absence of information",
         "Absence statement",
-        "SYNTHETIC absence statement",
+        # The template fixes this text; no other value is accepted.
+        "No information about medications",
     ),
     (
         "Allergies & Intolerances",
@@ -438,6 +440,10 @@ def _section(name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _marked(text: str, marker: str) -> str:
+    return f"{text} {marker}" if text.startswith("SYNTHETIC") else text
+
+
 def ips_composition(marker: str) -> dict[str, Any]:
     """Return the smallest IPS composition EHRbase accepts, every text SYNTHETIC."""
     details = _archetyped(IPS_ROOT)
@@ -465,7 +471,7 @@ def ips_composition(marker: str) -> dict[str, Any]:
             },
         },
         "content": [
-            _section(section, [_evaluation(archetype, name, element, f"{text} {marker}")])
+            _section(section, [_evaluation(archetype, name, element, _marked(text, marker))])
             for section, archetype, name, element, text in IPS_ENTRIES
         ],
     }
@@ -547,7 +553,7 @@ async def test_an_ips_composition_with_entries_in_sections_commits_and_reads_bac
             "WHERE e/ehr_id/value = $ehr_id",
             {"ehr_id": str(ehr.ehr_id)},
         )
-        assert by_path.rows == ((f"{text} {marker}",),), section
+        assert by_path.rows == ((_marked(text, marker),),), section
 
 
 async def test_ehrbase_reports_section_paths_in_the_comma_short_form(
@@ -593,3 +599,12 @@ async def test_ips_template_refuses_a_missing_mandatory_section_and_a_second_pro
         await client.create_composition(ehr.ehr_id, twice)
     assert repeated.value.status == 422
     assert "Attribute has 2 occurrences, but must be 0..1" in repeated.value.server_message
+
+    # The Medication Summary's absence statement is fixed by the template.
+    other = ips_composition("SYNTHETIC")
+    statement = other["content"][0]["items"][0]["data"]["items"][0]
+    statement["value"]["value"] = "SYNTHETIC other statement"
+    with pytest.raises(ValidationError) as fixed:
+        await client.create_composition(ehr.ehr_id, other)
+    assert fixed.value.status == 422
+    assert 'must be "No information about medications"' in fixed.value.server_message

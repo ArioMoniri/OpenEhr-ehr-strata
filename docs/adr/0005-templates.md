@@ -56,6 +56,7 @@ and its variant clusters, `CLUSTER.family_prevalence.v1`.
 
 Status of the decision on the IPS composition template: **pending with the
 owner.** This section records findings and options; it does not decide.
+(Decided 2026-12-14: option (a), for now; see ADR-0024.)
 
 ### The CKM IPS composition template
 

@@ -30,3 +30,4 @@ by the issue that pins the version.
 | 0020 | Link source contract: pure sources over the records they are given, edges only between assigned records, both directions for symmetric types, hereditary edges in Tier 2, nothing of Tier 2 in other edges | Proposed |
 | 0021 | Flattener: AQL entry paths with name predicates and `#n` ordinals, `record_id` encoding, data value mapping, date completion, entry times, qualifier sources as data (`extraction.yaml`), diagnostics instead of exceptions | Proposed |
 | 0022 | Retrieval contract: scope as an argument, searched, withheld and not-requested tiers, no counts for withheld tiers, provenance and the edge path on every item, filters on entry items, one ranking per result, one tier rule for every mode | Proposed |
+| 0024 | Templates: the 2020 IPS draft composition template (CKM 1013.26.376) for now, on superseded archetypes recorded against the CKM mirror's history | Accepted 2026-12-14 by the owner |

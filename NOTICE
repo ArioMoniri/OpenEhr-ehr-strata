@@ -46,6 +46,16 @@ third_party/ckm/
     4.0. The archetypes they embed are (c) openEHR Foundation, and for some
     also Nasjonal IKT HF, openEHR Norway, Australian Digital Health Agency and
     HL7 International, each stating CC BY-SA 4.0.
+  - templates/international_patient_summary.opt: CKM template 1013.26.376
+    "International Patient Summary" (status DRAFT, asset version 1, 2020-08-18,
+    author Heather Leslie, Atomica Informatics; CKM project 1013.30.130),
+    downloaded unmodified on 2026-12-14 from
+    https://ckm.openehr.org/ckm/rest/v1/templates/1013.26.376/opt (SHA-256
+    981c66aa2b30e7ef686ab02859f65da773c1d97fbe97adc64935e15ebf1b08ad). The file
+    states no licence; it adapts CKM archetypes licensed CC BY-SA 4.0 or 3.0,
+    and is distributed here under CC BY-SA 4.0 (ADR-0024). 11 of its 40
+    archetypes are superseded or withdrawn in the CKM mirror; each, with its
+    copyright holders, is listed in third_party/ckm/ATTRIBUTION.md.
   - mirror_manifest.json: an extract (IDs, paths, revisions, at-codes, node
     paths and English term texts) of the archetypes in
     https://github.com/openEHR/CKM-mirror at commit
@@ -58,8 +68,8 @@ third_party/ckm/
   and ADR-0005.
 
 Planned entries (added by the issue that introduces each):
-- Further openEHR CKM archetypes and templates (the composition templates of
-  docs/templates/TEMPLATE_SPEC.md), CC BY-SA 4.0, in third_party/ckm/.
+- Further openEHR CKM archetypes and templates (the further composition
+  templates of docs/templates/TEMPLATE_SPEC.md), CC BY-SA 4.0, in third_party/ckm/.
 - LOINC codes, (c) Regenstrief Institute, used under the LOINC licence.
 - SNOMED CT IPS Terminology content, (c) SNOMED International, CC BY 4.0.
 
