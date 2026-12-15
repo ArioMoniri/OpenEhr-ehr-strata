@@ -6,6 +6,7 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- README and `docs/presentation/RESULTS.md`: pilot-3 result, the linking design gap it found, and updated limits and next steps.
 - Question templates version 2 and the second pilot (#138): the question
   generator reads project-template facts and adds chronic problems, resolved
   problems, current and long-term medications, family history of a condition

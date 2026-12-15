@@ -9,7 +9,7 @@ International.
 **Status: in development (December 2026).** Ingestion, the tier model, the
 per-tier index, cross-tier links and all three retrieval modes are built and
 tested against a real EHRbase, with synthetic cohorts, a question generator,
-metrics and an evaluation harness. One **pilot** has been run on development
+metrics and an evaluation harness. Two **pilots** have been run on development
 questions (below); the evaluation itself has not been run. Nothing here is
 ready for clinical use.
 
@@ -65,7 +65,9 @@ Measured performance (local stack, tiered mode, all tiers in scope):
 Link building over 1,000 records: 2.4 s and 10 MB, down from 184 s and 3.4 GB
 before groups were bounded (#31).
 
-## Pilot result (preliminary, development questions only)
+## Pilot results (preliminary, development questions only)
+
+### Pilot 2 (pilot-2, IPS-draft cohort `ci50`, 50 development questions)
 
 One run under [`docs/eval/PILOT_PROTOCOL.md`](docs/eval/PILOT_PROTOCOL.md)
 (pilot-2), on the 50-patient synthetic cohort `ci50` and its 50 development
@@ -88,6 +90,36 @@ yet the design: the embedder is a word-hashing stand-in rather than a semantic
 model, the only committable template (the 2020 IPS draft) puts only allergies
 in Tier 1 and 8 records in Tier 2, and it forces filler entries into records.
 
+### Pilot 3 (pilot-3, project-template cohort `ci50-v2`, 73 development questions)
+
+A second pilot on a richer cohort: a project template generated from current
+CKM archetypes (ADR-0026), no filler, and real content in every tier
+(Tier 0: 384 records, Tier 1: 184, Tier 2: 24; 36 condition-to-variant and 5
+patient-to-relative links). Run once under
+[`docs/eval/PILOT_PROTOCOL_3.md`](docs/eval/PILOT_PROTOCOL_3.md); details in
+[`docs/eval/PILOT_RESULTS_3.md`](docs/eval/PILOT_RESULTS_3.md).
+
+| Arm | Ablation | Recall@30 | nDCG@30 | MRR | p50 ms |
+|---|---|---|---|---|---|
+| tiered | none | 0.288 | 0.272 | 0.301 | 12.0 |
+| tiered | no_links | 0.288 | 0.272 | 0.301 | 7.6 |
+| tiered | no_time | 0.288 | 0.297 | 0.329 | 10.2 |
+| tiered | no_tier2 | 0.288 | 0.272 | 0.301 | 7.1 |
+| flat_vector | none | 0.466 | 0.451 | 0.473 | 14.2 |
+| flat_aql | none | 0.671 | 0.635 | 0.623 | 18.4 |
+
+**Main finding: a design gap in linking, not a code defect.** The tiered mode
+returned no Tier 1 or Tier 2 item at all. Retrieval enters only at a patient's
+current Tier 0 records (the recent episode), and none of the link types in
+ADR-0020 joins that episode to the same patient's chronic history or genetic
+records: same-composition links stay inside one composition, the acute and
+chronic entries carry no shared codes, and same-folder links are off. In 0 of
+50 patients is there a path from a current acute record into Tier 1 or 2. An
+independent reviewer confirmed this from the stored edges. The no_links and
+no_tier2 ablations are therefore no-ops in both pilots. The proposed fix (link
+a patient's current acute records to their own Tier 1 and Tier 2 records) needs
+a decision record and a new pilot before any claim is made.
+
 ## Known limits and performance work needed
 
 | Item | Effect | Issue |
@@ -99,12 +131,16 @@ in Tier 1 and 8 records in Tier 2, and it forces filler entries into records.
 | No AQL-ordered baseline, no archetype fallback | One baseline arm missing from the comparison | #108 |
 | Entry paths can show that a hidden Tier 2 sibling exists | Accepted residual; listed in the protocol's threat notes | #105 |
 | Hashing embedder, not a semantic model | Vector results do not reflect semantic retrieval | ADR-0006 |
-| The IPS draft template carries no medications, chronic-problem qualifiers, family history or genomic variants | Tier 1 is allergies only, Tier 2 is thin; variants are not in the EHR | #125 |
+| Tiered entry reaches no Tier 1 or Tier 2 record: no link joins a current acute record to the same patient's history | Tiered retrieval cannot use its tiers on the v2 cohort | pilot-3 |
+| `family_history.v2` is unpublished on CKM; at0101 carries ClinVar's label, not genomic HGVS | Synthetic test bed only | ADR-0012, ADR-0026 |
+| No Synthea data | Cohorts come from the project builder | #10, #14 |
 | IPS draft template states no licence; 11 of its archetypes are superseded in CKM | Licence to confirm with the openEHR Foundation | #5 |
 
-Next: a project template on current CKM archetypes and a semantic embedder,
-then a new pilot protocol version committed before re-running. The full
+Next: decide the tiered-mode link fix (a decision record and pilot-4 on the
+same development questions), then the semantic embedder (GPU). The full
 evaluation needs supervisor sign-off of the protocol (#46).
+
+Slide-ready summary: [`docs/presentation/RESULTS.md`](docs/presentation/RESULTS.md).
 
 ## Scope and non-goals
 

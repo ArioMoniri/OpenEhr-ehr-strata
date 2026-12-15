@@ -1,4 +1,4 @@
-# Results for the presentation (as of 14 December 2026)
+# Results for the presentation (as of 15 December 2026)
 
 Slide-ready figures for the openEHR Fellowship presentation. Every number here
 is taken from the repository at `main` and can be checked against the linked
@@ -25,7 +25,7 @@ files. Nothing is projected or estimated. Data is synthetic throughout.
 | Integration tests against a real EHRbase 2.40.0 (no mocks) | about 450 passing |
 | Type check (`mypy --strict`) | clean |
 | Licence check of every dependency | 42 distributions pass, 2 by recorded exceptions |
-| Architecture decision records | 25 |
+| Architecture decision records | 26 |
 | Merged pull requests, each independently reviewed | 48 |
 | Backlog issues closed / open | 40 / 46 |
 
@@ -82,6 +82,37 @@ independent reviewer.
 - It also forces placeholder entries into every record.
 - There is no Synthea data yet, and no AQL-ordered baseline.
 
+## 4b. Pilot 3 (preliminary): richer cohort, design gap found
+
+One run under `docs/eval/PILOT_PROTOCOL_3.md` (pilot-3) on `ci50-v2`, a
+50-patient cohort on a template generated from current CKM archetypes
+(ADR-0026): Tier 0 384, Tier 1 184, Tier 2 24 records, no filler, genetic
+variant results in each carrier's own EHR. 73 development questions over 14
+types, k = 30. Reproduced exactly by an independent reviewer.
+
+| System | Recall@30 | nDCG@30 | MRR | p50 latency |
+|---|---|---|---|---|
+| Flat AQL | 0.671 | 0.635 | 0.623 | 18.4 ms |
+| Flat vector | 0.466 | 0.451 | 0.473 | 14.2 ms |
+| Tiered, no time weighting | 0.288 | 0.297 | 0.329 | 10.2 ms |
+| Tiered (full) | 0.288 | 0.272 | 0.301 | 12.0 ms |
+| Tiered, no links | 0.288 | 0.272 | 0.301 | 7.6 ms |
+| Tiered, no Tier 2 | 0.288 | 0.272 | 0.301 | 7.1 ms |
+
+**What it shows.** The tiered mode returned no Tier 1 or Tier 2 record. It
+enters at the patient's current acute records, and no link type in ADR-0020
+joins those to the same patient's chronic history or genetic records
+(different compositions, no shared codes, same-folder links off). The reviewer
+found a path into Tier 1 or 2 in 0 of 50 patients. This is a gap in the link
+design, not a code defect, and it is why the link and Tier 2 ablations change
+nothing in either pilot.
+
+**What it means for the talk.** The pipeline works end to end and the
+evaluation is honest enough to expose a design gap. The tiered hypothesis is
+not yet tested: the next step is a patient-level link from current acute
+records to their own Tier 1 and Tier 2 records, recorded in a decision record
+and tested as pilot-4 before any claim.
+
 ## 5. Findings worth presenting
 
 - **AQL ordering.** EHRbase 2.40.0 sorts `ORDER BY` on entry paths as text, so 12 siblings come back 1, 2, 11, 12, 3. Without ORDER BY it returns rows in storage order.
@@ -91,11 +122,12 @@ independent reviewer.
   - It uses 11 archetypes that CKM has since superseded or withdrawn.
   - It states no licence.
   - Its two section templates cannot hold clinical content on EHRbase.
+- **Template generation from CKM.** A valid OPT 1.4 can be generated reproducibly in code from the pinned CKM mirror and EHRbase accepts it (ADR-0026). CKM has no published `family_history` archetype, and `genomic_variant_result.v1` does not fit the slot its own text names.
 - **Leakage through entry paths.** The ordinal in an entry path can reveal how many same-archetype Tier 2 entries come before a visible one. This is accepted as a residual and documented (ADR-0021).
 
 ## 6. Next steps before the evaluation
 
-1. A project template generated from current CKM archetypes, with medications, chronic-problem markers, family history and genetic variants (in progress, #134).
-2. The semantic embedding model in place of the hashing stand-in.
-3. A richer cohort on that template, then a new pilot protocol version committed before the re-run.
+1. Patient-level link from current acute records to the same patient's Tier 1 and Tier 2 records; decision record, then pilot-4 on the same development questions.
+2. The semantic embedding model in place of the hashing stand-in (needs the GPU).
+3. Rename `current_medications` (#140); add an AQL-ordered baseline (#108); Synthea patients (#10).
 4. Supervisor sign-off of the full evaluation protocol and the clinician rating sheet (#46), then the evaluation on held-out questions.
