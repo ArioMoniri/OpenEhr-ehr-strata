@@ -6,6 +6,10 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Pilot protocol order (#143, ADR-0023 amendment): a protocol is merged to
+  main in its own pull request before its run, and the test checks strict
+  ancestry on main; pilot-3, squash-merged with its protocol in #139, proves
+  its order from `docs/eval/PILOT_PROVENANCE_3.json` and `refs/pull/139/head`.
 - Question templates version 2 and the second pilot (#138): the question
   generator reads project-template facts and adds chronic problems, resolved
   problems, current and long-term medications, family history of a condition

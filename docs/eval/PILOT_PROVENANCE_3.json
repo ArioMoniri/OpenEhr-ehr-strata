@@ -1,0 +1,9 @@
+{
+  "pilot": "pilot-3",
+  "protocol_path": "docs/eval/PILOT_PROTOCOL_3.md",
+  "results_path": "docs/eval/PILOT_RESULTS_3.md",
+  "source_pull_request": 139,
+  "protocol_commit": "f9840d252f5f7ec6acb8ba3198474348839d5497",
+  "run_commit": "8cab12e2e08e1fffbce03b42e78a713a05f2153d",
+  "note": "Pull request #139 was squash-merged with its protocol, so main holds both in one commit. These commits of refs/pull/139/head record the order. ADR-0023 amendment, issue #143."
+}

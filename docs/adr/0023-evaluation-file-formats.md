@@ -127,3 +127,32 @@ not worse.
 The contract test that `ResultRow(ablation="no_tier2", tier2_included=True)`
 is refused is replaced by its opposite. This is a deliberate change of the
 specification, recorded here; it does not weaken the test.
+
+## Amendment (issue #143, 2026-12-15): a pilot protocol is merged before its run
+
+**Problem.** The pilot-3 test required the commit adding
+`docs/eval/PILOT_PROTOCOL_3.md` to be a strict ancestor of the commit adding
+`docs/eval/PILOT_RESULTS_3.md`. Pull requests are squash-merged, and #139
+carried both, so on `main` both files arrive in one commit (d8d9e9e) and the
+test failed. The order was real but lived only in the commits of #139:
+protocol f9840d2, then results 8cab12e.
+
+**Decision (coordinator).**
+1. From pilot-4 on, a pilot protocol is merged to `main` in its own pull
+   request before the run pull request is opened. On `main` the commit that
+   adds a protocol is then a strict ancestor of the commit that adds its
+   results, and `tests/unit/eval/test_pilot3_protocol.py` checks exactly that
+   for every `PILOT_RESULTS*.md`. Pilot-2 (#131 before #132) already meets it.
+2. Pilot-3 alone records its evidence in `docs/eval/PILOT_PROVENANCE_3.json`:
+   the source pull request (#139), the protocol commit and the run commit.
+   The test fetches `refs/pull/139/head` from `origin` (a read-only fetch of
+   a public ref; no token needed) and checks that the protocol blob at the
+   recorded commit equals the protocol on `main`, that the protocol commit
+   is a strict ancestor of the run commit, that the run commit added the
+   results and is in the pull request, and that the squash commit on `main`
+   names #139. If the ref cannot be fetched the test fails; it does not
+   pass. No other pilot may use a manifest.
+3. The unit-test job keeps `fetch-depth: 0`.
+
+The previous test is replaced by these; the guarantee is the same or
+stronger and stays verifiable from the public repository.
