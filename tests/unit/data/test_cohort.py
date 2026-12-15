@@ -34,6 +34,7 @@ from ehr_strata.data.cohort import (
     CohortDesign,
     ProjectComposition,
     Recipe,
+    _fingerprint,
     design_cohort,
     load_recipe,
     normal_text,
@@ -45,6 +46,7 @@ from ehr_strata.data.cohort import (
 from ehr_strata.data.families.load import NO_ALLERGY
 from ehr_strata.data.loader import ID_PATTERN
 from ehr_strata.data.variants import load_catalogue
+from support.index_examples import make_record
 
 CI50 = Path("cohorts/ci50.yaml")
 EVAL500 = Path("cohorts/eval500.yaml")
@@ -344,3 +346,21 @@ def test_the_drift_fingerprint_treats_utc_offset_and_z_alike() -> None:
     assert normal_text("2021-12-09T13:00:00+01:00") == normal_text("2021-12-09T12:00:00Z")
     assert normal_text("2021-12-09T12:00:00+00:00") != normal_text("2021-12-09T12:00:01Z")
     assert normal_text("SYNTHETIC asthma") == "SYNTHETIC asthma"
+
+
+@pytest.mark.parametrize("field", ["qualifiers", "text_items"])
+def test_fingerprints_of_records_differing_only_in_z_versus_utc_offset_are_equal(
+    field: str,
+) -> None:
+    base = make_record()
+
+    def written(moment: str) -> Any:
+        if field == "qualifiers":
+            return base.model_copy(update={"qualifiers": {"resolution_date": moment}})
+        return base.model_copy(update={"text_items": (("Date of resolution", moment),)})
+
+    offset = written("2021-12-09T12:00:00+00:00")
+    zulu = written("2021-12-09T12:00:00Z")
+    later = written("2021-12-09T12:00:01Z")
+    assert _fingerprint([offset]) == _fingerprint([zulu])
+    assert _fingerprint([offset]) != _fingerprint([later])
