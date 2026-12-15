@@ -52,6 +52,10 @@ def test_the_protocol_predates_its_results(repo_root: Path) -> None:
     added = _git(repo_root, "log", "--diff-filter=A", "--format=%H", "--", str(results))
     if not added:
         return
+    assert _git(repo_root, "rev-parse", "--is-shallow-repository") == "false", (
+        "checking the commit order needs the full history (fetch-depth: 0); in a shallow"
+        " clone every file looks added by the same grafted commit"
+    )
     protocol = _git(
         repo_root, "log", "--diff-filter=A", "--format=%H", "--", str(harness.PILOT_3_PROTOCOL)
     )
