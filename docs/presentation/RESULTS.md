@@ -21,13 +21,13 @@ files. Nothing is projected or estimated. Data is synthetic throughout.
 
 | Check | Result |
 |---|---|
-| Unit, contract and property tests | about 3,800 passing |
-| Integration tests against a real EHRbase 2.40.0 (no mocks) | about 450 passing |
+| Unit, contract and property tests | 3,872 passing |
+| Integration tests against a real EHRbase 2.40.0 (no mocks) | 469 passing |
 | Type check (`mypy --strict`) | clean |
 | Licence check of every dependency | 42 distributions pass, 2 by recorded exceptions |
 | Architecture decision records | 26 |
-| Merged pull requests, each independently reviewed | 48 |
-| Backlog issues closed / open | 40 / 46 |
+| Merged pull requests (every code PR independently reviewed) | 52 |
+| Backlog issues closed / open | 44 / 45 |
 
 Every pull request was written test-first and reviewed by a separate agent that
 re-ran the tests and used mutation testing (deliberately breaking the code to
