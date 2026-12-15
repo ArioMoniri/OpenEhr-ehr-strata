@@ -123,7 +123,30 @@ class DateTime:
     value: datetime
 
 
-DataValue = Text | Coded | Quantity | DateTime
+@dataclass(frozen=True)
+class Term:
+    """A ``DV_CODED_TEXT`` whose code is from an external terminology (issue 125).
+
+    Written where the template has a free ``DV_TEXT`` (a ``DV_CODED_TEXT`` is
+    a ``DV_TEXT``). ``value`` is the display text and must begin with
+    ``SYNTHETIC``; ``terminology`` and ``code`` are copied from a primary
+    source (for example a MONDO identifier of the variant catalogue).
+    """
+
+    value: str
+    terminology: str
+    code: str
+
+
+@dataclass(frozen=True)
+class Parsable:
+    """A ``DV_PARSABLE``: a value and its formalism (issue 125)."""
+
+    value: str
+    formalism: str
+
+
+DataValue = Text | Coded | Quantity | DateTime | Term | Parsable
 
 
 @dataclass(frozen=True)
@@ -214,6 +237,19 @@ def _check_range(node: WebTemplateNode, magnitude: float, unit: Mapping[str, Any
 
 def _canonical_value(node: WebTemplateNode, value: DataValue) -> dict[str, Any]:
     """Check ``value`` against the web template node and return it in canonical JSON."""
+    if isinstance(value, Term):
+        if node.rm_type != "DV_TEXT" or fixed_texts(node):
+            raise TemplateViolation(f"{node.id!r} does not take a free coded text")
+        _require_synthetic(value.value, f"the text of {node.id!r}")
+        if not value.terminology.strip() or not value.code.strip():
+            raise TemplateViolation(f"the code of {node.id!r} needs a terminology and a code")
+        return _coded_text(value.value, value.terminology, value.code)
+    if isinstance(value, Parsable):
+        if node.rm_type != "DV_PARSABLE":
+            raise TemplateViolation(f"{node.id!r} takes a {node.rm_type}, not a DV_PARSABLE")
+        if not value.value or not value.formalism.strip():
+            raise TemplateViolation(f"the value of {node.id!r} needs a value and a formalism")
+        return {"_type": "DV_PARSABLE", "value": value.value, "formalism": value.formalism}
     wanted = {
         Text: "DV_TEXT",
         Coded: "DV_CODED_TEXT",

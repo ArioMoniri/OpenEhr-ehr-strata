@@ -6,6 +6,13 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Cohort recipes on the project template (#125, towards #14, ADR-0012 amendment):
+  `cohorts/ci50-v2.yaml` and `cohorts/eval500-v2.yaml` build every patient
+  with real entries only (no filler); each carrier gets a variant result in
+  their own EHR with the catalogue name at at0101, the proband
+  `EVALUATION.family_history` entries about affected relatives, and the link
+  builder gives `condition_to_variant` and `patient_to_relative` edges. The
+  drift check compares qualifier date-times in one form.
 - `docs/presentation/RESULTS.md`: slide-ready results for the fellowship presentation.
 - Project composition template `ehr_strata.project_summary.v0` (#134,
   ADR-0026): generated reproducibly from twelve current archetypes of the CKM

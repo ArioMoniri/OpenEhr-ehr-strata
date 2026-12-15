@@ -173,3 +173,57 @@ neither `CLUSTER.genomic_variant_result` nor `EVALUATION.family_history`
   project template on current archetypes with the genomic variant cluster
   exists. That is option (c) of ADR-0005 and ADR-0024, which awaits the
   owner's decision.
+
+## Amendment of 2026-12-14 (third): variant results on the project template (#125, towards #14)
+
+### Problem
+The project template `ehr_strata.project_summary.v0` (ADR-0026) holds
+`EVALUATION.family_history.v2` and `CLUSTER.genomic_variant_result.v1`
+inside `CLUSTER.laboratory_test_analyte.v1` of
+`OBSERVATION.laboratory_test_result.v1`. The web template EHRbase 2.40.0
+gives for it names ELEMENT at0101 of the cluster `variant`, a DV_PARSABLE
+with no constraint on its formalism, and makes every entry optional. The
+deferral of the previous amendment can be lifted for cohorts built on it.
+
+### Decision
+- Recipes with `generator: project-builder` (`cohorts/ci50-v2.yaml`,
+  `cohorts/eval500-v2.yaml`) build every patient on the project template.
+  `ci50.yaml` and `eval500.yaml` keep the IPS path of the previous amendment
+  unchanged.
+- **Variant results in their own EHR.** Every member who carries at least one
+  variant allele gets, in their own EHR, a laboratory test result whose
+  analyte holds a genomic variant result: the catalogue row's `name`
+  verbatim as the value of at0101, with formalism `text/plain` (the name is
+  ClinVar's label, not asserted to be strict HGVS), and an allelic state of
+  the archetype's list from the genotype. The archetype defines at0101 as
+  the variation at the genomic level following the HGVS nomenclature; here
+  it is used as the carrier of ClinVar's label for the allele, which is
+  often transcript-level (`NM_...:c.`) and is not claimed to be genomic-level
+  HGVS. A reader must not parse it as such. Allelic state: one allele (X-linked male)
+  "Hemizygous", two variant alleles "Homozygous", otherwise "Heterozygous".
+  Non-carriers get no result. The rule of the original decision is met for
+  these cohorts.
+- **Family history.** The proband gets one `EVALUATION.family_history.v2`
+  entry per affected relative, one per composition (the builder writes each
+  node once). Its subject is the relative (`PARTY_RELATED` with the openEHR
+  relationship code), so the relative link names it and `RelativeLinkSource`
+  reads its relationship as before. Its per-problem name is coded with the
+  locus's MONDO identifier from the per-condition table (GenCC).
+- **The condition of an affected member.** Every affected member gets a
+  problem about themself whose name is coded with the same MONDO identifier,
+  as `MONDO` / `MONDO:nnnnnnn`, verbatim from the per-condition table. It is
+  recorded as Active, Chronic and Ongoing, a modelling choice that puts it in
+  Tier 1. For a susceptibility condition such as the BRCA1/BRCA2
+  "breast-ovarian cancer, familial, susceptibility to" entries, this records
+  the predisposition as an active chronic problem, not a cancer diagnosis. It is what `condition_to_variant` matches to the variant result in
+  the same EHR. No other code is written and no SNOMED CT map is assumed.
+- Each patient's indefinite medication order is in the composition of the
+  chronic problem it treats, so it is never dated before that problem's
+  onset.
+- No filler entry is written on this path; `filler_entries` is empty.
+
+### Consequences
+- On the loaded `ci50-v2` cohort the link builder gives
+  `condition_to_variant` and `patient_to_relative` edges
+  (`tests/integration/test_cohort_recipes_v2.py`).
+- The first recipes' manifests and counts do not change.

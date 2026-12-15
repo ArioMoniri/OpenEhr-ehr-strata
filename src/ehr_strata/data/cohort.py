@@ -40,6 +40,27 @@ The template's mandatory sections are filled where nothing else goes there,
 with the medication absence statement and the ``NO_ALLERGY`` entry; the
 loader lists them as filler entries.
 
+**Project template (issue 125).** A recipe with ``generator:
+project-builder`` (``ci50-v2.yaml``, ``eval500-v2.yaml``) builds every
+patient on the project template ``ehr_strata.project_summary.v0``
+(ADR-0026) instead, through :func:`project_contents`, with real entries only
+and no filler (the template makes no entry mandatory):
+
+- every patient: a chronic history (a Chronic, Ongoing problem, most often an
+  allergy, a medication summary and a body weight; Tier 1 and Tier 0 past),
+  with an indefinite order of the same medication, dated with the history so
+  never before the problem's onset, and a past episode (a resolved problem;
+  Tier 0 past) and a recent episode (an acute problem and a body
+  weight; Tier 0 current);
+- every member who carries the family's variant: a variant result in their
+  own EHR with the catalogue name verbatim at at0101, and, when affected, a
+  problem coded with the catalogue's MONDO condition
+  (``ehr_strata.data.families.project``; Tier 2 and Tier 1);
+- the proband: one ``EVALUATION.family_history`` composition per affected
+  relative, about that relative (Tier 2).
+
+The first recipes (``ci50.yaml``, ``eval500.yaml``) are unchanged.
+
 **Synthea.** The Synthea runner (issue 10) does not exist yet, so a recipe
 records the generator actually used, ``generator: ips-builder`` with
 ``synthea_patients: 0``, and leaves ``synthea_version`` unset (``null``)
@@ -76,15 +97,26 @@ from ehr_strata.contracts.links import EntryRef, RelativeLink
 from ehr_strata.contracts.records import CanonicalRecord
 from ehr_strata.data.builders import (
     IPS_TEMPLATE_ID,
+    PROJECT_TEMPLATE_ID,
+    AdverseReaction,
     Allergy,
     BodyWeight,
+    MedicationOrder,
+    MedicationStatement,
     Problem,
+    QualifiedProblem,
     WebTemplate,
     build_international_patient_summary,
+    build_project_summary,
 )
 from ehr_strata.data.builders.terminology import OPENEHR, RELATIONSHIPS
 from ehr_strata.data.families import Family, Locus, eligible_loci, generate_family
 from ehr_strata.data.families.load import NO_ALLERGY, SECTIONS, family_history_problem
+from ehr_strata.data.families.project import (
+    condition_problem,
+    family_history_entry,
+    variant_result,
+)
 from ehr_strata.data.loader import (
     ID_PATTERN,
     CohortPlan,
@@ -104,12 +136,14 @@ from ehr_strata.tiers import RuleSet, assign
 
 __all__ = [
     "DEFAULT_OUTPUT_ROOT",
+    "MEDICATIONS",
     "CohortDesign",
     "CohortManifest",
     "ContentDriftError",
     "FamilyPlan",
     "FamilyRecord",
     "FamilySettings",
+    "ProjectComposition",
     "Recipe",
     "TierCounts",
     "build_cohort",
@@ -117,9 +151,13 @@ __all__ = [
     "design_cohort",
     "family_plan",
     "load_recipe",
+    "normal_text",
     "output_path",
     "patient_rng",
     "plan_cohort",
+    "plan_project_cohort",
+    "project_contents",
+    "project_family",
     "relative_links",
     "tier_counts",
     "write_cohort_manifest",
@@ -160,6 +198,17 @@ _ALLERGIES = (
     "SYNTHETIC shellfish",
     "SYNTHETIC sulfonamide",
 )
+# Project template (issue 125): the medication of each chronic problem, as a
+# summary and as an order; free texts, all marked synthetic, none coded.
+MEDICATIONS: Mapping[str, str] = {
+    "SYNTHETIC asthma": "SYNTHETIC salbutamol inhaler",
+    "SYNTHETIC essential hypertension": "SYNTHETIC amlodipine",
+    "SYNTHETIC type 2 diabetes mellitus": "SYNTHETIC metformin",
+    "SYNTHETIC osteoarthritis of knee": "SYNTHETIC paracetamol",
+    "SYNTHETIC hypothyroidism": "SYNTHETIC levothyroxine",
+    "SYNTHETIC migraine": "SYNTHETIC sumatriptan",
+}
+_CRITICALITIES = ("Low", "High")
 _ALLERGY_RATE = 0.6
 _MAX_ATTEMPTS_PER_FAMILY = 50
 
@@ -189,8 +238,9 @@ class Recipe(BaseModel, frozen=True, extra="forbid"):
     reference_instant: datetime
     """The fixed ``as_of`` of the cohort (SPEC section 7)."""
     territory: str = Field(pattern=r"^[A-Z]{2}$")
-    generator: Literal["ips-builder"]
-    """What makes the unrelated patients; the IPS draft builder until issue 10."""
+    generator: Literal["ips-builder", "project-builder"]
+    """What makes the patients: the IPS draft builder (ADR-0024) or the
+    project template builder (ADR-0026, issue 125); no Synthea until issue 10."""
     synthea_version: str | None
     """The Synthea version once the runner (issue 10) exists; ``None`` until then."""
     synthea_patients: Literal[0]
@@ -454,6 +504,171 @@ def plan_cohort(
     return CohortPlan(cohort=design.cohort, patients=tuple(patients)), family_plans
 
 
+@dataclass(frozen=True)
+class ProjectComposition:
+    """One composition of a patient on the project template, before it is built (issue 125).
+
+    ``entries`` holds the keyword arguments of
+    :func:`~ehr_strata.data.builders.build_project_summary` that name entries
+    (``problem``, ``variant_result``, ...), each a builder value.
+    """
+
+    generator_id: str
+    episode: str
+    start_time: datetime
+    entries: Mapping[str, Any]
+
+
+def _project_patient(recipe: Recipe, patient_id: str) -> list[ProjectComposition]:
+    """The chronic history, past episode and recent episode every patient gets."""
+    rng = patient_rng(recipe, patient_id)
+    ref = recipe.reference_instant
+    chronic_at = ref - timedelta(days=rng.randint(90, 720))
+    past_at = ref - timedelta(days=rng.randint(400, 2000))
+    recent = ref - timedelta(days=rng.randint(1, 10), hours=rng.randint(0, 12))
+    weight = round(rng.uniform(45.0, 110.0), 1)
+    chronic = rng.choice(_CHRONIC)
+    medication = MEDICATIONS[chronic]
+    history: dict[str, Any] = {
+        "problem": QualifiedProblem(
+            chronic,
+            onset=chronic_at - timedelta(days=rng.randint(30, 3000)),
+            active="Active",
+            course_label="Chronic",
+            episodicity="Ongoing",
+        ),
+        "medication_statement": MedicationStatement(medication),
+        # Dated with the chronic history, after the onset of what it treats.
+        "medication_order": MedicationOrder(medication, direction_duration="Indefinite"),
+        "body_weight": BodyWeight(weight, "kg", chronic_at),
+    }
+    if rng.random() < _ALLERGY_RATE:
+        history["adverse_reaction"] = AdverseReaction(
+            rng.choice(_ALLERGIES), criticality=rng.choice(_CRITICALITIES)
+        )
+    onset = past_at - timedelta(days=rng.randint(1, 20))
+    past = {
+        "problem": QualifiedProblem(
+            rng.choice(_PAST),
+            onset=onset,
+            resolution=past_at + timedelta(days=rng.randint(7, 60)),
+            active="Inactive",
+            course_label="Acute",
+        ),
+    }
+    current = {
+        "problem": QualifiedProblem(
+            rng.choice(_ACUTE),
+            onset=recent - timedelta(days=rng.randint(0, 3)),
+            active="Active",
+            course_label="Acute",
+            episodicity="New",
+        ),
+        "body_weight": BodyWeight(round(weight + rng.uniform(-3.0, 1.0), 1), "kg", recent),
+    }
+    return [
+        ProjectComposition(f"{patient_id}-chronic", PAST_EPISODE, chronic_at, history),
+        ProjectComposition(f"{patient_id}-past", PAST_EPISODE, past_at, past),
+        ProjectComposition(f"{patient_id}-recent", RECENT_EPISODE, recent, current),
+    ]
+
+
+def project_family(
+    recipe: Recipe, family: Family
+) -> tuple[dict[str, list[ProjectComposition]], dict[str, tuple[str, ...]]]:
+    """The family's members' compositions, and the proband's history compositions.
+
+    The second value maps each family history composition's generator ID to
+    the one relative it is about. The proband's history compositions are
+    filed in the past episode, 60 days before the reference instant.
+    """
+    ref = recipe.reference_instant
+    contents: dict[str, list[ProjectComposition]] = {}
+    for member in family.members:
+        compositions = _project_patient(recipe, member.member_id)
+        rng = random.Random(f"{recipe.recipe}/{recipe.seed}/{member.member_id}/genomic")
+        tested = ref - timedelta(days=rng.randint(30, 365))
+        genomic: dict[str, Any] = {}
+        result = variant_result(family, member.member_id, tested)
+        if result is not None:
+            genomic["variant_result"] = result
+        problem = condition_problem(
+            family, member.member_id, tested - timedelta(days=rng.randint(30, 3000))
+        )
+        if problem is not None:
+            genomic["problem"] = problem
+        if genomic:
+            compositions.append(
+                ProjectComposition(f"{member.member_id}-genomic", PAST_EPISODE, tested, genomic)
+            )
+        contents[member.member_id] = compositions
+    history: dict[str, tuple[str, ...]] = {}
+    start = ref - timedelta(days=60)
+    for number, relative in enumerate(_affected_relatives(family), start=1):
+        generator_id = f"{family.proband_id}-family-history-{number}"
+        contents[family.proband_id].append(
+            ProjectComposition(
+                generator_id,
+                PAST_EPISODE,
+                start,
+                {"family_history": family_history_entry(family, relative)},
+            )
+        )
+        history[generator_id] = (relative,)
+    return contents, history
+
+
+def project_contents(design: CohortDesign) -> dict[str, tuple[ProjectComposition, ...]]:
+    """Every patient's compositions on the project template, by patient ID (issue 125).
+
+    A pure function of the design: no template and no CDR. Every entry is
+    real content; nothing fills a mandatory section.
+    """
+    contents: dict[str, tuple[ProjectComposition, ...]] = {}
+    for family in design.families:
+        members, _ = project_family(design.recipe, family)
+        contents.update({pid: tuple(c) for pid, c in members.items()})
+    for patient_id in design.patient_ids:
+        if patient_id not in contents:
+            contents[patient_id] = tuple(_project_patient(design.recipe, patient_id))
+    return contents
+
+
+def _built(recipe: Recipe, template: WebTemplate, item: ProjectComposition) -> PlannedComposition:
+    body = build_project_summary(
+        template, start_time=item.start_time, territory=recipe.territory, **item.entries
+    )
+    return PlannedComposition(item.generator_id, body, item.episode)
+
+
+def plan_project_cohort(
+    design: CohortDesign, template: WebTemplate
+) -> tuple[CohortPlan, dict[str, FamilyPlan]]:
+    """The loader plan of ``design`` on the project template, and each family's plan."""
+    recipe = design.recipe
+    contents = project_contents(design)
+    family_plans: dict[str, FamilyPlan] = {}
+    for family in design.families:
+        _, history = project_family(recipe, family)
+        family_plans[family.family_id] = FamilyPlan(
+            patients=tuple(
+                PlannedPatient(
+                    m.member_id,
+                    tuple(_built(recipe, template, c) for c in contents[m.member_id]),
+                )
+                for m in family.members
+            ),
+            history=history,
+        )
+    in_families = {p.generator_id: p for fp in family_plans.values() for p in fp.patients}
+    patients = [
+        in_families.get(pid)
+        or PlannedPatient(pid, tuple(_built(recipe, template, c) for c in contents[pid]))
+        for pid in design.patient_ids
+    ]
+    return CohortPlan(cohort=design.cohort, patients=tuple(patients)), family_plans
+
+
 class FamilyRecord(BaseModel, frozen=True, extra="forbid"):
     """One family of the cohort, as the manifest records it."""
 
@@ -557,9 +772,13 @@ async def build_cohort(
             seed); nothing is written.
     """
     await upload_templates(client, find_templates(template_directory))
-    template = WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
     design = design_cohort(recipe)
-    plan, family_plans = plan_cohort(design, template)
+    if recipe.generator == "project-builder":
+        template = WebTemplate.from_json(await client.get_web_template(PROJECT_TEMPLATE_ID))
+        plan, family_plans = plan_project_cohort(design, template)
+    else:
+        template = WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
+        plan, family_plans = plan_cohort(design, template)
     await check_drift(client, plan)
     load = await load_cohort(client, plan)
     links: list[RelativeLink] = []
@@ -653,8 +872,8 @@ class ContentDriftError(Exception):
         self.generator_ids = tuple(generator_ids)
 
 
-def _normal_text(value: str) -> str:
-    """``value``, with a date-time written the one way (EHRbase writes UTC as ``Z``)."""
+def normal_text(value: str) -> str:
+    """Return ``value``, with a date-time written the one way (EHRbase writes UTC as ``Z``)."""
     if "T" not in value:
         return value
     try:
@@ -677,8 +896,8 @@ def _fingerprint(records: Sequence[CanonicalRecord]) -> list[tuple[Any, ...]]:
             repr(r.relationship),
             repr(r.codes),
             repr(r.quantities),
-            tuple((key, _normal_text(value)) for key, value in r.text_items),
-            tuple(sorted(r.qualifiers.items())),
+            tuple((key, normal_text(value)) for key, value in r.text_items),
+            tuple(sorted((key, normal_text(value)) for key, value in r.qualifiers.items())),
         )
         for r in records
     )
