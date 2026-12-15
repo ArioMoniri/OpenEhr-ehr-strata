@@ -6,6 +6,7 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- README and `docs/presentation/RESULTS.md`: pilot-3 result, the linking design gap it found, and updated limits and next steps.
 - Pilot protocol order (#143, ADR-0023 amendment): a protocol is merged to
   main in its own pull request before its run, and the test checks strict
   ancestry on main; pilot-3, squash-merged with its protocol in #139, proves
