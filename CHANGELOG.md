@@ -6,6 +6,12 @@ Keep a Changelog; the project has not made a release yet.
 ## Unreleased
 
 ### Added
+- Question templates version 2 and the second pilot (#138): the question
+  generator reads project-template facts and adds chronic problems, resolved
+  problems, current and long-term medications, family history of a condition
+  and variant results; protocol `docs/eval/PILOT_PROTOCOL_3.md` (pilot-3) and
+  its results on ci50-v2, `docs/eval/PILOT_RESULTS_3.md`. The ci50 question set
+  of pilot-2 is unchanged.
 - Cohort recipes on the project template (#125, towards #14, ADR-0012 amendment):
   `cohorts/ci50-v2.yaml` and `cohorts/eval500-v2.yaml` build every patient
   with real entries only (no filler); each carrier gets a variant result in

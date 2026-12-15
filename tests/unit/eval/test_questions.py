@@ -412,6 +412,9 @@ def _record(uid: str, path: str, archetype: str, text: str, *, relative: bool = 
         subject_is_relative=relative,
         relationship=SimpleNamespace(display="mother") if relative else None,
         quantities=(),
+        codes=(),
+        qualifiers={},
+        contained_archetypes=(),
     )
 
 
