@@ -15,7 +15,14 @@
 #
 # These templates are frozen before the first evaluation run and are not
 # edited after it: tests/unit/eval/test_questions.py checks the commit order.
-version: "1"
+#
+# Version 2 (issue 138) appends six types for the project template
+# (ADR-0026): chronic and resolved problems, the medication summary,
+# indefinite medication orders, family history of a condition and genetic
+# variant results. It was made before any final run and before the pilot-3
+# run. The version 1 types are unchanged and come first, so a cohort on the
+# IPS draft template (ci50) gets the same questions as under version 1.
+version: "2"
 
 split:
   # Share of the units (a family with all its members, or an unrelated
@@ -86,3 +93,45 @@ types:
     text: "What is recorded about this patient's {relationship}?"
     relevant:
       - {role: family_history.relative, grade: 3}
+
+  # Version 2: the project template (ADR-0026, issue 138). --------------------
+
+  - id: chronic_problems
+    # The problem's course label in the record is "Chronic".
+    text: "Which problems are recorded as chronic for this patient?"
+    relevant:
+      - {role: problem.chronic, grade: 3}
+
+  - id: resolved_problems
+    # The problem has a date of resolution in the record.
+    text: "Which problems are recorded as resolved for this patient?"
+    relevant:
+      - {role: problem.resolved, grade: 3}
+
+  - id: current_medications
+    # The template's medication summary carries no status or end date: the
+    # question asks what the summary lists. An order of a medication also
+    # records it, so orders are relevant at grade 2.
+    text: "What medications are listed in this patient's medication summary?"
+    relevant:
+      - {role: medication.summary, grade: 3}
+      - {role: medication.order, grade: 2}
+
+  - id: long_term_medications
+    # The order's direction duration in the record is "Indefinite".
+    text: "Which medication orders are recorded with an indefinite duration?"
+    relevant:
+      - {role: medication.long_term, grade: 3}
+
+  - id: family_history_condition
+    # One question per condition the family history is coded with (MONDO);
+    # {condition} is that code's display text in the record.
+    text: "Is a family history of {condition} recorded for this patient?"
+    relevant:
+      - {role: family_history.condition, grade: 3}
+
+  - id: variant_results
+    # A laboratory result holding CLUSTER.genomic_variant_result.v1.
+    text: "What genetic variant results are recorded for this patient?"
+    relevant:
+      - {role: variant_result, grade: 3}

@@ -35,7 +35,9 @@ What it guarantees:
 
 The harness judges nothing clinically (project rule 4): it times, stores and
 counts. The pilot it runs by default is the one ``docs/eval/PILOT_PROTOCOL.md``
-fixes; the evaluation protocol is issue 46.
+fixes (pilot-2, on ci50); the second pilot, on ci50-v2, runs under
+``docs/eval/PILOT_PROTOCOL_3.md`` (pilot-3) when that file and version are
+passed. The evaluation protocol is issue 46.
 """
 
 from __future__ import annotations
@@ -74,6 +76,8 @@ from ehr_strata.data.loader import LoadManifest
 from ehr_strata.eval.metrics import result_row
 
 __all__ = [
+    "PILOT_3_PROTOCOL",
+    "PILOT_3_PROTOCOL_VERSION",
     "PILOT_K",
     "PILOT_K_PER_TIER",
     "PILOT_PROTOCOL",
@@ -95,6 +99,10 @@ PILOT_PROTOCOL: Final = Path("docs/eval/PILOT_PROTOCOL.md")
 """The pilot protocol, relative to the repository root."""
 PILOT_PROTOCOL_VERSION: Final = "pilot-2"
 """The version the pilot protocol states."""
+PILOT_3_PROTOCOL: Final = Path("docs/eval/PILOT_PROTOCOL_3.md")
+"""The protocol of the second pilot, on ci50-v2 (issue 138); pass it to :func:`run_harness`."""
+PILOT_3_PROTOCOL_VERSION: Final = "pilot-3"
+"""The version the pilot-3 protocol states."""
 PILOT_K_PER_TIER: Final = 10
 PILOT_K: Final = 3 * PILOT_K_PER_TIER
 """The total cut-off of ``ranked()``, the same for every arm."""

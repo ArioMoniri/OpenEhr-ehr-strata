@@ -38,7 +38,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field, model_validator
@@ -56,10 +56,18 @@ from ehr_strata.contracts.eval import (
 from ehr_strata.contracts.index import QuantityPredicate, StructuredFilter
 from ehr_strata.contracts.links import EntryRef
 from ehr_strata.contracts.records import ensure_aware
-from ehr_strata.data.builders import IPS_TEMPLATE_ID, WebTemplate
-from ehr_strata.data.cohort import CohortManifest, Recipe, design_cohort, plan_cohort
+from ehr_strata.data.builders import IPS_TEMPLATE_ID, PROJECT_TEMPLATE_ID, WebTemplate
+from ehr_strata.data.cohort import (
+    CohortManifest,
+    Recipe,
+    design_cohort,
+    plan_cohort,
+    plan_project_cohort,
+)
+from ehr_strata.data.families.project import MONDO
 from ehr_strata.data.loader import CohortPlan, LoadManifest
 from ehr_strata.data.templates import DEFAULT_TEMPLATE_DIRECTORY, find_templates, upload_templates
+from ehr_strata.links.hereditary import GENOMIC_VARIANT_CLUSTER
 from ehr_strata.openehr import OpenEhrClient
 
 __all__ = [
@@ -97,6 +105,13 @@ ROLES: frozenset[str] = frozenset(
         "weight.above_threshold",
         "family_history",
         "family_history.relative",
+        "family_history.condition",
+        "problem.chronic",
+        "problem.resolved",
+        "medication.summary",
+        "medication.order",
+        "medication.long_term",
+        "variant_result",
     }
 )
 """The kinds of generated entry a template can name as relevant.
@@ -111,16 +126,41 @@ ROLES: frozenset[str] = frozenset(
 - ``weight.above_threshold``: a body weight whose magnitude, as a number, is
   above the question's threshold (same units);
 - ``family_history``: an entry about a relative of the patient;
-- ``family_history.relative``: an entry about the question's relative.
+- ``family_history.relative``: an entry about the question's relative;
+- ``family_history.condition``: a family history entry coded with the
+  question's condition (its MONDO code);
+- ``problem.chronic``: a problem whose course label is "Chronic";
+- ``problem.resolved``: a problem with a date of resolution;
+- ``medication.summary``: a medication summary entry;
+- ``medication.order``: a medication order;
+- ``medication.long_term``: a medication order whose direction duration is
+  "Indefinite";
+- ``variant_result``: a laboratory test result that holds a genomic variant
+  result.
+
+The last seven come from the project template (ADR-0026, issue 138); a cohort
+on the IPS draft template has no fact that fills them.
 """
 
-FactKind = Literal["problem", "allergy", "weight", "family_history", "filler"]
-CompositionRole = Literal["past", "recent", "family_history"]
+FactKind = Literal[
+    "problem",
+    "allergy",
+    "weight",
+    "family_history",
+    "medication_summary",
+    "medication_order",
+    "variant_result",
+    "filler",
+]
+CompositionRole = Literal["past", "recent", "family_history", "chronic", "genomic"]
 
 _SECTION = re.compile(r"SECTION\.[^,\]]+,'([^']+)'")
 _PROBLEM_LIST = "Problem List"
 _PAST_HISTORY = "Past History of Illnesses"
 _WEIGHT_UNITS = "kg"
+_CHRONIC = "Chronic"
+_INDEFINITE = "Indefinite"
+_FAMILY_HISTORY_PREFIX = "SYNTHETIC family history: "
 _MIN_THRESHOLD_GAP = 1.0
 
 
@@ -144,6 +184,16 @@ class Fact:
     units: str | None = None
     relationship: str | None = None
     """For a family history entry, the relationship's display text."""
+    course: str | None = None
+    """The course label of a problem ("Chronic", "Acute"), as its display text."""
+    resolved: bool = False
+    """A problem with a date of resolution."""
+    duration: str | None = None
+    """The direction duration of a medication order ("Indefinite")."""
+    code: str | None = None
+    """The MONDO code of a problem's or a family history entry's name."""
+    condition: str | None = None
+    """That code's display text."""
 
     @property
     def section(self) -> str | None:
@@ -169,7 +219,29 @@ def _composition_role(generator_id: str, patient_id: str) -> CompositionRole:
         return "recent"
     if generator_id.startswith(f"{patient_id}-family-history-"):
         return "family_history"
+    if generator_id == f"{patient_id}-chronic":
+        return "chronic"
+    if generator_id == f"{patient_id}-genomic":
+        return "genomic"
     raise ValueError(f"composition {generator_id} is not one the cohort plan writes")
+
+
+def _qualified(record: Any) -> dict[str, Any]:
+    """The course label, resolution, order duration and MONDO code of a record."""
+    displays = {c.code: c.display for c in record.codes}
+
+    def label(key: str) -> str | None:
+        code = record.qualifiers.get(key)
+        return displays.get(code) if code is not None else None
+
+    mondo = next((c for c in record.codes if c.terminology == MONDO), None)
+    return {
+        "course": label("course_label"),
+        "resolved": "resolution_date" in record.qualifiers,
+        "duration": label("direction_duration"),
+        "code": mondo.code if mondo is not None else None,
+        "condition": mondo.display if mondo is not None else None,
+    }
 
 
 def facts_from_plan(
@@ -238,6 +310,14 @@ def facts_from_plan(
                     kind = "allergy"
                 elif ".problem_diagnosis." in archetype:
                     kind = "problem"
+                elif ".medication_summary." in archetype:
+                    kind = "medication_summary"
+                elif ".medication_order." in archetype:
+                    kind = "medication_order"
+                elif ".laboratory_test_result." in archetype and any(
+                    GENOMIC_VARIANT_CLUSTER.match(a) for a in record.contained_archetypes
+                ):
+                    kind = "variant_result"
                 else:
                     raise ValueError(f"entry {planned.generator_id}{path} has no known kind")
                 facts.append(
@@ -252,6 +332,7 @@ def facts_from_plan(
                         magnitude=magnitude,
                         units=units,
                         relationship=relationship,
+                        **_qualified(record),
                     )
                 )
         unit = family_members.get(patient.generator_id, patient.generator_id)
@@ -292,19 +373,35 @@ class QuestionType(BaseModel, frozen=True, extra="forbid"):
         """The question carries a weight threshold."""
         return any(r.role == "weight.above_threshold" for r in self.relevant)
 
+    @property
+    def binds_condition(self) -> bool:
+        """One question per condition the record's family history is coded with."""
+        return any(r.role == "family_history.condition" for r in self.relevant)
+
     @model_validator(mode="after")
     def _placeholders(self) -> QuestionType:
         if self.binds_relative != ("{relationship}" in self.text):
             raise ValueError(f"{self.id}: {{relationship}} goes with family_history.relative")
         if self.binds_threshold != ("{threshold}" in self.text):
             raise ValueError(f"{self.id}: {{threshold}} goes with weight.above_threshold")
+        if self.binds_condition != ("{condition}" in self.text):
+            raise ValueError(f"{self.id}: {{condition}} goes with family_history.condition")
+        if sum((self.binds_relative, self.binds_threshold, self.binds_condition)) > 1:
+            raise ValueError(f"{self.id}: a question type binds one placeholder at most")
         return self
 
-    def render(self, relationship: str | None = None, threshold: float | None = None) -> str:
+    def render(
+        self,
+        relationship: str | None = None,
+        threshold: float | None = None,
+        condition: str | None = None,
+    ) -> str:
         """The question text with its bindings filled in."""
         text = self.text
         if relationship is not None:
             text = text.replace("{relationship}", relationship)
+        if condition is not None:
+            text = text.replace("{condition}", condition)
         if threshold is not None:
             text = text.replace("{threshold}", f"{threshold:g}")
         return text
@@ -377,6 +474,14 @@ def _base_roles(patient: PatientFacts) -> dict[str, tuple[Fact, ...]]:
         "weight.earlier": tuple(weights[:-1]),
         "weight.recent": tuple(f for f in weights if f.composition_role == "recent"),
         "family_history": tuple(f for f in facts if f.kind == "family_history"),
+        "problem.chronic": tuple(f for f in facts if f.kind == "problem" and f.course == _CHRONIC),
+        "problem.resolved": tuple(f for f in facts if f.kind == "problem" and f.resolved),
+        "medication.summary": tuple(f for f in facts if f.kind == "medication_summary"),
+        "medication.order": tuple(f for f in facts if f.kind == "medication_order"),
+        "medication.long_term": tuple(
+            f for f in facts if f.kind == "medication_order" and f.duration == _INDEFINITE
+        ),
+        "variant_result": tuple(f for f in facts if f.kind == "variant_result"),
     }
 
 
@@ -401,10 +506,39 @@ def _relationships(patient: PatientFacts) -> list[str]:
     return sorted({f.relationship for f in patient.facts if f.relationship is not None})
 
 
+def _condition_label(fact: Fact) -> str:
+    """The condition of a family history entry as a question names it.
+
+    The display text of its MONDO code, without the generator's "family
+    history" prefix and the code it repeats.
+    """
+    label = fact.condition or fact.code or ""
+    label = label.removeprefix(_FAMILY_HISTORY_PREFIX)
+    return label.removesuffix(f" ({fact.code})").strip()
+
+
+def _conditions(patient: PatientFacts) -> list[tuple[str, str]]:
+    """The (code, label) of every condition the patient's family history is coded with."""
+    return sorted(
+        {
+            (f.code, _condition_label(f))
+            for f in patient.facts
+            if f.kind == "family_history" and f.code is not None
+        }
+    )
+
+
 def _bound_roles(
-    patient: PatientFacts, relationship: str | None, threshold: float | None
+    patient: PatientFacts,
+    relationship: str | None,
+    threshold: float | None,
+    condition: str | None = None,
 ) -> dict[str, tuple[Fact, ...]]:
     roles = _base_roles(patient)
+    if condition is not None:
+        roles["family_history.condition"] = tuple(
+            f for f in roles["family_history"] if f.code == condition
+        )
     if relationship is not None:
         roles["family_history.relative"] = tuple(
             f for f in roles["family_history"] if f.relationship == relationship
@@ -424,7 +558,7 @@ def roles_of(
     """Which facts of ``patient`` fill which role for ``question``.
 
     The question's bindings are read back from it: the threshold from its
-    quantity filter, the relative from its text.
+    quantity filter, the relative and the condition from its text.
     """
     templates = templates or load_templates()
     qtype = next(t for t in templates.types if t.id == question.question_type)
@@ -438,7 +572,17 @@ def roles_of(
             (r for r in _relationships(patient) if qtype.render(relationship=r) == question.text),
             None,
         )
-    return _bound_roles(patient, relationship, threshold)
+    condition: str | None = None
+    if qtype.binds_condition:
+        condition = next(
+            (
+                c
+                for c, label in _conditions(patient)
+                if qtype.render(condition=label) == question.text
+            ),
+            None,
+        )
+    return _bound_roles(patient, relationship, threshold, condition)
 
 
 # Splits and selection ------------------------------------------------------------
@@ -482,19 +626,24 @@ class _Candidate:
 
 
 def _candidates(patient: PatientFacts, qtype: QuestionType) -> list[_Candidate]:
-    bindings: list[tuple[str | None, float | None, str]] = []
+    # (relationship, threshold, (condition code, label), question ID suffix)
+    bindings: list[tuple[str | None, float | None, tuple[str, str] | None, str]] = []
     if qtype.binds_relative:
         for n, rel in enumerate(_relationships(patient), start=1):
-            bindings.append((rel, None, f".r{n}"))
+            bindings.append((rel, None, None, f".r{n}"))
     elif qtype.binds_threshold:
         threshold = _threshold(patient)
         if threshold is not None:
-            bindings.append((None, threshold, ""))
+            bindings.append((None, threshold, None, ""))
+    elif qtype.binds_condition:
+        for n, coded in enumerate(_conditions(patient), start=1):
+            bindings.append((None, None, coded, f".c{n}"))
     else:
-        bindings.append((None, None, ""))
+        bindings.append((None, None, None, ""))
     found: list[_Candidate] = []
-    for relationship, threshold, suffix in bindings:
-        roles = _bound_roles(patient, relationship, threshold)
+    for relationship, threshold, cond, suffix in bindings:
+        code, label = cond if cond is not None else (None, None)
+        roles = _bound_roles(patient, relationship, threshold, code)
         relevant: dict[tuple[str, str], int] = {}
         for rg in qtype.relevant:
             for fact in roles.get(rg.role, ()):
@@ -518,7 +667,7 @@ def _candidates(patient: PatientFacts, qtype: QuestionType) -> list[_Candidate]:
                 question_id=f"{qtype.id}.{patient.patient_id}{suffix}",
                 qtype=qtype,
                 patient=patient,
-                text=qtype.render(relationship=relationship, threshold=threshold),
+                text=qtype.render(relationship=relationship, threshold=threshold, condition=label),
                 filters=filters,
                 relevant=relevant,
             )
@@ -662,9 +811,11 @@ async def generate_for_cohort(
 ) -> GeneratedQuestions:
     """Generate the questions of a built cohort.
 
-    Rebuilds the cohort plan of ``recipe`` (the web template comes from the
-    CDR), reads the facts from it and the manifest of its build, and refuses
-    any judgement that names a filler entry.
+    Rebuilds the cohort plan of ``recipe`` on the template its generator
+    uses (the IPS draft template, or the project template for
+    ``project-builder``; the web template comes from the CDR), reads the
+    facts from it and the manifest of its build, and refuses any judgement
+    that names a filler entry.
 
     Args:
         client: an open ``OpenEhrClient`` of the CDR the cohort was built in.
@@ -677,8 +828,13 @@ async def generate_for_cohort(
     if manifest.recipe_sha256 != recipe.source_sha256:
         raise ValueError("the manifest was built from another recipe")
     await upload_templates(client, find_templates(template_directory or DEFAULT_TEMPLATE_DIRECTORY))
-    web_template = WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
-    plan, _ = plan_cohort(design_cohort(recipe), web_template)
+    design = design_cohort(recipe)
+    if recipe.generator == "project-builder":
+        project = WebTemplate.from_json(await client.get_web_template(PROJECT_TEMPLATE_ID))
+        plan, _ = plan_project_cohort(design, project)
+    else:
+        ips = WebTemplate.from_json(await client.get_web_template(IPS_TEMPLATE_ID))
+        plan, _ = plan_cohort(design, ips)
     members = {m: f.family_id for f in manifest.families for m in f.member_ids}
     patients = facts_from_plan(plan, manifest.load, members, manifest.reference_instant)
     generated = generate(
