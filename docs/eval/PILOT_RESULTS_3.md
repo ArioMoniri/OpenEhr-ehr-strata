@@ -111,6 +111,31 @@ nDCG@30, and `no_links` and `no_tier2` equal the full tiered arm.
 
 ## Limitations
 
+- **The tiered arm cannot reach Tier 1 or Tier 2 on this cohort, by
+  construction.** No edge has an end in a `-recent` composition, so none of
+  the 50 EHRs has a path from a current Tier 0 entry item into Tier 1 or
+  Tier 2:
+  - `same_composition` joins only entries of different tiers inside one
+    composition, and every entry of `-recent` is Tier 0;
+  - the recent, chronic and medication entries are uncoded free text, so
+    `shared_code` cannot fire;
+  - `same_folder` is off (`episode_parent=None`), and `-recent` is alone in
+    its episode (`episode-2`);
+  - the cohort has no `rm_links` and no tags.
+
+  So this pilot does not test linked expansion, and `no_links` and
+  `no_tier2` are no-ops by construction, not findings about links or
+  Tier 2. This is a design gap between the cohort and the retrieval design,
+  not a code defect: the code follows ADR-0020 and ADR-0022.
+- `long_term_medications` does not discriminate: all 50 medication orders
+  in ci50-v2 are recorded with an indefinite duration, so the question
+  matches every order.
+- `current_medications` cannot test "current". The project template
+  records no medication status and no end date, so the question only asks
+  what the medication summary lists. The type is to be renamed
+  `listed_medications` before any final run (#140). That changes the
+  question templates and the question-set hash, so pilot-3 is not re-run
+  for it.
 - The embedder is the hashing embedder (`hashing-v1-256`), a word-hashing
   stand-in rather than a semantic model, so the vector-based results
   (flat_vector and the dense half of tiered entry) do not reflect semantic
@@ -128,8 +153,7 @@ nDCG@30, and `no_links` and `no_tier2` equal the full tiered arm.
   metrics against generator ground truth, no clinician ratings, no
   confidence interval. Family history types rest on 2 to 3 questions each.
 - The question templates were extended (version 2) for this cohort before
-  the run; `current_medications` asks what the medication summary lists,
-  because the template records no medication status.
+  the run.
 - There is no `flat_aql_order` arm (#108 is open), as the protocol states.
 
 ## Outputs

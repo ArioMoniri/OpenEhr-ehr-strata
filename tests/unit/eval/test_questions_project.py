@@ -447,3 +447,39 @@ def test_a_laboratory_result_without_a_variant_has_no_known_kind(
     )
     with pytest.raises(ValueError, match="no known kind"):
         facts_from_plan(plan, load, {}, AS_OF)
+
+
+def test_a_condition_question_judges_only_its_own_condition() -> None:
+    other, other_label = "MONDO:0000002", "SYNTHETIC other condition"
+    base = _patient(0, "family-7", carrier=False, proband=True)
+    extra = Fact(
+        "family-7-p0-family-history-3",
+        _p(HISTORY),
+        HISTORY,
+        "family_history",
+        "family_history",
+        AS_OF - timedelta(days=60),
+        relationship="biological father",
+        code=other,
+        condition=f"SYNTHETIC family history: {other_label} ({other})",
+    )
+    patient = PatientFacts(base.patient_id, base.unit, (*base.facts, extra))
+    templates = _all_drawn()
+    templates = templates.model_copy(
+        update={"selection": templates.selection.model_copy(update={"rating_subset": 0})}
+    )
+    generated = generate(COHORT, AS_OF, (patient,), templates)
+    found: dict[str, tuple[str, dict[tuple[str, str], int]]] = {}
+    for files in (generated.development, generated.evaluation):
+        for q in files.questions.questions:
+            if q.question_type == "family_history_condition":
+                found[q.question_id] = (q.text, _judged(files, q.question_id))
+    assert len(found) == 2
+    by_text = {text: judged for text, judged in found.values()}
+    (mine,) = [j for t, j in by_text.items() if CONDITION_LABEL in t]
+    (theirs,) = [j for t, j in by_text.items() if other_label in t]
+    assert set(mine) == {
+        ("family-7-p0-family-history-1", _p(HISTORY)),
+        ("family-7-p0-family-history-2", _p(HISTORY)),
+    }
+    assert set(theirs) == {("family-7-p0-family-history-3", _p(HISTORY))}
