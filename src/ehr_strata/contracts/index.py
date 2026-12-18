@@ -330,7 +330,10 @@ class IndexStore(Protocol):
     nothing else in a request changes that answer. A string the store would
     compare (a field of a filter, a record ID or edge type of ``neighbours``)
     that holds NUL or a lone surrogate raises ``ValueError``: no stored value
-    can hold it (ADR-0017, amendment for issue 94).
+    can hold it (ADR-0017, amendment for issue 94). The same strings are
+    refused on write (a record ID, text, composition ID or rules version),
+    and a record ID of ``neighbours`` that is not a string raises
+    ``TypeError`` (ADR-0017, amendment for issue 101).
     """
 
     async def upsert(
@@ -358,7 +361,8 @@ class IndexStore(Protocol):
         there. The Tier 2 row keeps the whole trace.
 
         Raises:
-            ValueError: if ``asg`` is for another record.
+            ValueError: if ``asg`` is for another record, or the record ID or
+                ``text`` holds NUL or a lone surrogate.
             IndexDimensionError: if ``vector`` has another dimension than the index.
         """
         ...
@@ -371,6 +375,9 @@ class IndexStore(Protocol):
 
         Returns:
             The number of distinct records removed.
+
+        Raises:
+            ValueError: if ``versioned_object_id`` holds NUL or a lone surrogate.
         """
         ...
 
@@ -415,6 +422,7 @@ class IndexStore(Protocol):
         is.
 
         Raises:
+            TypeError: if a record ID is not a string.
             ValueError: if ``to_tier`` is not one of 0, 1 and 2, or a record
                 ID or edge type holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``to_tier``.

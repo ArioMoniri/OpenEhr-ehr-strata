@@ -50,7 +50,11 @@ request. A string the store sends to be compared (every field
 ``ehr_strata.retrieval.filters.compared_fields`` lists, the record IDs
 ``neighbours`` and ``get_record`` look up and the edge types ``neighbours``
 follows) that holds NUL or does not encode as UTF-8 is a ``ValueError``:
-PostgreSQL text holds neither, so no stored value can match it.
+PostgreSQL text holds neither, so no stored value can match it. On the write
+paths, the record ID and text of ``upsert``, the composition ID of
+``delete_composition`` and the rules version of ``update_meta`` are refused
+the same way; a record ID passed to ``neighbours`` that is not a string is a
+``TypeError`` (issue 101).
 """
 
 from __future__ import annotations
@@ -445,7 +449,8 @@ class PostgresIndexStore:
         happens in one transaction.
 
         Raises:
-            ValueError: if ``asg`` is for another record, or ``vector`` has a
+            ValueError: if ``asg`` is for another record, ``rec.record_id`` or
+                ``text`` holds NUL or a lone surrogate, or ``vector`` has a
                 component that is not finite or is all zeros.
             IndexDimensionError: if ``vector`` has another dimension than the index.
             TierAccessError: if the store may not read Tier 2.
@@ -453,6 +458,8 @@ class PostgresIndexStore:
         """
         if asg.record_id != rec.record_id:
             raise ValueError("assignment record_id does not match the record")
+        _check_storable("record_id", rec.record_id)
+        _check_storable("text", text)
         embedding = self._vector_text(vector)
         self._require_every_tier("upsert")
         provenance = rec.provenance
@@ -575,10 +582,12 @@ class PostgresIndexStore:
         records table, in one transaction.
 
         Raises:
+            ValueError: if ``versioned_object_id`` holds NUL or a lone surrogate.
             TierAccessError: if the store may not read Tier 2.
             PermissionError: if the database role may not write.
         """
         self._require_every_tier("delete_composition")
+        _check_storable("versioned_object_id", versioned_object_id)
         removed: set[str] = set()
         async with self._acquire("delete_composition") as connection, connection.transaction():
             for schema in TIER_SCHEMAS:
@@ -758,12 +767,17 @@ class PostgresIndexStore:
         edge with an end in Tier 2.
 
         Raises:
+            TypeError: if a record ID is not a string.
             ValueError: if ``to_tier`` is not one of 0, 1 and 2, or a record
                 ID or edge type holds NUL or a lone surrogate.
             TierAccessError: if this store may not read ``to_tier``.
         """
         self._check_scope(to_tier)
         for record_id in record_ids:
+            if not isinstance(record_id, str):
+                raise TypeError(
+                    f"record_ids: a record ID must be a string, not {type(record_id).__name__}"
+                )
             _check_storable("record_ids: a record ID", record_id)
         for edge_type in edge_types or ():
             _check_storable("edge_types: an edge type", edge_type)
@@ -900,9 +914,12 @@ class PostgresIndexStore:
         ``ingestion_watermark`` the newest ``time_committed`` ingested.
 
         Raises:
-            ValueError: if a datetime is naive.
+            ValueError: if a datetime is naive, or ``rules_version`` holds NUL
+                or a lone surrogate.
             PermissionError: if the database role may not write them.
         """
+        if rules_version is not KEEP and rules_version is not None:
+            _check_storable("rules_version", rules_version)
         values: list[Any] = []
         for value in (rules_version, as_of, ingestion_watermark):
             keep = value is KEEP

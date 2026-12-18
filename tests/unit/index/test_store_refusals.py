@@ -22,7 +22,13 @@ import pytest
 from ehr_strata.contracts import QuantityPredicate, StructuredFilter, TierAccessError, TierQuery
 from ehr_strata.index.migrations import IndexMeta
 from ehr_strata.index.store import TIERS, PostgresIndexStore
-from support.index_examples import EHR_A
+from support.index_examples import (
+    EHR_A,
+    make_assignment,
+    make_record,
+    unit_vector,
+    versioned_object_id,
+)
 from support.index_store_suite import BAD_TIERS, UNSTORABLE, assert_refused_tier
 
 pytestmark = pytest.mark.anyio
@@ -149,6 +155,30 @@ async def test_get_record_refuses_an_unstorable_record_id(bad: str) -> None:
     for scope in (True, False):
         with pytest.raises(ValueError, match="record_id"):
             await store(scope).get_record("r" + bad)
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+async def test_write_paths_refuse_an_unstorable_string_before_the_pool_is_touched(
+    bad: str,
+) -> None:
+    s = store()
+    record = make_record(1)
+    assignment = make_assignment(record, {1})
+    with pytest.raises(ValueError, match="versioned_object_id"):
+        await s.delete_composition(versioned_object_id(1) + bad)
+    with pytest.raises(ValueError, match="rules_version"):
+        await s.update_meta(rules_version="v" + bad)
+    with pytest.raises(ValueError, match="record_id"):
+        forged = record.model_copy(update={"record_id": "r" + bad})
+        await s.upsert(forged, make_assignment(forged, {1}), "text", unit_vector(0))
+    with pytest.raises(ValueError, match="text"):
+        await s.upsert(record, assignment, "t" + bad, unit_vector(0))
+
+
+@pytest.mark.parametrize("bad", [7, b"r", None], ids=repr)
+async def test_neighbours_refuses_a_record_id_that_is_not_a_string(bad: object) -> None:
+    with pytest.raises(TypeError, match="record_ids"):
+        await store().neighbours([bad], 1, None)  # type: ignore[list-item]
 
 
 # --- iter_edges (issue 31, review of PR #107) ------------------------------------------------

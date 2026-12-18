@@ -5,6 +5,13 @@ Keep a Changelog; the project has not made a release yet.
 
 ## Unreleased
 
+### Fixed
+- Index store write paths refuse strings PostgreSQL cannot hold (#101): `upsert`
+  checks the record ID and text, `delete_composition` the composition ID and
+  `update_meta` the rules version, raising `ValueError` before a connection is
+  used; `neighbours` raises `TypeError` for a record ID that is not a string. The
+  PostgreSQL and in-memory stores agree, and the conformance suite covers both.
+
 ### Added
 - README and `docs/presentation/RESULTS.md`: pilot-3 result, the linking design gap it found, and updated limits and next steps.
 - Pilot protocol order (#143, ADR-0023 amendment): a protocol is merged to
