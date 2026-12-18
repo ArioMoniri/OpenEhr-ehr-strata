@@ -804,6 +804,38 @@ class IndexStoreSuite:
                 with pytest.raises(ValueError, match="edge_types"):
                     await store.neighbours([chronic], tier, ["shared_code", "x" + bad])  # type: ignore[list-item]
 
+    @pytest.mark.parametrize("bad", UNSTORABLE, ids=repr)
+    async def test_write_paths_refuse_an_unstorable_string(
+        self, stores: StorePair, bad: str
+    ) -> None:
+        # NUL and lone surrogates cannot be stored or compared: writes refuse
+        # them before the driver sees them (issue 101).
+        record = make_record(1)
+        assignment = make_assignment(record, {1})
+        text = "safe text"
+        vector = unit_vector(0)
+        await stores.full.upsert(record, assignment, text, vector)
+        before = await stores.full.fingerprint()
+        with pytest.raises(ValueError, match="versioned_object_id"):
+            await stores.full.delete_composition(versioned_object_id(1) + bad)
+        with pytest.raises(ValueError, match="record_id"):
+            forged = record.model_copy(update={"record_id": "r" + bad})
+            await stores.full.upsert(forged, make_assignment(forged, {1}), text, vector)
+        with pytest.raises(ValueError, match="text"):
+            await stores.full.upsert(record, assignment, "t" + bad, vector)
+        with pytest.raises(ValueError, match="rules_version"):
+            await stores.full.update_meta(rules_version="v" + bad)  # type: ignore[attr-defined]
+        assert await stores.full.fingerprint() == before
+
+    @pytest.mark.parametrize("bad", [7, b"r", None], ids=repr)
+    async def test_neighbours_refuse_a_record_id_that_is_not_a_string(
+        self, stores: StorePair, bad: object
+    ) -> None:
+        for store in (stores.full, stores.restricted):
+            for tier in (0, 1):
+                with pytest.raises(TypeError, match="record_ids"):
+                    await store.neighbours([bad], tier, None)  # type: ignore[list-item]
+
     async def test_a_string_that_is_not_compared_is_not_checked(self, stores: StorePair) -> None:
         # ``display`` and ``path`` of a filter's code are not compared, not sent.
         record = make_record(1, codes=[coded("x1")])
