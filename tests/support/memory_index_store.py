@@ -5,11 +5,12 @@ row per pair of tiers its two records are in. A view without the Tier 2 scope
 raises when Tier 2 is named and does not see an edge row with either end in
 Tier 2. It is test support, not a product backend.
 
-It refuses what the database store refuses before it reads anything (issue
-94): a tier that is not one of the ints 0, 1 and 2, and a string it would
-compare that PostgreSQL text could not hold (NUL, a lone surrogate). The
-checks are written again here rather than imported from the store, so that
-the conformance suite compares two implementations, not one.
+It refuses what the database store refuses before it reads anything (issues
+94 and 101): a tier that is not one of the ints 0, 1 and 2, and a string it
+would compare or write that PostgreSQL text could not hold (NUL, a lone
+surrogate); ``neighbours`` raises ``TypeError`` for a record ID that is not a
+string. The checks are written again here rather than imported from the
+store, so that the conformance suite compares two implementations, not one.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import json
 import math
 import re
 from collections.abc import AsyncIterator, Collection, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from uuid import UUID
 
@@ -36,7 +37,9 @@ from ehr_strata.contracts import (
     TierAssignment,
     TierQuery,
 )
-from ehr_strata.index.store import StoredEdge
+from ehr_strata.contracts.records import ensure_aware
+from ehr_strata.index.migrations import IndexMeta
+from ehr_strata.index.store import KEEP, StoredEdge
 from ehr_strata.retrieval.filters import check_filters
 
 _TOKEN = re.compile(r"[a-z0-9]+")
@@ -125,6 +128,15 @@ class MemoryIndexStore:
     def __init__(self, dim: int, *, _state: _State | None = None, tier2: bool = True) -> None:
         self._state = _state if _state is not None else _State(dim)
         self._tier2 = tier2
+        self._meta = IndexMeta(
+            embedding_model_id="memory",
+            embedding_dim=dim,
+            embedding_type="vector",
+            fts_config="simple",
+            rules_version=None,
+            as_of=None,
+            ingestion_watermark=None,
+        )
 
     def without_tier2(self) -> MemoryIndexStore:
         """Return a view of the same index that may not read Tier 2."""
@@ -146,6 +158,8 @@ class MemoryIndexStore:
     ) -> None:
         if asg.record_id != rec.record_id:
             raise ValueError("assignment record_id does not match the record")
+        _check_storable("record_id", rec.record_id)
+        _check_storable("text", text)
         self._check_dim(vector)
         # In a row below Tier 2, the rule names would give Tier 2 membership away.
         hidden = 2 in asg.tiers
@@ -169,6 +183,7 @@ class MemoryIndexStore:
         return [tier for tier, rows in self._state.tiers.items() if record_id in rows]
 
     async def delete_composition(self, versioned_object_id: str) -> int:
+        _check_storable("versioned_object_id", versioned_object_id)
         gone: set[str] = set()
         for tier, rows in self._state.tiers.items():
             for record_id, row in list(rows.items()):
@@ -242,6 +257,10 @@ class MemoryIndexStore:
     ) -> list[EdgeHit]:
         self._check_scope(to_tier)
         for record_id in record_ids:
+            if not isinstance(record_id, str):
+                raise TypeError(
+                    f"record_ids: a record ID must be a string, not {type(record_id).__name__}"
+                )
             _check_storable("record_ids: a record ID", record_id)
         for edge_type in edge_types or ():
             _check_storable("edge_types: an edge type", edge_type)
@@ -319,6 +338,33 @@ class MemoryIndexStore:
                 if edge_types is not None and row.edge.edge_type not in edge_types:
                     continue
                 yield StoredEdge(row.ehr_id, row.edge, row.src_tier, row.dst_tier)
+
+    async def meta(self) -> IndexMeta:
+        return self._meta
+
+    async def update_meta(
+        self,
+        *,
+        rules_version: object = KEEP,
+        as_of: object = KEEP,
+        ingestion_watermark: object = KEEP,
+    ) -> None:
+        if rules_version is not KEEP and rules_version is not None:
+            _check_storable("rules_version", rules_version)
+        if as_of is not KEEP and as_of is not None:
+            as_of = ensure_aware(as_of)
+        if ingestion_watermark is not KEEP and ingestion_watermark is not None:
+            ingestion_watermark = ensure_aware(ingestion_watermark)
+        self._meta = replace(
+            self._meta,
+            rules_version=self._meta.rules_version if rules_version is KEEP else rules_version,
+            as_of=self._meta.as_of if as_of is KEEP else as_of,
+            ingestion_watermark=(
+                self._meta.ingestion_watermark
+                if ingestion_watermark is KEEP
+                else ingestion_watermark
+            ),
+        )
 
     async def fingerprint(self) -> str:
         rows = sorted(

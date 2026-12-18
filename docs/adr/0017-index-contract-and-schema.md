@@ -438,6 +438,16 @@ does not check" in ADR-0022 described the state before this amendment.
 `ehr_strata.index` now imports `ehr_strata.retrieval.filters`, which imports
 only `ehr_strata.contracts`, so there is no import cycle.
 
+## Amendment (issue #101): write paths refuse strings the index cannot hold
+
+The same strings are refused on the write paths, before any connection is
+used, in both the PostgreSQL and the in-memory store: a record ID or text
+that holds NUL or a lone surrogate in `upsert`, a `versioned_object_id` in
+`delete_composition`, and `rules_version` in `update_meta` raise `ValueError`.
+A record ID in `neighbours` that is not a string raises `TypeError`, so the
+two stores no longer depend on the driver for the answer. The conformance
+suite checks every case.
+
 ## Amendment (issue #31): reading the stored edges
 
 `PostgresIndexStore.iter_edges(ehr_id=None, edge_types=None, batch_size=1000)`

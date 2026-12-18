@@ -262,13 +262,12 @@ class RecordingStore(MemoryIndexStore):
         as_of: datetime | None,
         ingestion_watermark: datetime | None,
     ) -> None:
-        self.writes += 1
-        self._meta = replace(
-            self._meta,
+        await super().update_meta(
             rules_version=rules_version,
             as_of=as_of,
             ingestion_watermark=ingestion_watermark,
         )
+        self.writes += 1
 
     def set_watermark(self, watermark: datetime | None) -> None:
         """Set the watermark without counting a write (test set-up)."""
